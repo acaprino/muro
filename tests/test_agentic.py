@@ -280,6 +280,8 @@ def built_adapter(tmp_path, host):
     adapter = tmp_path / "adapters" / host
     adapter.mkdir(parents=True)
     (adapter / "INSTALL.md").write_text("## Install\n", encoding="utf-8")
+    if host == "antigravity":
+        (adapter / "plugin.json").write_text(json.dumps({"name": "demo"}), encoding="utf-8")
     if host == "claude-code":
         meta = adapter / ".claude-plugin"
         meta.mkdir()
@@ -347,6 +349,50 @@ def test_other_marketplace_failures_still_raise(tmp_path, monkeypatch):
     monkeypatch.setattr(installer_mod.subprocess, "run", lambda *a, **k: Result())
     with pytest.raises(ValueError, match="network unreachable"):
         install_adapter(adapter, "claude-code", tmp_path / "home")
+
+
+def test_installer_antigravity_sets_userprofile_and_home(tmp_path, monkeypatch):
+    # agy reads its home from USERPROFILE on Windows and HOME elsewhere (live run, 2026-11-28).
+    import muro.installer as installer_mod
+
+    adapter = built_adapter(tmp_path, "antigravity")
+    home = tmp_path / "home"
+    calls = []
+
+    class Result:
+        returncode, stderr, stdout = 0, "", "Installed (replaced existing installation)"
+
+    def fake_run(command, env=None, **_kwargs):
+        calls.append((command, env))
+        landed = Path(env["USERPROFILE"]) / ".gemini" / "config" / "plugins" / "demo"
+        landed.mkdir(parents=True, exist_ok=True)
+        (landed / "plugin.json").write_text("{}", encoding="utf-8")
+        return Result()
+
+    monkeypatch.setattr(installer_mod.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(installer_mod.subprocess, "run", fake_run)
+    for _ in range(2):   # a second install replaces the first
+        done = install_adapter(adapter, "antigravity", home)
+        assert done == [f"agy plugin install {adapter.resolve()} (USERPROFILE and HOME={home.resolve()})"]
+    for command, env in calls:
+        assert command == ["agy", "plugin", "install", str(adapter.resolve())]
+        assert env["USERPROFILE"] == env["HOME"] == str(home.resolve())
+    assert len(calls) == 2
+
+
+def test_installer_antigravity_refuses_a_home_where_agy_loads_nothing(tmp_path, monkeypatch):
+    # Review of 2026-11-28: --home is the user home here, not the harness folder; `~/.gemini` gave `.gemini/.gemini`.
+    import muro.installer as installer_mod
+
+    adapter = built_adapter(tmp_path, "antigravity")
+
+    class Result:
+        returncode, stderr, stdout = 0, "", "Installed"
+
+    monkeypatch.setattr(installer_mod.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(installer_mod.subprocess, "run", lambda *a, **k: Result())
+    with pytest.raises(ValueError, match="user home"):
+        install_adapter(adapter, "antigravity", tmp_path / "home" / ".gemini")
 
 
 def test_missing_host_cli_is_a_clear_refusal(tmp_path, monkeypatch):

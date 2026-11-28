@@ -11,7 +11,7 @@ import json
 
 from muro import build_release
 
-HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes")
+HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity")
 TEXT = "Demo facts: this package verifies the requested test artifact."
 
 
@@ -65,8 +65,12 @@ def test_install_notes_name_the_host_command_and_what_is_active_after_it(portabl
     with_policy(portable_project)
     release = build_release(portable_project / "sources.json", portable_project, tmp_path / "out")
     notes = {host: (release / "adapters" / host / "INSTALL.md").read_text(encoding="utf-8") for host in HOSTS}
-    for host in ("claude-code", "codex", "pi", "opencode"):
+    for host in ("claude-code", "codex", "pi", "opencode", "antigravity"):
         assert "## Install" in notes[host], host
+    assert "agy plugin install <path of this folder>" in notes["antigravity"]
+    assert "no further step" in notes["antigravity"]
+    # The permission advice is the form that was run, and only where the package has a server to allow.
+    assert "mcp(*)" not in notes["antigravity"]
     assert "claude plugin marketplace add" in notes["claude-code"]
     assert "claude plugin install muro@muro" in notes["claude-code"]
     assert "claude --plugin-dir" in notes["claude-code"]
@@ -80,6 +84,25 @@ def test_install_notes_name_the_host_command_and_what_is_active_after_it(portabl
     assert "/hooks" in notes["codex"] and "trust" in notes["codex"]
     assert "not active on Codex until" in notes["codex"]
     assert "no further step" not in notes["codex"]
+
+
+def test_antigravity_note_names_its_policy_channel(portable_project, tmp_path):
+    with_policy(portable_project)
+    note = (build_release(portable_project / "sources.json", portable_project, tmp_path / "short")
+            / "adapters" / "antigravity" / "INSTALL.md").read_text(encoding="utf-8")
+    assert "rules/AGENTS.md" in note and "SessionStart" not in note
+    # Four always-on sources allow 24,000 characters; with the Muro system section the policy passes 24,000 bytes.
+    document = json.loads((portable_project / "delivery.json").read_text(encoding="utf-8"))
+    document["decisions"] += [{"source": name, "content": "Session facts.", "form": "always-on", "targets": [],
+                               "reason": "Fixture."} for name in ("b", "c", "d")]
+    document["always_on"] = ("A fact for every session, said at length. " * 600)[:23995]
+    assert len(document["always_on"] + "\n\nMuro system") > 24000
+    from muro.delivery import install_note
+    long = install_note(document, "antigravity", "muro", document["always_on"] + "\n\nMuro system")
+    assert "`SessionStart` hook" in long and "does not go to `rules/AGENTS.md`" in long
+    wired = install_note({"hooks": [{"host": "antigravity", "capability": "x", "event": "Stop", "matcher": "",
+                                     "run": ["python", "x.py"]}]}, "antigravity", "muro")
+    assert "`hooks.json`" in wired and "hooks/hooks.json" not in wired
 
 
 def test_codex_asks_for_the_review_of_the_muro_system_hooks_even_with_nothing_declared(portable_project, tmp_path):
