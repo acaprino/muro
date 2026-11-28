@@ -184,8 +184,14 @@ before any procedural work and has no automatic fallback.
 Give the capability's catalog hook the policy `active` and add one wiring per
 host: the host's event name, a matcher (empty for every occurrence) and the
 command as a list of parts, with `<package_root>` for packaged helpers. Only
-Claude Code and Codex accept source command wirings; for other hosts say in the
-reason that the hook is not active there. A hook left `manual` or
+Claude Code, Codex and Antigravity accept source command wirings; for other hosts say in the
+reason that the hook is not active there. Antigravity's events are `SessionStart`,
+`PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation` and `Stop`; only
+`PreToolUse` and `PostToolUse` take a matcher (a tool name, `run_command` for its
+shell), so leave it empty on the others. Its hook runs in the plugin folder with
+the project folder in the stdin field `cwd`, and answers on stdout in Antigravity's
+own JSON (`injectSteps`, `decision`), not another host's: wire a source hook there
+only when the source's script speaks that protocol or ignores its output. A hook left `manual` or
 `host-approved` is run or registered only inside a task that asks for it.
 Arguments are literal data, not shell syntax: use the executable and script
 explicitly, not a shell command string. Windows `.cmd`/`.bat` targets are

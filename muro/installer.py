@@ -16,9 +16,12 @@ from typing import Any
 
 from .adapters import MARKETPLACE_FILES
 
-HARNESSES = ("claude-code", "codex", "opencode", "pi")
+HARNESSES = ("claude-code", "codex", "opencode", "pi", "antigravity")
 
-_HOME_ENV = {"claude-code": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "pi": "PI_CODING_AGENT_DIR"}
+# The variables that point each host at a home. agy has none of its own: it reads its user home from
+# USERPROFILE on Windows and HOME elsewhere (live run of agy 1.5.19, 2026-11-28).
+_HOME_ENV = {"claude-code": ("CLAUDE_CONFIG_DIR",), "codex": ("CODEX_HOME",), "pi": ("PI_CODING_AGENT_DIR",),
+             "antigravity": ("USERPROFILE", "HOME")}
 
 
 def _marketplace_names(adapter: Path, harness: str) -> tuple[str, str]:
@@ -35,7 +38,8 @@ def _marketplace_names(adapter: Path, harness: str) -> tuple[str, str]:
 
 def _run_host(command: list[str], harness: str, home: Path, tolerate_existing: bool = False) -> str | None:
     env = os.environ.copy()
-    env[_HOME_ENV[harness]] = str(home)
+    for name in _HOME_ENV[harness]:
+        env[name] = str(home)
     if shutil.which(command[0]) is None:
         raise ValueError(f"{command[0]} is not on PATH; install the {harness} CLI or run the adapter's INSTALL.md yourself")
     result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=300)
@@ -93,6 +97,16 @@ def install_adapter(adapter_dir: Path, harness: str, home: Path) -> list[str]:
     if harness == "pi":
         _run_host(["pi", "install", str(adapter)], harness, home)
         done.append(f"pi install {adapter} (PI_CODING_AGENT_DIR={home})")
+        return done
+
+    if harness == "antigravity":
+        # agy replaces an earlier install of the same plugin, so a second run needs no tolerance.
+        _run_host(["agy", "plugin", "install", str(adapter)], harness, home)
+        name = json.loads((adapter / "plugin.json").read_text(encoding="utf-8")).get("name", adapter.name)
+        if not (home / ".gemini" / "config" / "plugins" / name / "plugin.json").is_file():
+            raise ValueError(f"agy reported an install, but {home} has no .gemini/config/plugins/{name}: for "
+                             "antigravity --home is the user home that holds .gemini, not the .gemini folder")
+        done.append(f"agy plugin install {adapter} (USERPROFILE and HOME={home})")
         return done
 
     # opencode: its INSTALL.md is a config edit, not a command.

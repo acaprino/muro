@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .antigravity_adapter import RULES_LIMIT
 from .argv_template import literal_parts, template_errors
 from .credentials import ENV_NAME as _ENV_NAME, credential_errors, declared_credentials, in_order
 from .custom_instructions import metadata_errors, reference_errors, validate_binding
@@ -20,8 +21,11 @@ FORMS = ("capability", "always-on", "hook", "mcp-server", "package-tool", "dropp
 # (the largest one measured, i-have-adhd, is about 7000 characters). Exact token cost depends on the model.
 ALWAYS_ON_PER_SOURCE = 6000
 # Arbitrary source command hooks; native prompt registration is supported on every host.
-HOOK_HOSTS = ("claude-code", "codex")
-KNOWN_HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes")
+HOOK_HOSTS = ("claude-code", "codex", "antigravity")
+# Antigravity's hook events; only the tool events take a matcher (the agy customizations guide, 1.5.19).
+ANTIGRAVITY_EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop")
+ANTIGRAVITY_MATCHED = ("PreToolUse", "PostToolUse")
+KNOWN_HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity")
 SESSION_MATCHER = "startup|resume|clear|compact|fork"
 
 
@@ -129,6 +133,13 @@ def agent_plugins_mcp(document: dict[str, Any] | None, package_root: str) -> dic
     servers = {server["name"]: {"type": "stdio", **server_launch(server, package_root)}
                for server in mcp_servers(document)}
     return {"$schema": MCP_SCHEMA, "mcpServers": servers} if servers else None
+
+
+def antigravity_mcp(document: dict[str, Any] | None, command: str) -> dict[str, Any] | None:
+    """The root `mcp_config.json` of an Antigravity plugin, or None: agy expands `${PLUGIN_ROOT}` (live run)."""
+    root = f"${{PLUGIN_ROOT}}/skills/{command}"
+    servers = {server["name"]: server_launch(server, root) for server in registered_servers(document, "antigravity")}
+    return {"mcpServers": servers} if servers else None
 
 
 def _path_errors(label: str, source: str, values: list[str], package_dir: Path) -> list[str]:
@@ -484,6 +495,12 @@ def validate_delivery(document: Any, capabilities: list, source_ids: set[str]) -
             wired.add(capability)
         if not _text(wiring["event"]):
             errors.append(f"hook wiring for {capability}: event must be the host's event name")
+        elif host == "antigravity" and wiring["event"] not in ANTIGRAVITY_EVENTS:
+            errors.append(f"hook wiring for {capability}: Antigravity has no event {wiring['event']}; "
+                          f"its events are {', '.join(ANTIGRAVITY_EVENTS)}")
+        elif host == "antigravity" and wiring["event"] not in ANTIGRAVITY_MATCHED and wiring["matcher"]:
+            errors.append(f"hook wiring for {capability}: Antigravity ignores a matcher on {wiring['event']}; "
+                          f"only {' and '.join(ANTIGRAVITY_MATCHED)} take one, so leave it empty")
         if not isinstance(wiring["matcher"], str):
             errors.append(f"hook wiring for {capability}: matcher must be a string (empty for every occurrence)")
         errors += _run_errors(run, f"hook wiring for {capability}")
@@ -595,6 +612,24 @@ def codex_hooks(document: dict[str, Any] | None, slug: str, name: str, injected:
     return {"description": f"{name}: declared delivery", "hooks": events} if events else None
 
 
+def antigravity_hooks(document: dict[str, Any] | None, command: str) -> dict[str, list] | None:
+    """The declared wirings for Antigravity as its `hooks.json` events: tool events in matcher groups, the rest flat.
+
+    agy runs a hook through `cmd /c` or `sh -c` in the plugin folder with `PLUGIN_ROOT` set (live run), so the
+    same trampoline as on the other hosts keeps the declared argv out of the shell.
+    """
+    package_root = f"${{PLUGIN_ROOT}}/skills/{command}"
+    events: dict[str, list] = {}
+    for wiring in (document or {}).get("hooks", []):
+        if wiring["host"] != "antigravity":
+            continue
+        hook = _hook(wiring, package_root)
+        if wiring["event"] in ANTIGRAVITY_MATCHED:
+            hook = {"matcher": wiring["matcher"] or "*", "hooks": [hook]}
+        events.setdefault(wiring["event"], []).append(hook)
+    return events or None
+
+
 # Where each host reads a plugin's servers (ADR-0030). Run live on 2026-11-21: Claude Code, Pi and OpenCode in a
 # session, Codex up to `codex mcp list`; Hermes only through its own validator and loader.
 _SERVER_CHANNELS = {
@@ -602,6 +637,7 @@ _SERVER_CHANNELS = {
     "codex": "the plugin's `mcp.json`",
     "pi": "`pi.registerMcpServer` in the package's `extensions/mcp.js`, at every load",
     "opencode": "the package plugin's `mcp.transform`",
+    "antigravity": "the plugin's root `mcp_config.json`, with `${PLUGIN_ROOT}` expanded by the host",
     "hermes": ("the portable package in `../hermes-mcp`, a second plugin to install and enable beside this one "
                "(Hermes reads a plugin's servers only from a package whose one manifest is `plugin.json`; accepted by "
                "Hermes's own validator and loader, not run in a live Hermes session)"),
@@ -672,6 +708,10 @@ def install_note(document: dict[str, Any] | None, host: str, command: str, polic
                        "(the original this package absorbed), remove it: two copies offer the same tools twice.")
     if declaration:
         server_note = f"{server_note} {_package_server_note(declaration, host, bool(mcp_servers(document)))}".strip()
+    if servers and host == "antigravity":
+        server_note += (""" A server's tools ask for permission; `agy -p` cannot ask and denies them, so allow them """
+                        """for that run with `agy -p "<request>" --settings '{"permissions":{"allow":["mcp(*)"]}}'` """
+                        "(run live), which allows every MCP tool of that session.")
     if server_note:
         notes.append(server_note)
     if policy or session_text(document):
@@ -681,6 +721,9 @@ def install_note(document: dict[str, Any] | None, host: str, command: str, polic
             "codex": "`SessionStart` and `SubagentStart` in `hooks/hooks.json`, adding developer instructions on startup, resume, clear, compaction, fork and subagent creation. Codex's own hook trust review and feature policy still apply",
             "pi": "the native `before_agent_start` extension, adding a named system-prompt section on each run, including after compaction and session changes. Requires Pi's structured `systemPromptOptions.sections` API",
             "opencode": "the native package plugin's system-context hooks, preserving existing system parts and messages. Requires OpenCode's package plugin API (verified on 2.2.5)",
+            "antigravity": ("the plugin's `rules/AGENTS.md`, which Antigravity merges into its rules while the plugin is enabled (run live on agy 1.5.19). Its own guide says always-on rules share a 20,000-token budget and a rule over it reaches the model as a path to read instead of its text: with large rules of your own or of other plugins, this policy may arrive that way (not run live)"
+                            if len(policy.encode("utf-8")) <= RULES_LIMIT else
+                            "a `SessionStart` hook in the plugin's `hooks.json`, whose system message carries the whole text once per conversation; it stayed on the next turn of `agy -c` (run live on agy 1.5.19; subagents and compaction not run). A rule file is cut past 24,000 bytes, so this policy does not go to `rules/AGENTS.md`"),
             "hermes": ("`register_system_prompt_section`, preserving the host's core prompt, when the policy is at most 4,000 characters. Hermes accepts no more in one section (8,000 in all of them) and skips what is over, so a longer policy is never cut: it registers a `pre_llm_call` hook instead, and Hermes appends the whole text to the user message of the first turn and again after a compression removed it. That is the turn's context, not the system prompt. Hermes writes a hook return over `hooks.output_spill.max_chars` (default 10,000) to disk and shows a preview; the policy is sent in pieces of at most 8,000 characters, so keep that setting at 8,000 or more. " if len(policy) > 4000 else "`register_system_prompt_section`, preserving the host's core prompt. ") + "Requires a Hermes version exposing that API; an older host reports an explicit warning instead of claiming activation. After updating a policy, start a new session: a resumed session may retain its persisted system prompt. Not run in a live Hermes conversation",
         }
         declared = session_text(document)
@@ -693,7 +736,8 @@ def install_note(document: dict[str, Any] | None, host: str, command: str, polic
                      "The factory never edits host configuration or changes permissions.")
     wired = [w for w in document.get("hooks", []) if w["host"] == host]
     if wired:
-        notes.append("The source command hooks declared for this host also register through `hooks/hooks.json`; other hosts' wirings do not run here. "
+        hooks_file = "hooks.json" if host == "antigravity" else "hooks/hooks.json"
+        notes.append(f"The source command hooks declared for this host also register through `{hooks_file}`; other hosts' wirings do not run here. "
                      "Arguments are literal argv. Windows `.cmd`/`.bat` programs are rejected; declare the underlying executable and script directly.")
     elif document.get("hooks"):
         notes.append("This release's source command hooks target other hosts and do not run here.")

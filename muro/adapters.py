@@ -5,8 +5,10 @@ import json
 from pathlib import Path, PurePosixPath
 import shutil
 
-from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, agent_plugins_mcp, claude_code_hooks, claude_code_mcp,
-                       codex_hooks, install_note, mcp_servers, placeholder_launches, session_text)
+from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, agent_plugins_mcp, antigravity_hooks, antigravity_mcp,
+                       claude_code_hooks,
+                       claude_code_mcp, codex_hooks, install_note, mcp_servers, placeholder_launches, session_text)
+from .antigravity_adapter import write_antigravity_adapter
 from .custom_instructions import DIRECTORY as CUSTOM_DIRECTORY, RECEIPT as CUSTOM_RECEIPT
 from .entries import ENTRIES_FILE, entry_description
 from .claude_adapter import write_claude_policy
@@ -18,7 +20,7 @@ from .native_policy import write_opencode_adapter, write_pi_adapter
 _LAUNCHER = '''from pathlib import Path
 import sys
 package = Path(__file__).resolve().parent
-if not (package / "ROUTER.md").is_file() and package.name in {"claude-code", "codex", "pi", "opencode", "hermes"} and (package.parent.parent / "ROUTER.md").is_file():
+if not (package / "ROUTER.md").is_file() and package.name in {"claude-code", "codex", "pi", "opencode", "hermes", "antigravity"} and (package.parent.parent / "ROUTER.md").is_file():
     package = package.parent.parent
 sys.path.insert(0, str(package))
 from muro.runtime import runtime_main
@@ -229,7 +231,8 @@ the current project; the runtime keeps it out of Git with its own `.gitignore`.
    already in the conversation (a brief, answers, approvals): do not ask for it again.
 {install_block}
    Run a step in an isolated agent (Claude Code Agent, Codex `spawn_agent` with
-   `fork_turns: "none"`, OpenCode `subagent`, Hermes `delegate_task`) only when it
+   `fork_turns: "none"`, OpenCode `subagent`, Hermes `delegate_task`, Antigravity
+   `invoke_subagent`) only when it
    asks the user nothing; a step that asks for approval or missing material runs in
    the main session. Pi executes every step sequentially in the main session.
 5. A mapped step covers one capability. Its result names the `remaining_steps` and gives
@@ -278,6 +281,9 @@ def _install_steps(host: str, plugin: dict, reviews_hooks: bool) -> str:
     elif host == "pi":
         steps = (f"```sh\npi install {here}\n```\n\nAdd `-l` to install for the current project only. "
                  f"{active} from the next run: there is no further step.")
+    elif host == "antigravity":
+        steps = (f"```sh\nagy plugin install {here}\n```\n\n"
+                 f"{active} from the next session: there is no further step.")
     elif host == "opencode":
         steps = ("Add this folder to `plugins` in `opencode.json` (`~/.config/opencode/opencode.json`, or the "
                  f"project's own), as a `file:///` URL:\n\n```json\n{{\"plugins\": [\"file:///{here}\"]}}\n```\n\n"
@@ -314,7 +320,7 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
         capabilities = [parse_capability(p) for p in sorted((dist / "capabilities").glob("*.md"))]
     classify_file = dist / "prompts" / "classify.md"
     classify_prompt = classify_file.read_text(encoding="utf-8") if classify_file.is_file() else None
-    for host in ("claude-code", "codex", "pi", "opencode", "hermes"):
+    for host in ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity"):
         root = dist / "adapters" / host
         skill_dir = root / "skills" / plugin["command"]
         skill_dir.mkdir(parents=True)
@@ -441,6 +447,9 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             if servers:
                 write_hermes_servers(dist / "adapters" / "hermes-mcp", plugin, servers, dist,
                                      {server["source"] for server in mcp_servers(delivery)})
+        elif host == "antigravity":
+            write_antigravity_adapter(root, plugin, policy, antigravity_mcp(delivery, plugin["command"]),
+                                      antigravity_hooks(delivery, plugin["command"]))
 
 
 def _repository_source(source, adapter: PurePosixPath):

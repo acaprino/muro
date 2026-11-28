@@ -177,6 +177,7 @@ install recipe:
 | `claude-code` | `claude plugin marketplace add` + `claude plugin install <slug>@<slug>` | `CLAUDE_CONFIG_DIR` |
 | `codex` | `codex plugin marketplace add` + `codex plugin add <slug>@<slug>` | `CODEX_HOME` |
 | `pi` | `pi install <adapter>` | `PI_CODING_AGENT_DIR` |
+| `antigravity` | `agy plugin install <adapter>`, then a check that `<home>/.gemini/config/plugins/<slug>/` exists | `USERPROFILE` and `HOME` (agy has no variable of its own): `--home` is the user home that holds `.gemini`, not `.gemini` itself |
 | `opencode` | config edit: the adapter's `file://` URL appended to `plugins` in the home's existing `opencode.json` (project form), else in `.config/opencode/opencode.json` under the home (the user-level path its INSTALL.md names) | — |
 
 The home path is the caller's to supply — resolve it yourself or through
@@ -185,7 +186,8 @@ home already registered is kept (`already present, kept: …` in the output) and
 the plugin install still runs; a *changed* package still needs a version bump,
 because hosts cache an installed plugin by version. A missing host CLI is a
 clear refusal pointing at the adapter's `INSTALL.md`. Hermes has no automated
-install; follow its adapter's `INSTALL.md` by hand. Verified live on claude-code; the codex and
+install; follow its adapter's `INSTALL.md` by hand. The antigravity recipe was run live with agy 1.5.19 into a
+second home (docs/verification/2026-11-28-antigravity-cli-live-probe.md). Verified live on claude-code; the codex and
 pi recipes are their adapters' own commands, not yet run on real hosts
 (ADR-0022, Open).
 
@@ -270,7 +272,8 @@ the host's own permissions), then calls `validate`. The two `simulate_*` tools
 take a `project` (a `.mp`) instead of a manifest and return JSON: see
 [`muro project simulate`](#muro-project-simulate--simulate-prepare--simulate-check).
 
-Register it in Claude Code:
+Register it in Claude Code (the desktop app does it for a Claude Code or Codex harness of its list: **Muro MCP
+server** in the harness's panel, [desktop.md](desktop.md)):
 
 ```sh
 claude mcp add muro -- python -m muro mcp --manifest /path/to/sources.json
@@ -402,7 +405,7 @@ muro absorb https://github.com/DietrichGebert/ponytail pkg/ponytail \
 
 Writes the plugin the file carries for one harness into `DIR/<H>/`, ready to install as its `INSTALL.md` says
 ([ADR-0035](adr/ADR-0035-project-extract.md)). `H` is a harness the file's build has: `claude-code`, `codex`,
-`opencode`, `pi` or `hermes`. Nothing is built and the file is only read: what comes out is `release/<slug>/adapters/<H>/`
+`opencode`, `pi`, `hermes` or `antigravity`. Nothing is built and the file is only read: what comes out is `release/<slug>/adapters/<H>/`
 of the file, byte for byte. For `hermes`, a plugin with its own servers also gets `DIR/hermes-mcp/`, which its
 `INSTALL.md` reaches as `../hermes-mcp`.
 

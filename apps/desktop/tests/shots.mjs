@@ -30,7 +30,7 @@ const SCREENS = [
   ['sync-unlisted', 'unlisted', async () => {}],
   ['sync-checked', 'demo', checked],
   ['sync-review', 'demo', async page => { await checked(page); await button(page, 'Review').click(); await page.locator('[data-review-sheet]').waitFor(); }],
-  ['sync-plugin', 'changes', async page => { await page.locator('#rows button, [aria-label="Your plugins on your harnesses"] button').first().click(); await page.locator('[data-slot="sheet-content"]').waitFor(); }],
+  ['sync-plugin', 'changes', async page => { await page.locator('#rows button, [aria-label="Your plugins on your harnesses"]:not(#sync-table) button').first().click(); await page.locator('[data-slot="sheet-content"]').waitFor(); }],
   ['sync-add-plugin', 'changes', async page => { await button(page, 'Add plugin').first().click(); await page.locator('[data-slot="sheet-content"]').waitFor(); }],
   ['sync-add-harness', 'changes', async page => { await button(page, 'Add harness').first().click(); await page.getByRole('heading', { name: 'Add a harness' }).waitFor(); }],
   ['sync-harness', 'demo', async page => { await page.locator('#sync-table th button, [aria-label="Your harnesses"] button').first().click(); await page.locator('[data-inspector-form]:not([hidden])').waitFor(); }],
