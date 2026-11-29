@@ -280,7 +280,7 @@ python scripts/desktop_tools.py --out .scratch/tools-new
 
 This stages Git, curl and Mukade. For the complete portable folder, follow the [packaging commands](desktop.md#run-from-source).
 
-Mukade is not pinned: the script takes the portable zip of the latest release of [acaprino/mukade](https://github.com/acaprino/mukade/releases/latest), checks it against the SHA-256 GitHub records for it, and refuses a release whose program is not the version it says or does not answer `harnesses --json` as `muroctl` reads it. It needs the network; `GH_TOKEN`, when set, is sent to GitHub's API. `--only-mukade` stages Mukade alone, which the Rust tests need beside them: `python scripts/desktop_tools.py --only-mukade --out target/debug/deps/tools`.
+Mukade is not pinned: the script takes the portable zip of the latest release of [acaprino/mukade](https://github.com/acaprino/mukade/releases/latest), checks it against the SHA-256 GitHub records for it, and refuses a release whose program is not the version it says or does not answer `harnesses --json` as `muroctl` reads it. It needs the network; `GH_TOKEN`, when set, is sent to GitHub's API. `--only-mukade` stages Mukade alone, which the Rust tests and a debug `muroctl` use: `python scripts/desktop_tools.py --only-mukade --out target/debug/tools`.
 
 The Git and curl archives can be ones already downloaded, with `--git-archive` and `--curl-archive`. Both are checked against pinned SHA-256 digests before extraction. Existing output is refused. The script runs each executable for its version and writes the source URLs, checksums and observed versions into `PROVENANCE.json`.
 

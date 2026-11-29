@@ -25,10 +25,13 @@ pub fn executable_name(name: &str) -> String {
 pub fn bundled_tool(name: &str) -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     let dir = exe.parent().context("Executable directory")?;
-    for candidate in [
-        dir.join("tools").join(executable_name(name)),
-        dir.join(executable_name(name)),
-    ] {
+    let mut folders = vec![dir.join("tools"), dir.to_owned()];
+    // A test program is somewhere under the folder cargo builds in, and uses its `tools` (`target/debug/tools`).
+    if cfg!(debug_assertions) {
+        folders.extend(dir.ancestors().skip(1).map(|folder| folder.join("tools")));
+    }
+    for folder in folders {
+        let candidate = folder.join(executable_name(name));
         if candidate.is_file() {
             return Ok(candidate);
         }

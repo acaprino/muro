@@ -71,14 +71,14 @@ jobs:
           key: ${{ runner.os }}-cargo-desktop-${{ steps.cargo-key.outputs.toolchain }}-${{ steps.cargo-key.outputs.lock }}
           restore-keys: |
             ${{ runner.os }}-cargo-desktop-${{ steps.cargo-key.outputs.toolchain }}-
-      # The Mukade a release of Muro takes: the latest of its repository, never a build of it. The tests find it as
-      # muroctl does, in `tools` beside the program that runs.
+      # The Mukade a release of Muro takes: the latest of its repository, never a build of it. The tests find it in the
+      # `tools` of the folder cargo builds in (`cli::bundled_tool`).
       - name: Mukade
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Remove-Item target/debug/deps/tools -Recurse -Force -ErrorAction SilentlyContinue
-          python scripts/desktop_tools.py --only-mukade --out target/debug/deps/tools
+          Remove-Item target/debug/tools -Recurse -Force -ErrorAction SilentlyContinue
+          python scripts/desktop_tools.py --only-mukade --out target/debug/tools
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Rust tests
         run: cargo test --locked -p muro-registry -p muro-desktop-runtime

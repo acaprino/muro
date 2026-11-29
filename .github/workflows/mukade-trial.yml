@@ -28,16 +28,14 @@ jobs:
           cd mukade-trial
           cargo build --release --locked -p mukade --bin mukade
           if ($LASTEXITCODE) { exit 1 }
-          New-Item -ItemType Directory -Force ../target/debug/deps/tools | Out-Null
-          Copy-Item target/release/mukade.exe ../target/debug/deps/tools/
+          New-Item -ItemType Directory -Force ../target/debug/tools | Out-Null
+          Copy-Item target/release/mukade.exe ../target/debug/tools/
       - name: Rust tests
         run: cargo test --locked -p muro-registry -p muro-desktop-runtime --no-fail-fast
       - name: What muroctl answers
         if: always()
         run: |
           cargo build --locked -p muro-desktop-runtime --bins
-          New-Item -ItemType Directory -Force target/debug/tools | Out-Null
-          Copy-Item target/debug/deps/tools/mukade.exe target/debug/tools/
           target/debug/muroctl.exe --data "$env:RUNNER_TEMP/d" request discover
           target/debug/tools/mukade.exe harnesses claude_code --json
           Get-ChildItem target/debug/*.exe, target/debug/tools, "$env:RUNNER_TEMP/d" | ForEach-Object Name

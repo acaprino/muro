@@ -347,7 +347,7 @@ AI adaptation currently requires Claude Code for its budgeted execution. Codex d
 AI work-directory and read-only-factory instructions are agent rules, not an OS filesystem sandbox. Windows process jobs enforce child-process lifetime only; host permissions remain authoritative. Generated manifests must match the resolved upstream revision before their distributions are recorded.
 
 ```powershell
-python scripts/desktop_tools.py --only-mukade --out target/debug/deps/tools   # the Rust tests run against the released Mukade
+python scripts/desktop_tools.py --only-mukade --out target/debug/tools   # the Rust tests run against the released Mukade
 cargo test -p muro-registry -p muro-desktop-runtime
 npm test
 npx tsc --noEmit
