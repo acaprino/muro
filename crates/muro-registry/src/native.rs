@@ -541,7 +541,9 @@ pub fn harness_name(h: &str) -> &str {
 }
 /// A name the harness can install a plugin under, and Muro can put in a native id.
 pub fn valid_name(h: &str, name: &str) -> bool {
+    // On Antigravity the name becomes a folder under `config/plugins`.
     !name.is_empty() && !name.starts_with('-') && !name.contains(['@', '/', '\\'])
+        && (h != "antigravity" || plain_component(name))
         || matches!(h, "pi" | "opencode")
 }
 pub fn identity(h: &str, artifact: &Path) -> Result<(String, String)> {
@@ -754,6 +756,14 @@ pub fn install(
             args.push("--force".into());
         }
         run(target, &args)?;
+    } else if h == "antigravity" {
+        // agy copies the folder itself and replaces a plugin of the same name without a word (agy 1.5.19): the
+        // plan never asks it to over a copy that is not Muro's.
+        run(target, &["plugin".into(), "install".into(), artifact.to_string_lossy().into_owned()])?;
+        // As in `install_commands`: a failed removal of the replaced name does not fail the install.
+        if let Some(old) = previous.filter(|old| *old != id && plain_component(old)) {
+            let _ = run(target, &["plugin".into(), "uninstall".into(), old.into()]);
+        }
     } else {
         let data = artifact
             .parent()
@@ -916,6 +926,8 @@ pub fn remove(target: &Value, native_id: &str) -> Result<()> {
         "Invalid native plugin selector"
     );
     let h = str_field(target, "harness")?;
+    // `agy plugin uninstall ..` would reach agy's own configuration folder.
+    ensure!(h != "antigravity" || plain_component(native_id), "Invalid native plugin selector");
     if matches!(h, "opencode" | "pi") {
         let cfg = config(target)?;
         let mut value = optional(&cfg)?;

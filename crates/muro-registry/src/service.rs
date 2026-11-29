@@ -1298,7 +1298,8 @@ fn plan(
                 let native_id = str_field(&artifact, "native_id")?;
                 owners.entry(native_id.to_owned()).or_default().insert(pid);
                 if installed.iter().any(|i| {
-                    (selected_plugin == Some(pid) || (h == "hermes" && (hermes_pair || i["component"] == native::HERMES_MCP))) &&
+                    // agy replaces a plugin of the same name without a word, so every plan protects a copy that is not this plugin's.
+                    (selected_plugin == Some(pid) || h == "antigravity" || (h == "hermes" && (hermes_pair || i["component"] == native::HERMES_MCP))) &&
                     i["id"] == native_id && (i["registry_id"] != pid || i["component"] != artifact["component"])
                 }) {
                     protected_installs.insert(native_id.to_owned());
@@ -1431,9 +1432,15 @@ fn install_operation(target: &Value, plugin: &Value, inv: &Value, artifact: &Val
     };
     kind.map(|kind| {
         let name = if artifact["component"].is_string() { &artifact["name"] } else { &plugin["name"] };
-        json!({"target_id":target["id"],"plugin_id":plugin["id"],"name":name,"kind":kind,
+        let mut op = json!({"target_id":target["id"],"plugin_id":plugin["id"],"name":name,"kind":kind,
                "from_version":previous.map(|i|i["version"].clone()).unwrap_or(json!("")),"to_version":artifact["version"],
-               "reason":reason,"artifact":artifact,"previous_id":previous.map(|i|i["id"].clone())})
+               "reason":reason,"artifact":artifact,"previous_id":previous.map(|i|i["id"].clone())});
+        // agy keeps a plugin that is turned off turned off after an install (agy 1.5.19): that is the person's choice,
+        // so the check after the install does not ask for it to be on.
+        if h == "antigravity" && previous.is_some_and(|old| old["enabled"] == false) {
+            op["keeps_off"] = json!(true);
+        }
+        op
     })
 }
 /// The marketplaces of an inventory that its harness cannot load (`broken`, from `native::inventory`).
@@ -1460,7 +1467,7 @@ fn installed_as_planned(observed: &Value, op: &Value) -> Result<()> {
             .iter()
             .any(|p| p["registry_id"] == op["plugin_id"] && p["component"] == op["artifact"]["component"]
                 && p["version"] == op["to_version"]
-                && p["enabled"] != false),
+                && (p["enabled"] != false || op["keeps_off"] == true)),
         "Replacement version/activation did not match; removals stopped"
     );
     Ok(())
