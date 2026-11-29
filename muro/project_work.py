@@ -517,10 +517,44 @@ def _started_as(meta: Any, slug: str, name: str, author: str) -> None:
                              "it is the desktop's to write, not the AI's")
 
 
+def _packaged_inputs(before: Path, manifest: dict[str, Any]) -> dict[str, Path]:
+    """The existing project's own `inputs/<id>/` copies for an offline rebuild of unchanged sources.
+
+    Every source in `manifest` must already exist in the unpacked existing project (`before`) at the
+    exact same pin, selection, license and omissions, and have its `inputs/<id>/` copy beside it.
+    A source that was added, re-pinned, or had its selection, license or omissions changed is refused:
+    a change to a source must verify against its repository.
+    """
+    old_manifest = _read_json(before / "sources.json")
+    old_sources = {src["id"]: src for src in old_manifest.get("sources", [])
+                   if isinstance(src, dict) and isinstance(src.get("id"), str)}
+    sources = manifest.get("sources")
+    if not isinstance(sources, list) or not sources:
+        raise ValueError("sources.json must contain at least one source")
+    copies: dict[str, Path] = {}
+    for src in sources:
+        if not isinstance(src, dict) or not isinstance(src.get("id"), str):
+            raise ValueError("Every source in sources.json must be an object with an id")
+        sid = src["id"]
+        old = old_sources.get(sid)
+        if old is None:
+            raise ValueError(f"Source {sid} is not in the existing project: --packaged-inputs only rebuilds inputs already carried at the same pin")
+        if not isinstance(src.get("commit"), str) or not isinstance(old.get("commit"), str):
+            raise ValueError(f"Source {sid} has no commit pin")
+        if (project._stamp(src) != project._stamp(old)
+                or (src.get("omissions") or []) != (old.get("omissions") or [])):
+            raise ValueError(f"Source {sid} changed its pin, selection, license or omissions: --packaged-inputs only rebuilds unchanged inputs")
+        copy = before / "inputs" / sid
+        if not copy.is_dir() or copy.is_symlink():
+            raise ValueError(f"Source {sid} has no packaged copy in inputs/{sid}/")
+        copies[sid] = copy
+    return copies
+
+
 def commit(work: Path, out: Path, *, expect_digest: str | None = None, create: bool = False, step: str = "patch",
            operation: str, summary: str = "", engine: str | None = None, budget_usd: float | None = None,
            cost_usd: float | None = None, slug: str | None = None, name: str | None = None,
-           author: str | None = None) -> dict[str, Any]:
+           author: str | None = None, packaged_inputs: bool = False) -> dict[str, Any]:
     """Build the package in `work`, record the run and write the project file `out`.
 
     Exactly one of `create` (a new file: refused where one exists) and `expect_digest` (the digest of the file `work`
@@ -529,7 +563,9 @@ def commit(work: Path, out: Path, *, expect_digest: str | None = None, create: b
     it, what it spent (`cost_usd`; None for a run without an AI), `project.json` gets the time
     and the version, `CHANGELOG.md` a new entry on top: the AI's `summary`, then the mechanical `changes`. Then the
     package is built (`build_release`: validation, license and coverage gates, every adapter) and packed with that
-    release. Nothing is written to `out` unless all of it succeeds. Returns `{path, digest, version, run}`.
+    release. With `packaged_inputs`, every unchanged source is verified and built offline from the existing `.mp`'s
+    own `inputs/<id>/` copies without contacting upstreams (for a no-AI Rebuild, ADR-0040). Nothing is written to
+    `out` unless all of it succeeds. Returns `{path, digest, version, run}`.
 
     What ADR-0032 decision 2 leaves to the desktop is not taken from `work`, which the AI could write. For a change,
     `project.json` (but its version and time), `history.json` and the old `CHANGELOG.md` are the file's, and the
@@ -541,6 +577,8 @@ def commit(work: Path, out: Path, *, expect_digest: str | None = None, create: b
     work, out = Path(work).resolve(), Path(out)
     if create == (expect_digest is not None):
         raise ValueError("Name the file a project was checked out from, or create a new one")
+    if packaged_inputs and create:
+        raise ValueError("--packaged-inputs rebuilds an existing project (--expect-digest), not a new one")
     if not isinstance(operation, str) or not operation.strip():
         raise ValueError("Say what the run did (operation)")
     asked = (slug, name, author)
@@ -601,7 +639,8 @@ def commit(work: Path, out: Path, *, expect_digest: str | None = None, create: b
                "budget_usd": budget_usd, "cost_usd": cost_usd, "engine": engine, "operation": operation.strip(),
                "pins": _pins(manifest), "changelog": text or " ".join(lines)}
         release = scratch / "release"
-        build_release(manifest_path, work, release)
+        packaged = _packaged_inputs(before, manifest) if packaged_inputs else None
+        build_release(manifest_path, work, release, packaged_inputs=packaged)
         new_builds = builds(before, release / plugin["slug"]) if before is not None else []
         if new_builds:
             lines = [*lines[:-1], *new_builds, lines[-1]]

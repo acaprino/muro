@@ -14,14 +14,19 @@ from .entries import ENTRIES_FILE, load_entries, validate_entries
 from .factory import (PROMPT_FILES, _helper_name, copy_source_helpers, prompts_dir, runtime_source,
                       unpackaged_reference_errors)
 from .guide import write_release_guide
-from .sources import copyright_notices, inspect_source, notice_paths, parse_capabilities
+from .sources import copyright_notices, inspect_packaged_source, inspect_source, notice_paths, parse_capabilities
 from .custom_instructions import copy_runtime, provenance_ids
 
 
 def build_release(manifest_path: Path, project_root: Path, out_root: Path,
                   capabilities: list | None = None, router_rows: list | None = None,
-                  host_roots: list[Path] | None = None) -> Path:
-    """Validate actual inputs and atomically deliver a new package."""
+                  host_roots: list[Path] | None = None,
+                  packaged_inputs: dict[str, Path] | None = None) -> Path:
+    """Validate actual inputs and atomically deliver a new package.
+
+    When `packaged_inputs` maps a source id to its unpacked `inputs/<id>/` copy from an existing
+    `.mp`, that source is verified and copied offline from that copy rather than fetched from Git.
+    """
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     plugin = manifest.get("plugin", {})
     errors = validate_plugin_identity(plugin, installed_roots=host_roots)
@@ -65,7 +70,12 @@ def build_release(manifest_path: Path, project_root: Path, out_root: Path,
     target = out_root / plugin["slug"]
     if target.exists():
         raise FileExistsError(f"Output already exists: {target}")
-    verified = [(src, *inspect_source(src, project_root, coverage=True)) for src in sources]
+    verified = [
+        (src, *(inspect_packaged_source(src, packaged_inputs[src["id"]])
+                if packaged_inputs and src["id"] in packaged_inputs
+                else inspect_source(src, project_root, coverage=True)))
+        for src in sources
+    ]
     slug, name, version = plugin["slug"], plugin["name"], plugin["version"]
     out_root.mkdir(parents=True, exist_ok=True)
     dist = out_root / f".{slug}.muro-build"
@@ -90,7 +100,8 @@ def build_release(manifest_path: Path, project_root: Path, out_root: Path,
         copy_runtime(project_root, dist, delivery_doc)
         for src in sources:
             # A file the intake AI declared as evidence only is not shipped, and no step may point at it.
-            unpackaged = copy_source_helpers(src, project_root, dist)
+            packaged_dir = packaged_inputs.get(src["id"]) if packaged_inputs else None
+            unpackaged = copy_source_helpers(src, project_root, dist, packaged_dir=packaged_dir)
             errors = unpackaged_reference_errors(capabilities, src["id"], unpackaged)
             if errors:
                 raise ValueError("Invalid helper reference: " + "; ".join(errors))

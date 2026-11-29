@@ -628,11 +628,12 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
             }
         }
     }
-    // A change and a rebuild: what the build would refuse is found, and moved when that is mechanical, before
-    // anything is spent; a Move pin moves its own inputs here when it can, and leaves the AI only the rest.
+    // A change (not a rebuild, which builds offline from the file's own packaged input copies): what the build
+    // would refuse is found, and moved when that is mechanical, before anything is spent; a Move pin moves its
+    // own inputs here when it can, and leaves the AI only the rest.
     let mut moved: Vec<Moved> = vec![];
     let mut moving: Vec<(String, String)> = vec![];
-    if run.create.is_none() {
+    if run.create.is_none() && run.operation != "rebuild" {
         state["phase"] = json!(CHECKING);
         jobs::write_state(&run.dir, state)?;
         let asked = if run.operation == "move_pin" { moves(&run.payload, &run.inputs)? } else { vec![] };
@@ -684,9 +685,8 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
         // the harness builds added).
         let words = match run.operation.as_str() {
             "rebuild" => format!(
-                "Rebuilt by Muro{} without an AI run: the package is the same, built again{}.",
+                "Rebuilt by Muro{} without an AI run: the package is the same, built again.",
                 factory_version(&factory).map(|v| format!(" {v}")).unwrap_or_default(),
-                if moved.is_empty() { String::new() } else { format!(", after moving {} because the files the intake read are the same at the new commit", and_list(&moved.iter().map(|m| m.id.as_str()).collect::<Vec<_>>())) }
             ),
             _ => format!(
                 "Muro moved {} without an AI run: the files the intake read are the same at the new commit, and nothing new was added upstream.",
@@ -709,6 +709,9 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
         }
     }
     commit.push(format!("--operation={}", run.title));
+    if run.operation == "rebuild" {
+        commit.push("--packaged-inputs".to_owned());
+    }
     if ai {
         commit.extend(["--engine=claude-code".to_owned(), format!("--budget={}", run.budget)]);
         if let Some(cost) = state["cost_usd"].as_f64() {
@@ -913,10 +916,11 @@ pub fn change(data: &Path, payload: &Value) -> Result<Value> {
     launch(data, run, state)
 }
 
-/// `rebuild_project {id, digest, step?}`: the project built again by the installed Muro, with no AI run and no
-/// budget: the harness builds a newer factory makes (a host it learned) come into the file, and an input that follows
-/// its upstream's latest commit moves first when the files its intake read are the same there (`prepare_inputs`).
-/// Saved over the file only while it still has `digest`. Needs no coding agent.
+/// `rebuild_project {id, digest, step?}`: the project built again by the installed Muro, with no AI run, no
+/// budget and no network: every input is built from the pinned copy the `.mp` file already carries
+/// (`--packaged-inputs`), so an upstream that moved or cannot be reached never stops a rebuild. The harness
+/// builds a newer factory makes (a host it learned) come into the file. Saved over the file only while it still
+/// has `digest`. Needs no coding agent.
 pub fn rebuild(data: &Path, payload: &Value) -> Result<Value> {
     let id = payload["id"].as_str().unwrap_or("");
     let current = registry(data)?;

@@ -551,7 +551,7 @@ package means is the host AI's, which writes it between `new` (or `unpack`) and 
 ```sh
 muro project new DIR --name N --slug S --author A [--version 0.1.0] [--repository URL [--branch B] [--tag-prefix P]]
 muro project edit FILE.mp --expect-digest SHA256 [--name N] [--author A] [--repository URL [--branch B] [--tag-prefix P] | --no-repository] [--records FILE.json] [--changelog FILE.md]
-muro project commit DIR --out FILE.mp (--expect-digest SHA256 | --create) --operation TEXT [--step patch|minor|major|none] [--summary FILE.md] [--engine E] [--budget USD] [--cost USD]
+muro project commit DIR --out FILE.mp (--expect-digest SHA256 | --create) --operation TEXT [--step patch|minor|major|none] [--summary FILE.md] [--engine E] [--budget USD] [--cost USD] [--packaged-inputs]
 ```
 
 `new` writes a new project's work folder (new or empty): `project.json` (schema 1, `builtin` false, `created` and `changed`
@@ -580,7 +580,7 @@ entries, the license and coverage gates of every source, every adapter), then ap
 then the mechanical differences as a list: inputs added, removed or moved, capabilities added or removed, instruction files
 added, changed or removed, the harness builds the new release has that the file's did not ("Adds the build for antigravity.":
 what a factory that learned a host gives an old project when it is rebuilt) or lost, and the catalog's size), packs the folder with that release and replaces the file under the same
-digest guard. An input the old file already carried at the same pin and selection is taken from its copy, not fetched. Nothing
+digest guard. An input the old file already carried at the same pin and selection is taken from its copy, not fetched. With `--packaged-inputs` (used by a no-AI Rebuild, refusing `--create` or any source whose pin, selection, license or omissions changed), `build_release` also verifies and builds every source offline from the existing file's `inputs/<id>/` copies without contacting upstreams. Nothing
 is written to `--out` unless all of it succeeds. Prints `{path, digest, version, run}`.
 
 All three exit `0` on success and `1` with the reason on stderr (`Project new|edit|commit failed: ...`).
