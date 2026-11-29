@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { harnessWarnings, listedPlugin, listing, inList, pluginState, filterPlugins, cellState, harnessState, syncSummary, syncHeadline, sameOperations, unlisted, exclusiveMode, intervalOptions, stamp, versionOf, removals, removalLabel, applyPayload, appliedNotice, mustReview } from '../src/model.ts';
+import { harnessWarnings, listedPlugin, listing, inList, pluginState, filterPlugins, cellState, harnessState, syncSummary, syncHeadline, sameOperations, unlisted, exclusiveMode, intervalOptions, stamp, versionOf, removals, removalLabel, applyPayload, appliedNotice, mustReview, harnessNames, harnessInitials } from '../src/model.ts';
 import type { Snapshot, Plugin, Plan, Operation, Target, InstalledPlugin } from '../src/types.ts';
 
 // The rules of the window's model (src/model.ts): what a snapshot and a plan say of each plugin, harness and sync. Plan R0, Task 6 took out of this file what tested the
@@ -423,4 +423,9 @@ test('cellState: instructions added to a plugin no one adapted ask for a first a
  assert.deepEqual(cellState(plugin,t,stale,null),{kind:'adapt-again',from:'never'});
  const adapted={...plugin,distributions:[{harness:'codex',path:'/x',version:'2',origin:'muro' as const}]};
  assert.deepEqual(cellState(adapted,t,stale,null),{kind:'adapt-again'});
+});
+
+test('the window names Antigravity', () => {
+  assert.equal(harnessNames.antigravity, 'Antigravity CLI');
+  assert.equal(harnessInitials.antigravity, 'AG');
 });
