@@ -22,6 +22,7 @@ Owner's rule of 2026-11-29, recorded in ADR-0023 and in `AGENTS.md` ("Releasing"
 | Muro's Rust tests with Mukade compiled from `harnesses-json` by a throwaway workflow | Actions, run 46277002735 | 4 failed: no Mukade beside the test programs, which cargo now puts in `target/debug/build/<package>/<hash>/out` |
 | the same, once a debug build looks in `target/debug/tools` (`cli::bundled_tool`) | Actions, run 46277858248 | 322 passed, 0 failed, 4 ignored |
 | `muroctl request discover` with that Mukade, both runs | Actions | the 7 harnesses, under Muro's names, with their configuration folders |
+| the whole Tests run on the branch, with release 0.6.0 as the latest | Actions, run 46278687282 | `tests` passed; in `desktop` the shell, frontend, type, Sigrid, Imago and browser checks passed, the Mukade step failed and the Rust tests were skipped; `program` failed in Build. Both failures are "Mukade v0.6.0 does not answer `harnesses --json`" |
 
 ## Not executed
 
