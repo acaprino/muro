@@ -174,8 +174,8 @@ export function versionOf(p:Plugin):{version:string;commit:string} {
  const commit=resolved==='HEAD'&&p.upstream_revision?`@${p.upstream_revision.slice(0,7)}`:'';
  return builds?{version:builds,commit}:{version:commit||resolved,commit:''};
 }
-export const harnessNames:Record<string,string>={'claude-code':'Claude Code',codex:'Codex',opencode:'OpenCode',pi:'Pi',hermes:'Hermes',deepseek:'DeepSeek'};
-export const harnessInitials:Record<string,string>={'claude-code':'CC',codex:'CX',opencode:'OC',pi:'PI',hermes:'HM',deepseek:'DS'};
+export const harnessNames:Record<string,string>={'claude-code':'Claude Code',codex:'Codex',opencode:'OpenCode',pi:'Pi',hermes:'Hermes',antigravity:'Antigravity CLI',deepseek:'DeepSeek'};
+export const harnessInitials:Record<string,string>={'claude-code':'CC',codex:'CX',opencode:'OC',pi:'PI',hermes:'HM',antigravity:'AG',deepseek:'DS'};
 // Readers of data the page did not write (a project file from elsewhere, a service older than the window): a field of the wrong type is left out, never guessed.
 export const obj=(v:unknown):Record<string,unknown>|null=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
 export const text=(v:unknown,fallback=''):string=>typeof v==='string'?v:fallback;

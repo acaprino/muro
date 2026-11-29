@@ -62,7 +62,7 @@ fn request_with_progress(
         "simulate" => simulate::simulate(data, &payload),
         "cancel_simulation" => simulate::cancel(data, &payload),
         "models" => models::models(data, &payload),
-        "discover" => cli::discover_via_cli(&data.join("discovery-cache")),
+        "discover" => Ok(json!(cli::discover(data, None)?)),
         "mcp_status" => mcp_server::status(data, &payload),
         "install_mcp" => mcp_server::install(data, &payload),
         "remove_mcp" => mcp_server::remove(data, &payload),

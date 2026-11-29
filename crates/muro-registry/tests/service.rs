@@ -2335,3 +2335,276 @@ fn a_reinstall_of_one_plugin_with_no_harness_named_plans_that_plugin_alone() {
     assert_eq!((&ops[0]["plugin_id"], &ops[0]["kind"]), (&json!("example"), &json!("reinstall")));
     assert!(request(&root, "plan", json!({"plugin_id":"example"})).is_err(), "an install still names its harness");
 }
+
+// Antigravity (ADR-0039): the target is the `.gemini/config` folder of a user folder, and agy itself lists, installs
+// and uninstalls. The executable is the stand-in of tests/bin/fake_agy.rs, which behaves as agy 1.5.19 was seen to.
+fn antigravity_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("registry");
+    let config = temp.path().join("home").join(".gemini").join("config");
+    let adapter = temp.path().join("adapter");
+    fs::create_dir_all(&config).unwrap();
+    adapter_at(&adapter, "demo", "1.0.0");
+    (temp, root, config, adapter)
+}
+
+fn adapter_at(folder: &Path, name: &str, version: &str) {
+    fs::create_dir_all(folder.join("skills").join("demo")).unwrap();
+    fs::write(folder.join("plugin.json"), json!({"name":name,"version":version}).to_string()).unwrap();
+    fs::write(
+        folder.join("skills").join("demo").join("SKILL.md"),
+        format!("---\nname: demo\ndescription: demo\n---\n{name} {version}\n"),
+    )
+    .unwrap();
+}
+
+fn revision_of(root: &Path) -> Value {
+    request(root, "registry", json!({})).unwrap()["revision"].clone()
+}
+
+fn antigravity_target(root: &Path, config: &Path, exclusive: bool) {
+    request(root, "save_target", json!({"revision":revision_of(root),"target":{"id":"agy","harness":"antigravity",
+        "name":"Antigravity CLI","root":config,"executable":env!("CARGO_BIN_EXE_fake-agy"),"exclusive":exclusive,"enabled":true}})).unwrap();
+}
+
+#[test]
+fn an_antigravity_target_is_the_config_folder_of_a_user_folder() {
+    let (temp, root, config, _) = antigravity_fixture();
+    let words = "For Antigravity, choose the .gemini/config folder of a user folder: agy keeps its plugins there";
+    let elsewhere = temp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let gemini = config.parent().unwrap();
+    for wrong in [gemini.parent().unwrap(), gemini, elsewhere.as_path()] {
+        let error = request(&root, "save_target", json!({"revision":revision_of(&root),"target":{"id":"agy",
+            "harness":"antigravity","name":"Antigravity CLI","root":wrong,"executable":env!("CARGO_BIN_EXE_fake-agy"),
+            "exclusive":false,"enabled":true}}))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains(words), "{}: {error}", wrong.display());
+    }
+    antigravity_target(&root, &config, false);
+    assert_eq!(request(&root, "registry", json!({})).unwrap()["targets"][0]["harness"], "antigravity");
+}
+
+#[test]
+fn antigravity_lists_what_agy_lists_and_a_snapshot_does_not_run_it() {
+    let (_t, root, config, _) = antigravity_fixture();
+    for (name, manifest) in [("theirs", json!({"name":"theirs"})), ("off", json!({"name":"off","version":"2.0.0"}))] {
+        let folder = config.join("plugins").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("plugin.json"), manifest.to_string()).unwrap();
+    }
+    fs::write(config.join("disabled.txt"), "off\n").unwrap();
+    antigravity_target(&root, &config, false);
+    let unread = snapshot(&root);
+    assert_eq!((&unread["inventory"][0]["complete"], &unread["inventory"][0]["unscanned"]), (&json!(false), &json!(true)), "{unread}");
+    let read = request(&root, "scan", json!({})).unwrap();
+    let inventory = &read["inventory"][0];
+    assert_eq!(inventory["complete"], true, "{read}");
+    let entry = |name: &str| {
+        inventory["plugins"].as_array().unwrap().iter().find(|p| p["id"] == name).unwrap_or_else(|| panic!("{name}: {read}")).clone()
+    };
+    let (theirs, off) = (entry("theirs"), entry("off"));
+    assert_eq!((&theirs["version"], &theirs["enabled"], &theirs["plugin_name"]), (&json!(""), &json!(true), &json!("theirs")));
+    assert_eq!((&off["version"], &off["enabled"]), (&json!("2.0.0"), &json!(false)));
+    for (found, name) in [(&theirs, "theirs"), (&off, "off")] {
+        assert_eq!(found["managed"], false);
+        assert_eq!(
+            Path::new(found["path"].as_str().unwrap()).canonicalize().unwrap(),
+            config.join("plugins").join(name).canonicalize().unwrap()
+        );
+    }
+}
+
+#[test]
+fn antigravity_that_cannot_read_its_manifest_is_not_an_empty_harness() {
+    let (_t, root, config, _) = antigravity_fixture();
+    let theirs = config.join("plugins").join("theirs");
+    fs::create_dir_all(&theirs).unwrap();
+    fs::write(theirs.join("plugin.json"), r#"{"name":"theirs"}"#).unwrap();
+    fs::write(config.join("import_manifest.json"), "{broken").unwrap();
+    antigravity_target(&root, &config, true);
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "{plan}");
+    assert!(plan["blockers"][0].as_str().unwrap().contains("error reading manifest"), "{plan}");
+    assert!(theirs.join("plugin.json").is_file());
+}
+
+fn antigravity_plugin(root: &Path, adapter: &Path, version: &str) {
+    request(root, "save_plugin", json!({"revision":revision_of(root),"plugin":{"id":"demo","name":"Demo","source":adapter,
+        "policy":"pinned","pinned_version":version,"targets":["agy"],
+        "distributions":[{"harness":"antigravity","path":adapter,"version":version}]}}))
+    .unwrap();
+}
+
+fn kinds_of(plan: &Value) -> Vec<String> {
+    plan["operations"].as_array().unwrap().iter().map(|o| o["kind"].as_str().unwrap().to_owned()).collect()
+}
+
+/// Plans, expects those operations and no blocker, and applies them.
+fn apply_planned(root: &Path, expected: &[&str]) {
+    let plan = request(root, "plan", json!({})).unwrap();
+    assert_eq!(plan["blockers"], json!([]), "{plan}");
+    assert_eq!(kinds_of(&plan), expected, "{plan}");
+    request(root, "apply", json!({"plan_id":plan["id"]})).unwrap();
+}
+
+fn nothing_planned(root: &Path) {
+    let plan = request(root, "plan", json!({})).unwrap();
+    assert_eq!((&plan["operations"], &plan["blockers"]), (&json!([]), &json!([])), "{plan}");
+}
+
+#[test]
+fn antigravity_installs_updates_and_uninstalls_through_agy() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    let installed = config.join("plugins").join("demo");
+    apply_planned(&root, &["install"]);
+    assert!(installed.join("plugin.json").is_file());
+    nothing_planned(&root);
+
+    adapter_at(&adapter, "demo", "1.1.0");
+    antigravity_plugin(&root, &adapter, "1.1.0");
+    apply_planned(&root, &["update"]);
+    let entry = snapshot(&root)["inventory"][0]["plugins"][0].clone();
+    assert_eq!((&entry["version"], &entry["managed"], &entry["registry_id"]), (&json!("1.1.0"), &json!(true), &json!("demo")), "{entry}");
+
+    let skill = installed.join("skills").join("demo").join("SKILL.md");
+    fs::write(&skill, "edited by hand").unwrap();
+    let plan = request(&root, "plan", json!({"reinstall":"demo"})).unwrap();
+    assert_eq!(kinds_of(&plan), ["reinstall"], "{plan}");
+    request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap();
+    assert!(fs::read_to_string(&skill).unwrap().contains("demo 1.1.0"));
+
+    request(&root, "remove_plugin", json!({"id":"demo","revision":revision_of(&root)})).unwrap();
+    antigravity_target(&root, &config, true);
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!((kinds_of(&plan), removal_count(&plan)), (vec!["remove".to_owned()], 1), "{plan}");
+    request(&root, "apply", confirmed(&plan)).unwrap();
+    assert!(!installed.exists());
+    assert_eq!(snapshot(&root)["inventory"][0]["plugins"], json!([]));
+}
+
+// agy replaces a plugin of the same name without a word (agy 1.5.19), so Muro must not ask it to.
+#[test]
+fn antigravity_never_replaces_a_copy_that_is_not_muros() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    let theirs = config.join("plugins").join("demo");
+    adapter_at(&theirs, "demo", "9.0.0");
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "{plan}");
+    assert!(plan["blockers"][0].as_str().unwrap().contains("native installation demo already belongs to another plugin"), "{plan}");
+    assert!(fs::read_to_string(theirs.join("plugin.json")).unwrap().contains("9.0.0"));
+    // Taken over, it is the plugin's: the next plan replaces it.
+    request(&root, "take_over", json!({"revision":revision_of(&root),"plugin_id":"demo","target_id":"agy","name":"demo"})).unwrap();
+    apply_planned(&root, &["update"]);
+    assert!(fs::read_to_string(theirs.join("plugin.json")).unwrap().contains("1.0.0"));
+}
+
+#[test]
+fn an_antigravity_plugin_that_changes_name_leaves_no_old_copy() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    apply_planned(&root, &["install"]);
+    adapter_at(&adapter, "demo-two", "2.0.0");
+    antigravity_plugin(&root, &adapter, "2.0.0");
+    apply_planned(&root, &["update"]);
+    assert!(config.join("plugins").join("demo-two").join("plugin.json").is_file());
+    assert!(!config.join("plugins").join("demo").exists());
+    nothing_planned(&root);
+}
+
+#[test]
+fn an_antigravity_plugin_turned_off_stays_off_after_an_update() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    apply_planned(&root, &["install"]);
+    fs::write(config.join("disabled.txt"), "demo\n").unwrap();
+    nothing_planned(&root);
+    adapter_at(&adapter, "demo", "1.1.0");
+    antigravity_plugin(&root, &adapter, "1.1.0");
+    apply_planned(&root, &["update"]);
+    let entry = request(&root, "scan", json!({})).unwrap()["inventory"][0]["plugins"][0].clone();
+    assert_eq!((&entry["version"], &entry["enabled"]), (&json!("1.1.0"), &json!(false)), "{entry}");
+    nothing_planned(&root);
+}
+
+// The name becomes a folder under `config/plugins`: `..` would point agy at its own configuration.
+#[test]
+fn an_antigravity_plugin_named_like_a_folder_is_not_installed() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    for name in [".", ".."] {
+        adapter_at(&adapter, name, "1.0.0");
+        antigravity_plugin(&root, &adapter, "1.0.0");
+        let plan = request(&root, "plan", json!({})).unwrap();
+        assert_eq!(plan["operations"], json!([]), "{name}: {plan}");
+        assert!(plan["blockers"][0].as_str().unwrap().contains("Invalid native plugin name"), "{name}: {plan}");
+    }
+}
+
+// A manifest someone else wrote can call a plugin `..`: `agy plugin uninstall ..` would reach agy's own configuration.
+#[test]
+fn an_antigravity_plugin_named_like_a_folder_is_not_uninstalled() {
+    let (_t, root, config, _) = antigravity_fixture();
+    let folder = config.join("plugins").join("odd");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("plugin.json"), r#"{"name":"..","version":"1.0.0"}"#).unwrap();
+    antigravity_target(&root, &config, true);
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!((kinds_of(&plan), removal_count(&plan)), (vec!["remove".to_owned()], 1), "{plan}");
+    let error = request(&root, "apply", confirmed(&plan)).unwrap_err().to_string();
+    assert!(error.contains("Invalid native plugin selector"), "{error}");
+    assert!(folder.join("plugin.json").is_file());
+}
+
+// agy makes a plugin's name a folder, and Windows compares folder names without case: installing `demo` replaced a
+// hand-installed `Demo` (probed, agy 1.5.20).
+#[test]
+fn antigravity_never_replaces_a_copy_whose_name_differs_only_in_case() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    let theirs = config.join("plugins").join("Demo");
+    adapter_at(&theirs, "Demo", "9.0.0");
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "{plan}");
+    assert!(plan["blockers"][0].as_str().unwrap().contains("already belongs to another plugin"), "{plan}");
+    assert!(fs::read_to_string(theirs.join("plugin.json")).unwrap().contains("9.0.0"));
+}
+
+// The old name is the same folder as the new one: uninstalling it would remove what was just installed.
+#[test]
+fn an_antigravity_name_that_changes_only_in_case_is_not_uninstalled_after_the_update() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    apply_planned(&root, &["install"]);
+    adapter_at(&adapter, "Demo", "2.0.0");
+    antigravity_plugin(&root, &adapter, "2.0.0");
+    apply_planned(&root, &["update"]);
+    let manifest = fs::read_to_string(config.join("plugins").join("Demo").join("plugin.json")).unwrap();
+    assert!(manifest.contains("2.0.0"), "{manifest}");
+    nothing_planned(&root);
+}
+
+#[test]
+fn listed_plugins_whose_antigravity_names_differ_only_in_case_are_both_held_back() {
+    let (temp, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    let other = temp.path().join("other");
+    adapter_at(&other, "DEMO", "1.0.0");
+    request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{"id":"other","name":"Other","source":other,
+        "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+        "distributions":[{"harness":"antigravity","path":other,"version":"1.0.0"}]}}))
+    .unwrap();
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "{plan}");
+    assert_eq!(plan["blocked"].as_array().unwrap().len(), 2, "{plan}");
+}

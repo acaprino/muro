@@ -1,47 +1,37 @@
-use mukade::{catalog as source, exe, model::HarnessId};
+//! What Mukade finds on this computer, by the names Muro uses. Mukade is a program beside `muroctl`, the latest
+//! release when Muro was built (`scripts/desktop_tools.py`): what it prints is the only thing Muro knows of it.
+use anyhow::{Context, Result, ensure};
+use muro_registry::HARNESSES;
 use serde_json::{Value, json};
-use std::path::Path;
 
-pub fn id(h: HarnessId) -> &'static str {
-    match h {
-        HarnessId::ClaudeCode => "claude-code",
-        HarnessId::DeepSeekHarness => "deepseek",
-        _ => h.as_str(),
-    }
+/// The form of `mukade harnesses --json` read here; `scripts/desktop_tools.py` refuses a Mukade with another.
+const SCHEMA: &str = "mukade.harnesses/1";
+/// Mukade's name and Muro's, where they differ.
+const NAMES: [(&str, &str); 2] = [("claude_code", "claude-code"), ("deepseek_harness", "deepseek")];
+
+/// Mukade's name of a harness Muro names.
+pub fn mukade_id(harness: &str) -> &str {
+    NAMES.iter().find(|(_, muro)| *muro == harness).map_or(harness, |(mukade, _)| *mukade)
 }
 
-pub fn catalog() -> Vec<Value> {
-    source::catalog()
-        .harnesses
-        .iter()
-        .map(|entry| {
-            let (executable, _) = exe::resolve_source(entry.id, None);
-            // Mukade's catalog states where each harness keeps its configuration.
-            let config_root = source::config_root(entry.id).map(|(path, _)| path);
-            json!({"harness":id(entry.id),"name":entry.display,"executable":executable,
-            "config_root":config_root,"supported":entry.id != HarnessId::DeepSeekHarness})
-        })
-        .collect()
+fn id(mukade: &str) -> &str {
+    NAMES.iter().find(|(name, _)| *name == mukade).map_or(mukade, |(_, muro)| *muro)
 }
 
-pub fn discover(cache: &Path) -> Vec<Value> {
-    // Version probes run in parallel and Mukade bounds each one. Roots remain session metadata.
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = catalog()
-            .into_iter()
-            .map(|mut entry| {
-                scope.spawn(move || {
-                    let version =
-                        exe::version_of_in(entry["executable"].as_str().unwrap_or(""), Some(cache));
-                    entry["available"] = json!(version.is_some());
-                    entry["version"] = json!(version);
-                    entry
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .filter_map(|handle| handle.join().ok())
-            .collect()
-    })
+/// The discovery records of what `mukade harnesses --json` printed. A harness that was not found has an empty
+/// `executable`; a folder Mukade's catalog does not establish is null. Roots of sessions are not among them.
+pub fn records(answer: &Value) -> Result<Vec<Value>> {
+    ensure!(answer["schema"] == SCHEMA, "Mukade answers {}, Muro reads {SCHEMA}", answer["schema"]);
+    answer["harnesses"].as_array().context("Mukade listed no harnesses")?.iter().map(record).collect()
+}
+
+fn record(found: &Value) -> Result<Value> {
+    let harness = id(found["harness"].as_str().context("Mukade named no harness")?);
+    Ok(json!({
+        "harness":harness,"name":found["name"],"executable":found["executable"]["path"].as_str().unwrap_or(""),
+        "version":found["version"],"available":found["version"].is_string(),
+        "config_root":found["config"]["path"],"config_default":found["config"]["default"],
+        // A harness a newer Mukade adds is found and not managed.
+        "supported":HARNESSES.contains(&harness),
+    }))
 }

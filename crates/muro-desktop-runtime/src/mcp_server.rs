@@ -5,9 +5,8 @@
 //! configuration folder (Claude Code 2.1.332, Codex 0.169.0, 2026-11-28). The entry is the factory's
 //! launcher run by the registry's Python, both absolute paths: a Muro moved or updated elsewhere leaves
 //! an entry that starts another copy, which the status says (`current` false) and Install replaces.
-use crate::{exec, factory::Factory, simulate::SERVER};
+use crate::{cli, exec, factory::Factory, simulate::SERVER};
 use anyhow::{Context, Result, ensure};
-use mukade::{catalog, model::HarnessId};
 use muro_registry::projects::same_file;
 use serde_json::{Value, json};
 use std::{
@@ -44,11 +43,11 @@ fn claude_place(root: &Path, default: Option<&Path>, inherited: Option<&Path>) -
     }
 }
 
-fn agent(target: &Value) -> Result<Option<Agent>> {
+fn agent(data: &Path, target: &Value) -> Result<Option<Agent>> {
     let root = Path::new(target["root"].as_str().context("The harness has no configuration folder")?);
     Ok(match target["harness"].as_str() {
         Some("claude-code") => {
-            let default = catalog::config_default_with(HarnessId::ClaudeCode, &catalog::Vars::from_env());
+            let default = cli::discover_one(data, "claude-code")?["config_default"].as_str().map(PathBuf::from);
             let inherited = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
             let (file, folder) = claude_place(root, default.as_deref(), inherited.as_deref());
             Some(Agent::Claude { file, folder })
@@ -62,7 +61,7 @@ fn agent(target: &Value) -> Result<Option<Agent>> {
 /// the error, in its own words.
 fn run(target: &Value, agent: &Agent, args: &[String]) -> Result<String> {
     let exe = target["executable"].as_str().filter(|exe| !exe.trim().is_empty()).context("The harness has no executable")?;
-    ensure!(!mukade::exe::is_batch(exe), "Choose an executable, not a batch launcher");
+    ensure!(!exec::is_batch(exe), "Choose an executable, not a batch launcher");
     let mut command = Command::new(exe);
     command.args(args);
     match agent {
@@ -150,7 +149,7 @@ fn report(target: &Value, entry: &Value, wanted: Option<&(String, Vec<String>)>)
 /// Muro (`current`). `supported` is false, and nothing runs, for an agent Muro does not register it in.
 pub fn status(data: &Path, payload: &Value) -> Result<Value> {
     let (target, settings) = place(data, payload)?;
-    let Some(agent) = agent(&target)? else {
+    let Some(agent) = agent(data, &target)? else {
         return Ok(json!({"target_id":target["id"],"supported":false,"registered":false,"current":false}));
     };
     let wanted = wanted(&settings)?;
@@ -161,7 +160,7 @@ pub fn status(data: &Path, payload: &Value) -> Result<Value> {
 /// Muro, an older place), and answers the status read again.
 pub fn install(data: &Path, payload: &Value) -> Result<Value> {
     let (target, settings) = place(data, payload)?;
-    let agent = agent(&target)?.context(UNSUPPORTED)?;
+    let agent = agent(data, &target)?.context(UNSUPPORTED)?;
     let wanted = wanted(&settings)?;
     // Claude Code refuses to add a name it has; Codex would overwrite it. One way for both.
     if !entry(&target, &agent)?.is_null() {
@@ -174,7 +173,7 @@ pub fn install(data: &Path, payload: &Value) -> Result<Value> {
 /// `remove_mcp {target_id}`: takes the entry out, when there is one, and answers the status read again.
 pub fn remove(data: &Path, payload: &Value) -> Result<Value> {
     let (target, _) = place(data, payload)?;
-    let agent = agent(&target)?.context(UNSUPPORTED)?;
+    let agent = agent(data, &target)?.context(UNSUPPORTED)?;
     if !entry(&target, &agent)?.is_null() {
         run(&target, &agent, &remove_args(&agent))?;
     }

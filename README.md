@@ -17,7 +17,7 @@
 
 ---
 
-Muro is a Windows desktop app that looks after the coding agents on your computer: Claude Code, Codex, OpenCode, Pi and Hermes Agent. You keep one list of the plugins you want and the harnesses each one goes on. Muro installs them, removes what you no longer want and keeps everything up to date.
+Muro is a Windows desktop app that looks after the coding agents on your computer: Claude Code, Codex, OpenCode, Pi, Hermes Agent and Antigravity CLI. You keep one list of the plugins you want and the harnesses each one goes on. Muro installs them, removes what you no longer want and keeps everything up to date.
 
 The same plugin goes on every harness. When a plugin has no build for one of your harnesses, Muro adapts it to that harness with AI and validates the result, and every package its factory builds comes out in the native form of each harness at once. [One plugin on every harness](#one-plugin-on-every-harness) shows how.
 
@@ -211,9 +211,9 @@ These are the four [reviewed examples](tests/fixtures/package/guide-examples.jso
 | <img src="docs/assets/branding/harnesses/opencode.svg" width="24" alt=""> **[OpenCode](https://opencode.ai/)** | Yes | `adapters/opencode/` | System parts via the V2 package plugin API | — | `mcp.transform` in the package plugin |
 | <img src="docs/assets/branding/harnesses/pi.svg" width="24" alt=""> **[Pi](https://pi.dev/)** | Yes | `adapters/pi/` | Named system section via a package extension | — | `registerMcpServer` in a package extension |
 | <img src="docs/assets/branding/harnesses/hermes.png" width="24" alt=""> **[Hermes Agent](https://github.com/NousResearch/hermes-agent)** | Yes | `adapters/hermes/` | Registered system prompt section up to 4,000 characters; a longer policy goes whole through `pre_llm_call` | — | A second, portable package: `adapters/hermes-mcp/` |
-| **[Antigravity CLI](https://antigravity.google/docs/plugins?tab=cli)** (`agy`) | Not yet | `adapters/antigravity/` | The plugin's `rules/AGENTS.md` up to 24,000 bytes; a longer policy goes whole through a `SessionStart` hook | Supported | `mcp_config.json` of the plugin |
+| **[Antigravity CLI](https://antigravity.google/docs/plugins?tab=cli)** (`agy`) | Yes | `adapters/antigravity/` | The plugin's `rules/AGENTS.md` up to 24,000 bytes; a longer policy goes whole through a `SessionStart` hook | Supported | `mcp_config.json` of the plugin |
 
-The desktop app also finds DeepSeek, which has no plugin adapter yet. Its Sync does not install on Antigravity yet: install that adapter with `agy plugin install` or `muro install`. Each package adapter is a native adapter in the generated release; its `INSTALL.md` covers the host API, installation and activation limits.
+The desktop app also finds DeepSeek, which has no plugin adapter yet. For Antigravity the harness's folder is the `.gemini\config` folder of a user folder ([desktop guide](docs/desktop.md)). Each package adapter is a native adapter in the generated release; its `INSTALL.md` covers the host API, installation and activation limits.
 
 Installing the **complete adapter** lets the harness load the session instructions, the active hooks and the MCP servers declared in `delivery.json`, subject to the host's permissions and trust settings. A source that ships its own MCP server is absorbed with it: the server starts from the files packaged at the pinned commit ([ADR-0030](docs/adr/ADR-0030-absorbed-mcp-servers.md)). A session reached the server's tool on Claude Code, Pi and OpenCode; Codex lists it; Hermes accepts the portable package and no Hermes session was run. See the [live runs](docs/verification/2026-11-21-absorbed-mcp-servers.md). For on-demand capabilities, the standalone `skills/<command>/` directory includes its launcher, catalog, prompts, helpers, notices and offline guide. Keep the directory intact and install any discovery entries alongside it.
 

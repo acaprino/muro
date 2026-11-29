@@ -85,7 +85,7 @@ worker go on meanwhile ([Runtime and storage](#runtime-and-storage)). Where a se
 
 The page reads the registry again when it opens, because the worker writes events while the window is elsewhere; what the window holds shows meanwhile. It says nothing when a run ends: the window already does (the runs are read by `useJobs`). Sigrid has no timeline, so each entry is a row made of its text and badge parts. The list is `pages/activity/entries.ts` (tested in `tests/activity.test.ts`), the page `pages/activity/Activity.tsx` (`tests/browser-activity.mjs`).
 
-Windows-first native portable Tauri application. The Rust registry and desktop runtime live in `crates/`; the UI and native shell live in `apps/desktop/`. The Python factory remains independent and standard-library-only. The GUI communicates with bundled `tools/muroctl.exe` over correlated NDJSON; that backend invokes bundled `tools/mukade.exe` for discovery and executable resolution. Both tools can also be called directly. See [CLI reference](desktop-cli.md).
+Windows-first native portable Tauri application. The Rust registry and desktop runtime live in `crates/`; the UI and native shell live in `apps/desktop/`. The Python factory remains independent and standard-library-only. The GUI communicates with bundled `tools/muroctl.exe` over correlated NDJSON; that backend invokes bundled `tools/mukade.exe`, the program of Mukade's latest release, for discovery and executable resolution. Both tools can also be called directly. See [CLI reference](desktop-cli.md).
 
 ## Run from source
 
@@ -96,20 +96,19 @@ python scripts/desktop_resources.py --out apps/desktop/src-tauri/resources
 npm run desktop
 ```
 
-The resource command verifies the official embedded Python archive hash and refuses to replace an existing directory; `--archive` takes an already downloaded copy of that archive for an offline build. The staged `factory/` is a copy of `muro/`, `prompts/` and the ADRs, and AI adaptation in the app runs that copy. The command stages no package: Muro ships no project (owner decision of 2026-11-25). **This step needs the network** for the Python archive; `--archive` takes an already downloaded copy of it. When the factory changes, stage to a new directory and swap it in place of `apps/desktop/src-tauri/resources`; a stale copy runs the old factory. Build the CLI tools with `cargo build -p muro-desktop-runtime --bins` before launching the app. `npm run build` builds the frontend, `cargo build -p muro-desktop --features custom-protocol` embeds it in a native development executable (the one the packaging command below expects; a debug build keeps a console window). `npm run desktop:build` builds the optimized executable without publishing or installing it.
+The resource command verifies the official embedded Python archive hash and refuses to replace an existing directory; `--archive` takes an already downloaded copy of that archive for an offline build. The staged `factory/` is a copy of `muro/`, `prompts/` and the ADRs, and AI adaptation in the app runs that copy. The command stages no package: Muro ships no project (owner decision of 2026-11-25). **This step needs the network** for the Python archive; `--archive` takes an already downloaded copy of it. When the factory changes, stage to a new directory and swap it in place of `apps/desktop/src-tauri/resources`; a stale copy runs the old factory. Build the CLI tools with `cargo build -p muro-desktop-runtime --bins` and stage Mukade beside them with `python scripts/desktop_tools.py --only-mukade --out target/debug/tools` before launching the app. `npm run build` builds the frontend, `cargo build -p muro-desktop --features custom-protocol` embeds it in a native development executable (the one the packaging command below expects; a debug build keeps a console window). `npm run desktop:build` builds the optimized executable without publishing or installing it.
 
-For an optimized production folder in one step, run `build-release.bat` from the repository root. It runs `npm ci` when `node_modules` is missing (or with `--ci`), stages fresh resources and tools under `.scratch\release`, builds release executables, fetches the Mukade license at the revision pinned in `crates/muro-desktop-runtime/Cargo.toml`, writes the portable folder to `release\` (made again on every build), installs it into `D:\Software\Muro` and removes the staging; cargo's `target\` stays as the build cache. The install copies over the folder: `data\` and anything else only the install holds stay, and it waits while Muro runs from there. `--no-install` stops at `release\`, `--target <folder>` installs elsewhere, `--jobs N` limits parallel Rust jobs. It does not publish, sign or zip the folder. Shinatama, Mukade and Xiox have the same script with the same steps and options.
+For an optimized production folder in one step, run `build-release.bat` from the repository root. It runs `npm ci` when `node_modules` is missing (or with `--ci`), stages fresh resources and tools under `.scratch\release` (Git, curl and the latest release of Mukade, which is never built here), builds release executables, writes the portable folder to `release\` (made again on every build), installs it into `D:\Software\Muro` and removes the staging; cargo's `target\` stays as the build cache. The install copies over the folder: `data\` and anything else only the install holds stay, and it waits while Muro runs from there. `--no-install` stops at `release\`, `--target <folder>` installs elsewhere, `--jobs N` limits parallel Rust jobs. It does not publish, sign or zip the folder. Shinatama, Mukade and Xiox have the same script with the same steps and options.
 
 To prepare a complete portable folder by hand, use fresh output paths:
 
 ```powershell
 python scripts/desktop_tools.py --out .scratch/portable-tools
-Copy-Item target/debug/muroctl.exe,target/debug/mukade.exe .scratch/portable-tools/
-Invoke-WebRequest -Uri https://raw.githubusercontent.com/acaprino/mukade/02baf4fa1f269380fce8b84ccb5a2dbca8676907/LICENSE -OutFile .scratch/portable-tools/Mukade-LICENSE.txt
-python scripts/desktop_package.py --exe target/debug/muro-desktop.exe --resources apps/desktop/src-tauri/resources --tools .scratch/portable-tools --mukade-license .scratch/portable-tools/Mukade-LICENSE.txt --out .scratch/Muro-portable
+Copy-Item target/debug/muroctl.exe .scratch/portable-tools/
+python scripts/desktop_package.py --exe target/debug/muro-desktop.exe --resources apps/desktop/src-tauri/resources --tools .scratch/portable-tools --out .scratch/Muro-portable
 ```
 
-The tools script verifies the official Git and curl archive hashes, retaining licenses and runtime files. The Mukade license command fetches the license from the exact revision pinned in `crates/muro-desktop-runtime/Cargo.toml`; update both together when repinning Mukade. `--mukade-license` is required and the packager copies that file to `LICENSES/Mukade-LICENSE.txt`. The package includes the application, CLI executables, private resources, documentation, examples and SHA-256 manifest. It requires Windows WebView2; managed AI harnesses remain their own installed applications. Move the whole folder, not just `Muro.exe`.
+The tools script verifies the official Git and curl archive hashes, retaining licenses and runtime files. It takes Mukade and its license from Mukade's latest release ([reproduce bundled tooling](desktop-cli.md#reproduce-bundled-tooling)); the packager puts the license at `LICENSES/Mukade-LICENSE.txt`. The package includes the application, CLI executables, private resources, documentation, examples and SHA-256 manifest. It requires Windows WebView2; managed AI harnesses remain their own installed applications. Move the whole folder, not just `Muro.exe`.
 
 ## Registry workflow
 
@@ -212,7 +211,7 @@ you add is yours, and a record Muro wrote becomes yours when you change its word
 no edit is offered (the runtime refuses one); a run of another project does not stop it.
 
 **Export to folder…** (the foot of the workspace) writes the plugin the project's file carries for one harness into a folder
-([ADR-0035](adr/ADR-0035-project-extract.md)). You choose the harness (Claude Code, Codex, OpenCode, Pi or Hermes) and
+([ADR-0035](adr/ADR-0035-project-extract.md)). You choose the harness (Claude Code, Codex, OpenCode, Pi, Hermes or Antigravity CLI) and
 the folder, typed or picked with **Choose folder…**; the page sends `extract_project` and the runtime runs
 [`muro project extract`](cli.md#muro-project-extract-filemp---harness-h---out-dir---cache-dir---expect-digest-sha256). The plugin goes into a
 new folder named after the harness (Hermes can add `hermes-mcp`). The chooser lists the variants in the file.
@@ -331,7 +330,15 @@ One sync runs at a time, whoever asks: the worker, the tray's **Sync now** or a 
 
 For diagnostics, `Muro.exe --request ACTION '<json>'` runs one request through the bundled `muroctl` and prints the result without opening a window (the windowed release build has no console, so prefer `tools\muroctl.exe` for scripts). The actions are listed in [the CLI reference](desktop-cli.md#request-actions). `autostart` and `set_autostart` are answered by the window's shell only, not by `muroctl`. Moving the portable folder rebases registry, receipt and plan paths inside it at the next start.
 
-Claude Code, Codex, OpenCode, Pi and Hermes have separate installation contracts. DeepSeek is discoverable through Mukade but has no Muro plugin adapter. An unavailable command or failed inventory is shown as incomplete, never as an empty installation. Existing host permissions remain authoritative.
+Claude Code, Codex, OpenCode, Pi, Hermes and Antigravity CLI have separate installation contracts. DeepSeek is discoverable through Mukade but has no Muro plugin adapter. An unavailable command or failed inventory is shown as incomplete, never as an empty installation. Existing host permissions remain authoritative.
+
+On Antigravity CLI the harness's configuration folder is `.gemini\config` of a user folder (Add harness fills it in), and Muro
+runs `agy plugin list`, `install` and `uninstall` with `USERPROFILE` and `HOME` set to that user folder. `agy` replaces a
+plugin of the same name without asking, so a plan never installs over a copy Muro did not put there: it says so. Names
+that differ only in case are the same plugin to `agy` on Windows. To let Muro install there, remove that copy with
+`agy plugin uninstall <name>` and sync again; a Muro project installed from Projects takes the copy over instead. A
+plugin you turned off stays off after an update. (`muro install --harness antigravity --home` takes the user folder
+itself, not the configuration folder.)
 
 AI adaptation currently requires Claude Code for its budgeted execution. Codex does not expose an equivalent dollar-budget flag, so the app does not pretend to enforce one. Claude's budget is checked by the host between turns, not a strict prepaid ceiling. Adaptation jobs have a 30-minute deadline; the AI runs of a project have their own, 120 minutes. On Windows their subprocess trees are attached to a kill-on-close job object. Cancellation leaves the registry unchanged unless validated output has already been recorded. Native install commands can have host-specific effects; inspect the plan and resulting activity.
 
@@ -340,6 +347,7 @@ AI adaptation currently requires Claude Code for its budgeted execution. Codex d
 AI work-directory and read-only-factory instructions are agent rules, not an OS filesystem sandbox. Windows process jobs enforce child-process lifetime only; host permissions remain authoritative. Generated manifests must match the resolved upstream revision before their distributions are recorded.
 
 ```powershell
+python scripts/desktop_tools.py --only-mukade --out target/debug/tools   # the Rust tests run against the released Mukade
 cargo test -p muro-registry -p muro-desktop-runtime
 npm test
 npx tsc --noEmit

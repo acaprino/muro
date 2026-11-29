@@ -9,8 +9,22 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The harness kinds Muro has an adapter for: every list of them is this one.
+pub const HARNESSES: [&str; 6] = ["claude-code", "codex", "opencode", "pi", "hermes", "antigravity"];
 pub fn supported(h: &str) -> bool {
-    matches!(h, "claude-code" | "codex" | "opencode" | "pi" | "hermes")
+    HARNESSES.contains(&h)
+}
+/// The user folder of an Antigravity target. Its configuration folder is `<user folder>/.gemini/config`,
+/// where agy keeps its plugins; agy is pointed at the user folder, through `USERPROFILE` and `HOME`.
+pub fn antigravity_home(root: &Path) -> Result<PathBuf> {
+    let named = |folder: &Path, name: &str| {
+        folder.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    root.parent()
+        .filter(|gemini| named(root, "config") && named(gemini, ".gemini"))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .context("For Antigravity, choose the .gemini/config folder of a user folder: agy keeps its plugins there")
 }
 pub fn config(target: &Value) -> Result<PathBuf> {
     let root = Path::new(str_field(target, "root")?);
@@ -23,7 +37,7 @@ pub fn config(target: &Value) -> Result<PathBuf> {
 pub fn command(
     exe: &str,
     args: &[String],
-    env: Option<(&str, &str)>,
+    env: &[(&str, &str)],
     cwd: Option<&Path>,
 ) -> Result<String> {
     ensure!(!exe.trim().is_empty(), "Harness executable is missing");
@@ -36,7 +50,7 @@ pub fn command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some((k, v)) = env {
+    for (k, v) in env {
         c.env(k, native_arg(v));
     }
     if let Some(p) = cwd {
@@ -103,19 +117,21 @@ fn native_arg(value: &str) -> String {
 }
 fn run(target: &Value, args: &[String]) -> Result<String> {
     let h = str_field(target, "harness")?;
-    let env = match h {
-        "claude-code" => "CLAUDE_CONFIG_DIR",
-        "codex" => "CODEX_HOME",
-        "pi" => "PI_CODING_AGENT_DIR",
-        "hermes" => "HERMES_HOME",
+    let root = str_field(target, "root")?;
+    let home;
+    let env: Vec<(&str, &str)> = match h {
+        "claude-code" => vec![("CLAUDE_CONFIG_DIR", root)],
+        "codex" => vec![("CODEX_HOME", root)],
+        "pi" => vec![("PI_CODING_AGENT_DIR", root)],
+        "hermes" => vec![("HERMES_HOME", root)],
+        // agy has no variable of its own: it reads its user home (ADR-0039), and HOME alone is ignored on Windows.
+        "antigravity" => {
+            home = antigravity_home(Path::new(root))?.to_string_lossy().into_owned();
+            vec![("USERPROFILE", home.as_str()), ("HOME", home.as_str())]
+        }
         _ => bail!("No command adapter for {h}"),
     };
-    command(
-        str_field(target, "executable")?,
-        args,
-        Some((env, str_field(target, "root")?)),
-        None,
-    )
+    command(str_field(target, "executable")?, args, &env, None)
 }
 pub fn inventory(target: &Value, receipts: &Value) -> Value {
     let tid = target["id"].as_str().unwrap_or("");
@@ -259,6 +275,23 @@ fn scan(target: &Value) -> Result<(Vec<Value>, String, Vec<Value>)> {
                 .as_array()
                 .context("Missing Codex installed array")?;
             Ok((codex_entries(list, root), hash(&doc["installed"]), vec![]))
+        }
+        "antigravity" => {
+            let output = run(target, &["plugin".into(), "list".into(), "--json".into()])?;
+            let doc: Value = serde_json::from_str(&output).context("Antigravity plugin list did not return JSON")?;
+            let list = doc.as_array().context("Expected Antigravity plugin array")?;
+            // agy names a plugin by its manifest's name; the version is there only when the manifest has one.
+            let entries = list
+                .iter()
+                .map(|p| {
+                    let mut entry = json!({"id":p["name"],"name":p["name"],"version":p["version"].as_str().unwrap_or(""),"path":p["path"].as_str().unwrap_or(""),"managed":false});
+                    if let Some(enabled) = p["enabled"].as_bool() {
+                        entry["enabled"] = json!(enabled);
+                    }
+                    entry
+                })
+                .collect();
+            Ok((entries, hash(&doc), vec![]))
         }
         _ => unreachable!(),
     }
@@ -455,7 +488,7 @@ fn plugin_name(h: &str, entry: &Value) -> Value {
             .as_str()
             .and_then(|id| id.split_once('@'))
             .map_or(Value::Null, |(name, _)| json!(name)),
-        "hermes" => entry["name"].clone(),
+        "hermes" | "antigravity" => entry["name"].clone(),
         _ => Value::Null,
     }
 }
@@ -480,6 +513,7 @@ pub fn manifest(h: &str) -> Result<&'static str> {
         "codex" => ".codex-plugin/plugin.json",
         "pi" | "opencode" => "package.json",
         "hermes" => "plugin.yaml",
+        "antigravity" => "plugin.json",
         _ => bail!("Adapter not available for {h}"),
     })
 }
@@ -500,13 +534,16 @@ pub fn harness_name(h: &str) -> &str {
         "opencode" => "OpenCode",
         "pi" => "Pi",
         "hermes" => "Hermes",
+        "antigravity" => "Antigravity CLI",
         "deepseek" => "DeepSeek",
         other => other,
     }
 }
 /// A name the harness can install a plugin under, and Muro can put in a native id.
 pub fn valid_name(h: &str, name: &str) -> bool {
+    // On Antigravity the name becomes a folder under `config/plugins`.
     !name.is_empty() && !name.starts_with('-') && !name.contains(['@', '/', '\\'])
+        && (h != "antigravity" || plain_component(name))
         || matches!(h, "pi" | "opencode")
 }
 pub fn identity(h: &str, artifact: &Path) -> Result<(String, String)> {
@@ -565,6 +602,11 @@ pub fn distribution_identity(h: &str, path: &Path, recorded: &Value) -> Result<(
     );
     Ok((name, declared))
 }
+/// A native id as the harness tells installations apart. agy makes the name a folder, and Windows compares folder
+/// names without case: installing `demo` replaced `Demo` (probed, agy 1.5.20).
+pub fn id_key(h: &str, id: &str) -> String {
+    if h == "antigravity" { id.to_lowercase() } else { id.to_owned() }
+}
 pub fn native_id(h: &str, plugin_id: &str, name: &str, artifact: &Path) -> Result<String> {
     match h {
         "claude-code" | "codex" => Ok(format!("{name}@muro-{plugin_id}")),
@@ -572,7 +614,7 @@ pub fn native_id(h: &str, plugin_id: &str, name: &str, artifact: &Path) -> Resul
             .map_err(|_| anyhow::anyhow!("Cannot form artifact URL"))?
             .to_string()),
         "pi" => Ok(artifact.to_string_lossy().to_string()),
-        "hermes" => Ok(name.to_owned()),
+        "hermes" | "antigravity" => Ok(name.to_owned()),
         _ => bail!("Unsupported adapter"),
     }
 }
@@ -666,7 +708,7 @@ pub fn install(
                     "--bare".into(),
                     repo.to_string_lossy().to_string(),
                 ],
-                None,
+                &[],
                 None,
             )?;
         }
@@ -680,7 +722,7 @@ pub fn install(
         ];
         let mut add = base.clone();
         add.extend(["add".into(), "--all".into(), "--force".into(), ".".into()]);
-        command("git", &add, None, Some(artifact))?;
+        command("git", &add, &[], Some(artifact))?;
         let mut commit = base;
         commit.extend([
             "-c".into(),
@@ -692,7 +734,7 @@ pub fn install(
             "-m".into(),
             "Prepared plugin artifact".into(),
         ]);
-        command("git", &commit, None, Some(artifact))?;
+        command("git", &commit, &[], Some(artifact))?;
         let revision = command(
             "git",
             &[
@@ -701,7 +743,7 @@ pub fn install(
                 "rev-parse".into(),
                 "HEAD".into(),
             ],
-            None,
+            &[],
             None,
         )?;
         let source = url::Url::from_directory_path(&repo)
@@ -719,6 +761,15 @@ pub fn install(
             args.push("--force".into());
         }
         run(target, &args)?;
+    } else if h == "antigravity" {
+        // agy copies the folder itself and replaces a plugin of the same name without a word (agy 1.5.19): the
+        // plan never asks it to over a copy that is not Muro's.
+        run(target, &["plugin".into(), "install".into(), artifact.to_string_lossy().into_owned()])?;
+        // The replaced name goes, unless it is the same folder as the new one. As in `install_commands`, a failed
+        // removal does not fail the install.
+        if let Some(old) = previous.filter(|old| id_key(h, old) != id_key(h, &id)) {
+            let _ = remove(target, old);
+        }
     } else {
         let data = artifact
             .parent()
@@ -881,6 +932,8 @@ pub fn remove(target: &Value, native_id: &str) -> Result<()> {
         "Invalid native plugin selector"
     );
     let h = str_field(target, "harness")?;
+    // `agy plugin uninstall ..` would reach agy's own configuration folder.
+    ensure!(h != "antigravity" || plain_component(native_id), "Invalid native plugin selector");
     if matches!(h, "opencode" | "pi") {
         let cfg = config(target)?;
         let mut value = optional(&cfg)?;

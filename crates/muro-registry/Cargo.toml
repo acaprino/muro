@@ -26,6 +26,13 @@ path = "tests/bin/fake_codex.rs"
 test = false
 doc = false
 
+# The stand-in for Antigravity CLI that tests/service.rs runs.
+[[bin]]
+name = "fake-agy"
+path = "tests/bin/fake_agy.rs"
+test = false
+doc = false
+
 [[bin]]
 name = "fake-hermes"
 path = "tests/bin/fake_hermes.rs"

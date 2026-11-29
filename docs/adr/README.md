@@ -215,7 +215,8 @@ generated index.
 
 [ADR-0023 — A desktop registry alongside the factory](ADR-0023-global-desktop-registry.md)
 records the native portable Tauri app and its `muroctl`/`mukade` command-line
-tools. They manage harness instances and a desired plugin registry with
+tools; Mukade is its latest release, never a build of it (owner's rule of
+2026-11-29). They manage harness instances and a desired plugin registry with
 reviewable sync plans, and adapt sources through the factory with a real host
 AI. The factory stays independent. Proposed: it implements the owner's approved
 design, and the text is not separately approved. This manual note is outside

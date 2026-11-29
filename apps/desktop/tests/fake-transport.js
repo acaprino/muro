@@ -662,7 +662,7 @@ export function createTransport(scenario = 'default') {
   const extracted = new Set();
   function extractBuild(p, adapters) {
     const harness = String(p.harness ?? ''), folder = String(p.folder ?? '').trim();
-    if (!['claude-code', 'codex', 'opencode', 'pi', 'hermes'].includes(harness)) throw new Error(`No Muro adapter for the harness ${harness}`);
+    if (!['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity'].includes(harness)) throw new Error(`No Muro adapter for the harness ${harness}`);
     if (!isAbsolute(folder)) throw new Error('Name the folder to extract into by its full path');
     if (!adapters.includes(harness)) throw new Error(`This project's build has no adapter for ${harness}: it has ${[...adapters].sort().join(', ')}`);
     const target = `${folder.replace(/[\\/]+$/, '')}/${harness}`;

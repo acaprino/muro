@@ -10,7 +10,7 @@ fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
     native::command(
         "git",
         &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-        Some(("GIT_TERMINAL_PROMPT", "0")),
+        &[("GIT_TERMINAL_PROMPT", "0")],
         cwd,
     )
     .map(|s| s.trim().to_owned())
@@ -84,7 +84,7 @@ fn latest_release(url: &url::Url) -> Result<Option<String>> {
             "\n%{http_code}".into(),
             api,
         ],
-        None,
+        &[],
         None,
     )?;
     let (body, status) = output.rsplit_once('\n').context("Missing HTTP status")?;
@@ -290,7 +290,6 @@ fn checkout_in(
     let selected = plugin_source(&source, str_field(plugin, "source")?).context(ProjectSource)?;
     Ok((selected, revision, reference))
 }
-const HARNESSES: [&str; 5] = ["claude-code", "codex", "opencode", "pi", "hermes"];
 /// What a source holds for one harness.
 enum Found {
     /// The plugin's folder, and the marketplace entry that lists it.
@@ -349,10 +348,19 @@ fn at_the_root(h: &str, source: &Path) -> Result<Found> {
             Err(_) => Found::None,
         });
     }
-    if native::identity(h, source).is_ok()
-        && (!matches!(h, "opencode" | "pi") || read(&source.join("package.json"))?.get(h).is_some())
-    {
-        return Ok(Found::One(source.to_path_buf(), None));
+    if let Ok((_, version)) = native::identity(h, source) {
+        let declared = match h {
+            "opencode" | "pi" => read(&source.join("package.json"))?.get(h).is_some(),
+            // `plugin.json` is a name many tools use: it is agy's only with a version and something agy loads beside it.
+            "antigravity" => {
+                !version.is_empty()
+                    && ["skills", "rules", "hooks.json", "mcp_config.json"].iter().any(|part| source.join(part).exists())
+            }
+            _ => true,
+        };
+        if declared {
+            return Ok(Found::One(source.to_path_buf(), None));
+        }
     }
     let Some(file) = native::marketplace(h).map(|m| source.join(m)) else {
         return Ok(Found::None);
@@ -622,7 +630,7 @@ pub fn resolve_with_projects(
     }
     let mut offered = vec![];
     let project_digest = archive.as_ref().map(|built| built.digest.as_str());
-    for h in HARNESSES {
+    for h in native::HARNESSES {
         // Each harness is independent: a missing or invalid variant leaves the others available.
         let Ok(Some(build)) = native_distribution(h, source, &revision, project_digest) else { continue };
         offered.push(h);
@@ -813,6 +821,29 @@ mod tests {
     fn put(path: &Path, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn an_antigravity_build_is_found_in_a_muro_layout_and_at_the_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let built = temp.path().join("built");
+        put(&built.join("adapters/antigravity/plugin.json"), r#"{"name":"sample","version":"1.0.0"}"#);
+        assert_eq!(found(&built), [dist("antigravity", "adapters/antigravity", "1.0.0")]);
+        let loose = temp.path().join("loose");
+        put(&loose.join("plugin.json"), r#"{"name":"sample","version":"2.0.0"}"#);
+        put(&loose.join("skills/x/SKILL.md"), "x");
+        assert_eq!(found(&loose), [dist("antigravity", "", "2.0.0")]);
+    }
+
+    // `plugin.json` is a name many tools use: at the root it is agy's only with a version and something agy loads.
+    #[test]
+    fn a_root_plugin_json_of_something_else_is_no_antigravity_build() {
+        let temp = tempfile::tempdir().unwrap();
+        put(&temp.path().join("plugin.json"), r#"{"name":"panel","version":"1.0.0"}"#);
+        assert!(found(temp.path()).is_empty());
+        put(&temp.path().join("skills/x/SKILL.md"), "x");
+        put(&temp.path().join("plugin.json"), r#"{"name":"panel"}"#);
+        assert!(found(temp.path()).is_empty());
     }
 
     #[test]

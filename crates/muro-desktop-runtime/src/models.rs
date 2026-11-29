@@ -87,7 +87,7 @@ pub fn models(data: &Path, payload: &Value) -> Result<Value> {
     let registry = muro_registry::service::request(data, "registry", json!({}))?;
     // An empty folder: nothing in it configures the agent.
     let work = tempfile::tempdir()?;
-    let command = simulate::harness_command(&simulate::resolved(harness)?, args, work.path(), &registry["settings"]["ai"]);
+    let command = simulate::harness_command(&simulate::resolved(data, harness)?, args, work.path(), &registry["settings"]["ai"]);
     let done = exec::capture_with_input(command, &input, "The list of models", &|| false, LIMIT)?;
     let models = listed(harness, &done.stdout).map_err(|error| exec::with_output(error, &done))?;
     Ok(json!({"harness":harness,"models":models}))

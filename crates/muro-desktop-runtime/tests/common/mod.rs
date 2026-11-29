@@ -94,6 +94,8 @@ if args[:2] == ["project", "info"] or args[:2] == ["project", "verify"] and "--b
         elif harness == "codex":
             (adapter / ".codex-plugin").mkdir(exist_ok=True)
             (adapter / ".codex-plugin" / "plugin.json").write_text(json.dumps({"name": held["plugin"]["slug"], "version": version}))
+        elif harness == "antigravity":
+            (adapter / "plugin.json").write_text(json.dumps({"name": held["plugin"]["slug"], "version": version}))
         elif harness == "hermes":
             (adapter / "plugin.yaml").write_text(json.dumps({"name": held["plugin"]["slug"], "version": version}))
         else:
