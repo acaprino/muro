@@ -333,3 +333,12 @@ non è naturale e soddisfacente"): classification sized to the result, the first
 naming every area, follow-ups classified again, approval in the classification call,
 the boundary between session text and the capabilities it reaches, and the Muro system
 section every plugin with a skill injects (amending ADR-0016).
+
+Manual note outside the generated index: [ADR-0040: Runs of a project that spend
+nothing, and AI runs that say what they do](ADR-0040-runs-that-spend-nothing.md)
+records the owner's request of 2026-11-29 ("fixa tutto", after a project built before
+the Antigravity adapter could not be installed there): a pin moves with no AI when
+nothing the intake read changed, a run checks its inputs before it spends, Move pin
+takes several inputs, Rebuild builds again with no AI, a missing build is said where it
+is seen, and an AI run shows what it does and what it cost. Proposed: the request is
+the owner's; the text is not separately approved.

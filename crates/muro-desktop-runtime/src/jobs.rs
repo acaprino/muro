@@ -42,8 +42,12 @@ pub fn agent_args(agent: &str, task: &str, budget: f64, model: &str) -> Result<V
             "--strict-mcp-config".into(),
             "--max-budget-usd".into(),
             budget.to_string(),
+            // One event per line as it happens, so the log shows what the run is doing while it goes (`activity`)
+            // and ends with the result event that says what it cost (`spent`). Claude Code prints stream-json in
+            // `-p` only with `--verbose`.
             "--output-format".into(),
-            "json".into(),
+            "stream-json".into(),
+            "--verbose".into(),
             "--no-session-persistence".into(),
         ],
         // Codex has no dollar-budget flag. Do not claim to enforce a budget it cannot enforce.
@@ -158,7 +162,12 @@ pub fn list(data: &Path) -> Result<Vec<Value>> {
         if !path.is_dir() {
             continue;
         }
-        if let Some(state) = read_state(&path) {
+        if let Some(mut state) = read_state(&path) {
+            if state["status"] == "running"
+                && let Some(log) = state["log_path"].as_str().map(PathBuf::from)
+            {
+                state["activity"] = activity(&log);
+            }
             jobs.push(state);
         }
     }
@@ -210,6 +219,115 @@ pub const ADAPTATION_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// One process of AI adaptation (`run_for`, cancellable, `ADAPTATION_LIMIT`).
 pub(crate) fn run(dir: &Path, exe: &str, args: &[String], cwd: &Path, label: &str) -> Result<()> {
     run_for(dir, exe, args, cwd, label, ADAPTATION_LIMIT, true)
+}
+
+/// The agent of an AI run (`run_for`), and what it spent once it ends, as its result event says (`spent`), written into
+/// `state` as `cost_usd` whether the run succeeded or not: a run stopped by its budget cost what it cost.
+pub(crate) fn run_agent(dir: &Path, exe: &str, args: &[String], cwd: &Path, label: &str, limit: Duration,
+                        state: &mut Value) -> Result<()> {
+    let log = dir.join("output.log");
+    let from = fs::metadata(&log).map(|meta| meta.len()).unwrap_or(0);
+    let result = run_for(dir, exe, args, cwd, label, limit, true);
+    if let Some(cost) = spent(&log, from) {
+        state["cost_usd"] = json!(cost);
+        let _ = write_state(dir, state);
+    }
+    result
+}
+
+/// What Claude Code says a run cost (`total_cost_usd` of its result event), from what it added to the log after
+/// `from`; None when it printed no result.
+pub fn spent(log: &Path, from: u64) -> Option<f64> {
+    let mut file = fs::File::open(log).ok()?;
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes).ok()?;
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .find(|event| event["type"] == "result")
+        .and_then(|event| event["total_cost_usd"].as_f64())
+}
+
+/// How much of the end of a log `activity` reads: one tool result can be a whole file, so a small tail can hold no
+/// complete event.
+const ACTIVITY_TAIL: u64 = 512 * 1024;
+const ACTION_CHARS: usize = 140;
+
+/// What a running AI run did last, from the end of its log (Claude Code's stream-json): `{action, updated}`, the last
+/// tool it used or the last thing it said, in words, and when the log last grew (Unix seconds). Null before the log
+/// has anything; `action` is null while no event of the agent is in the tail.
+pub fn activity(log: &Path) -> Value {
+    let Ok(meta) = fs::metadata(log) else { return Value::Null };
+    if meta.len() == 0 {
+        return Value::Null;
+    }
+    let updated = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map(|age| age.as_secs());
+    let action = (|| -> Option<String> {
+        let mut file = fs::File::open(log).ok()?;
+        file.seek(SeekFrom::Start(meta.len().saturating_sub(ACTIVITY_TAIL))).ok()?;
+        let mut bytes = vec![];
+        file.read_to_end(&mut bytes).ok()?;
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+            .filter(|event| event["type"] == "assistant")
+            .find_map(|event| described(&event["message"]["content"]))
+    })();
+    json!({"action": action, "updated": updated})
+}
+
+/// The last tool use or text of an assistant message, in a few words: "Reading capabilities/x.md".
+fn described(content: &Value) -> Option<String> {
+    for item in content.as_array()?.iter().rev() {
+        match item["type"].as_str() {
+            Some("tool_use") => {
+                let input = &item["input"];
+                let name = item["name"].as_str().unwrap_or("a tool");
+                let what = ["file_path", "path", "pattern", "command", "description"]
+                    .iter()
+                    .find_map(|key| input[*key].as_str())
+                    .unwrap_or("");
+                let verb = match name {
+                    "Read" => "Reading",
+                    "Write" => "Writing",
+                    "Edit" | "MultiEdit" => "Editing",
+                    "Glob" | "Grep" => "Searching",
+                    "Bash" => "Running",
+                    "TodoWrite" => "Planning",
+                    other => other,
+                };
+                return Some(short(&format!("{verb} {}", in_work(what))));
+            }
+            Some("text") => {
+                let text = item["text"].as_str().unwrap_or("").trim();
+                if let Some(first) = text.lines().find(|line| !line.trim().is_empty()) {
+                    return Some(short(first.trim()));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A path inside a run's work folder, from the folder: what the person recognises in the project.
+fn in_work(text: &str) -> String {
+    let unified = text.replace('\\', "/");
+    match unified.rfind("/work/") {
+        Some(at) => unified[at + "/work/".len()..].to_owned(),
+        None => unified,
+    }
+}
+
+fn short(text: &str) -> String {
+    let line: String = text.chars().filter(|c| !c.is_control()).collect();
+    if line.chars().count() <= ACTION_CHARS {
+        return line;
+    }
+    format!("{}…", line.chars().take(ACTION_CHARS - 1).collect::<String>())
 }
 
 /// Why a process that failed says it did, from what it added to the job's log after `from`: the words Claude Code
@@ -399,7 +517,7 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
             run_lock
                 .try_lock_exclusive()
                 .context("Another AI adaptation is active; retry after it finishes")?;
-            run(&dir, &exe, &args, &package, "AI adaptation")?;
+            run_agent(&dir, &exe, &args, &package, "AI adaptation", ADAPTATION_LIMIT, &mut state)?;
             let manifest = package.join("sources.json");
             let document: Value = serde_json::from_slice(
                 &fs::read(&manifest).context("AI did not produce sources.json")?,

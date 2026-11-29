@@ -6,6 +6,8 @@
 // holds back is "Not ready" with the service's reason, never what the snapshot shows; and a column with neither a current plan nor a recorded check of this revision asks for a check.
 // The name of a plugin opens its dialog and the name of a harness its inspector (the page decides where they open); a column only says how many changes wait there,
 // and its inspector syncs that harness alone. The rows are one tab stop: the arrows, Home and End move between them.
+// A plugin from a Muro project whose file holds no build for a harness is "Not built" there, not a dash: every harness is one Muro builds, so the file was made by an earlier Muro,
+// and its tooltip says that Rebuild, in the project, makes the build with no AI run (owner, 2026-11-29, after a missing build read as "not selected").
 import * as React from 'react';
 import { NARROW, useMedia } from '@acaprino/sigrid';
 import { ItemList, ItemRow } from '@acaprino/sigrid/components';
@@ -214,11 +216,22 @@ function Cell({ state, plugin, target, checked }: { state: CellStatus; plugin: P
     case 'unknown': return <Text variant="muted">Unknown</Text>;
     case 'paused': return <Text variant="muted">Paused</Text>;
     default:
+      if (notBuilt(plugin, target)) return <Badge variant="outline" title={notBuiltWhy(plugin, target)}>Not built</Badge>;
       // Not chosen here: a quiet dash, so the cell is not read as missing, and the words for a screen reader.
       if (plugin.project_source_error || !plugin.distributions.some(d => d.harness === target.harness && d.path)) return <Text variant="muted" title="Not selected for this harness"><span aria-hidden="true">–</span><Text srOnly>Not selected</Text></Text>;
       action = 'Select for sync';
   }
   return <CellAction label={action} state={state} plugin={plugin} target={target} />;
+}
+
+/** A plugin from a Muro project whose file holds no build for this harness: Muro builds every harness, so an earlier Muro made the file. */
+export function notBuilt(plugin: Plugin, target: Target): boolean {
+  return !!plugin.resolved_project && !plugin.project_source_error && !plugin.distributions.some(d => d.harness === target.harness && d.path);
+}
+/** Why, and what to do: the file, and Rebuild in the project. */
+function notBuiltWhy(plugin: Plugin, target: Target): string {
+  const file = plugin.source.split(/[\\/]/).pop() || plugin.name;
+  return `${file} holds no build for ${target.name}: an earlier Muro made it. Open the project in Projects and choose Rebuild (More): no AI run, no cost.`;
 }
 
 function CellAction({ label, state, plugin, target }: { label: string; state: CellStatus; plugin: Plugin; target: Target }) {
@@ -276,7 +289,7 @@ function cellWords(state: CellStatus, plugin: Plugin, target: Target, checked: b
     case 'unscanned': return 'Check installation';
     case 'unknown': return 'Unknown';
     case 'paused': return 'Paused';
-    default: return plugin.project_source_error || !plugin.distributions.some(d => d.harness === target.harness && d.path) ? null : 'Not selected';
+    default: return notBuilt(plugin, target) ? 'Not built' : plugin.project_source_error || !plugin.distributions.some(d => d.harness === target.harness && d.path) ? null : 'Not selected';
   }
 }
 

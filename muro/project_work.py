@@ -480,6 +480,25 @@ def changes(before: Path | None, after: Path) -> list[str]:
     return lines
 
 
+def _harnesses(release: Path) -> set[str]:
+    adapters = release / "adapters"
+    return {path.name for path in adapters.iterdir() if (path / "INSTALL.md").is_file()} if adapters.is_dir() else set()
+
+
+def builds(before: Path, release: Path) -> list[str]:
+    """The harness builds a new release has that the file's did not, and the ones it lost, as changelog lines: what
+    a factory that learned a new host adds to an old project on its next build. `before` is the unpacked old file."""
+    old_release = before / "release"
+    slug = _read_json(before / "sources.json").get("plugin", {}).get("slug", "")
+    old, new = _harnesses(old_release / slug) if slug else set(), _harnesses(release)
+    lines = []
+    if new - old:
+        lines.append(f"Adds the build for {', '.join(sorted(new - old))}.")
+    if old - new:
+        lines.append(f"No longer has a build for {', '.join(sorted(old - new))}.")
+    return lines
+
+
 def _run_id(runs: list, slug: str, version: str) -> str:
     taken = {run.get("id") for run in runs if isinstance(run, dict)}
     base, number, candidate = f"{slug}-v{version}", 2, f"{slug}-v{version}"
@@ -500,12 +519,14 @@ def _started_as(meta: Any, slug: str, name: str, author: str) -> None:
 
 def commit(work: Path, out: Path, *, expect_digest: str | None = None, create: bool = False, step: str = "patch",
            operation: str, summary: str = "", engine: str | None = None, budget_usd: float | None = None,
-           slug: str | None = None, name: str | None = None, author: str | None = None) -> dict[str, Any]:
+           cost_usd: float | None = None, slug: str | None = None, name: str | None = None,
+           author: str | None = None) -> dict[str, Any]:
     """Build the package in `work`, record the run and write the project file `out`.
 
     Exactly one of `create` (a new file: refused where one exists) and `expect_digest` (the digest of the file `work`
     was checked out from: refused when the file changed since). The version moves by `step` from the file's version
-    (a new project keeps its own). The run goes to `history.json` with the pins it used, `project.json` gets the time
+    (a new project keeps its own). The run goes to `history.json` with the pins it used and, when the agent reported
+    it, what it spent (`cost_usd`; None for a run without an AI), `project.json` gets the time
     and the version, `CHANGELOG.md` a new entry on top: the AI's `summary`, then the mechanical `changes`. Then the
     package is built (`build_release`: validation, license and coverage gates, every adapter) and packed with that
     release. Nothing is written to `out` unless all of it succeeds. Returns `{path, digest, version, run}`.
@@ -577,10 +598,14 @@ def commit(work: Path, out: Path, *, expect_digest: str | None = None, create: b
         lines = changes(before, work)
         text = summary.strip()
         run = {"id": _run_id(runs, plugin["slug"], version), "time": now, "version": version, "status": "completed",
-               "budget_usd": budget_usd, "engine": engine, "operation": operation.strip(), "pins": _pins(manifest),
-               "changelog": text or " ".join(lines)}
+               "budget_usd": budget_usd, "cost_usd": cost_usd, "engine": engine, "operation": operation.strip(),
+               "pins": _pins(manifest), "changelog": text or " ".join(lines)}
         release = scratch / "release"
         build_release(manifest_path, work, release)
+        new_builds = builds(before, release / plugin["slug"]) if before is not None else []
+        if new_builds:
+            lines = [*lines[:-1], *new_builds, lines[-1]]
+            run["changelog"] = text or " ".join(lines)
         runs.append(run)
         _write_json(work / "history.json", {**history, "runs": runs})
         meta.update({"version": version, "changed": now})

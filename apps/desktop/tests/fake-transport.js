@@ -488,6 +488,8 @@ export function createTransport(scenario = 'default') {
   function startRun(fields, effect) {
     const id = `00000000-0000-4000-8000-${String(++runs).padStart(12, '0')}`;
     const job = { id, kind: 'project', time: nowSeconds(), status: 'running', log_path: `D:/isolated/data/jobs/${id}/output.log`, ...fields };
+    // What the runtime reads from the agent's log while a run goes (jobs::activity); a rebuild has no agent.
+    if (fields.operation !== 'rebuild') job.activity = { action: 'Reading capabilities/visual-direction.md', updated: nowSeconds() - 8 };
     jobs.push(job);
     effects.set(id, effect);
     if (flags.runEnds) setTimeout(() => settle(job, flags.runEnds), flags.runDelay);
@@ -576,11 +578,17 @@ export function createTransport(scenario = 'default') {
       change = () => { entry.info.inputs = entry.info.inputs.filter(i => i.id !== id); entry.info.decisions = entry.info.decisions.filter(d => d.source !== id); };
     }
     if (operation === 'move_pin') {
-      const id = line(p.input, 'The input');
-      if (!known(id)) throw new Error(`This project has no input ${id}`);
-      const to = typeof p.to === 'string' && p.to.trim() ? line(p.to.trim(), 'The release to move to') : '';
-      title = `Move ${id} to ${to || 'its newest release'}`;
-      change = () => { entry.info.inputs.find(i => i.id === id).release = to || 'v9.9.9'; };
+      // `moves: [{input, to}]` moves several pins in one run; else the one `input` with its `to`.
+      const asked = Array.isArray(p.moves) ? p.moves : [{ input: p.input, to: p.to }];
+      const moving = asked.map(m => {
+        const id = line(m.input, 'The input');
+        if (!known(id)) throw new Error(`This project has no input ${id}`);
+        if (inputs.find(i => i.id === id).pin === 'static') throw new Error(`${id} is frozen at the commit that was reviewed: its pin is not moved from here`);
+        return { id, to: typeof m.to === 'string' && m.to.trim() ? line(m.to.trim(), 'The release to move to') : '' };
+      });
+      if (new Set(moving.map(m => m.id)).size !== moving.length) throw new Error('An input is named twice');
+      title = moving.length === 1 ? `Move ${moving[0].id} to ${moving[0].to || 'its newest release'}` : `Move ${moving.slice(0, -1).map(m => m.id).join(', ')} and ${moving[moving.length - 1].id}`;
+      change = () => { for (const m of moving) entry.info.inputs.find(i => i.id === m.id).release = m.to || 'v9.9.9'; };
     }
     if (operation === 'instructions') {
       const edits = instructionEdits(p.instructions);
@@ -592,6 +600,19 @@ export function createTransport(scenario = 'default') {
       if (entry.info.digest !== p.digest) throw new Error(CHANGED);
       change();
       recordRun(entry, { step, title, budget });
+    });
+  }
+  // rebuild_project {id, digest}: the installed Muro builds the project again, no AI run and no budget (project_jobs::rebuild): every harness it knows gets a build.
+  function rebuildProject(p) {
+    const entry = listedFile(p.id);
+    digestGiven(p.digest, 'rebuild');
+    if (p.digest !== entry.info.digest) throw new Error(CHANGED);
+    ensureIdle();
+    const title = 'Rebuild with Muro 0.12.1';
+    return startRun({ project_id: p.id, operation: 'rebuild', title, phase: 'Opening the project', budget_usd: null, model: '', file: entry.path, message: 'No AI run: Muro builds the project again; the file is replaced only when the build succeeds' }, () => {
+      if (entry.info.digest !== p.digest) throw new Error(CHANGED);
+      entry.adapters = ['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity'];
+      recordRun(entry, { step: 'patch', title, budget: null });
     });
   }
   // edit_project {id, digest, name?, author?, repository?, records?, changelog?}: offline, on the file the page read; repository null takes it away.
@@ -674,7 +695,9 @@ export function createTransport(scenario = 'default') {
   function projectUpdates({ id }) {
     const entry = listedFile(id);
     if (flags.updatesError) throw new Error(flags.updatesError);
-    return { id, digest: entry.info.digest, inputs: entry.info.inputs.map((i, n) => ({ id: i.id, pin: i.pin, pinned: i.release || i.commit || '', upstream: n === 0 ? 'v9.9.9' : i.release || i.commit, status: n === 0 ? 'behind' : 'current', note: '' })) };
+    // The first input is behind its upstream, and so is each one `flags.updatesBehind` names (a latest commit moves to c0ffee1).
+    const behind = (i, n) => n === 0 || (flags.updatesBehind || []).includes(i.id);
+    return { id, digest: entry.info.digest, inputs: entry.info.inputs.map((i, n) => ({ id: i.id, pin: i.pin, pinned: i.release || i.commit || '', upstream: n === 0 ? 'v9.9.9' : behind(i, n) ? (i.pin === 'head' ? 'c0ffee1' : 'v2.0.0') : i.release || i.commit, status: behind(i, n) ? 'behind' : 'current', note: '' })) };
   }
   // cancel_job {id}: the runtime only asks the run to stop and says so; the run ends a moment later (here at once, unless flags.cancelHolds).
   function cancelJob({ id }) {
@@ -791,6 +814,7 @@ export function createTransport(scenario = 'default') {
       case 'install_project': return installProject(payload);
       case 'create_project': return createProject(payload);
       case 'project_job': return projectJob(payload);
+      case 'rebuild_project': return rebuildProject(payload);
       case 'edit_project': return editProject(payload);
       case 'delete_project': return deleteProject(payload);
       case 'release_project': return releaseProject(payload);

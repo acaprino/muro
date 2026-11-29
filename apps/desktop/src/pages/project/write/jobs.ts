@@ -67,8 +67,9 @@ const WORDS: Record<ProjectOperation, OperationWords> = {
   harmonize: { title: 'Harmonize again', submit: 'Harmonize', does: 'The AI harmonizes the project again.', about: 'The AI reads the inputs and the decision records again and fixes what no longer holds.' },
   add_input: { title: 'Add an input', submit: 'Add input', does: 'The AI adds the input.', about: 'The AI pins the input, reads it and harmonizes it with the others.' },
   remove_input: { title: 'Remove an input', submit: 'Remove input', does: 'The AI removes the input.', about: 'What only this input brought leaves the project. The AI harmonizes what remains.' },
-  move_pin: { title: 'Move a pin', submit: 'Move pin', does: 'The AI moves the pin.', about: 'The AI compares the pinned commit with the new one, reads the input again and reviews the choices the difference touches.' },
+  move_pin: { title: 'Move a pin', submit: 'Move pin', does: 'The pin moves.', about: 'Muro compares the pinned commit with the new one first: when the files the input\'s intake read are the same there and nothing new was added, the pin moves with no AI run and no cost. Otherwise the AI reads the input again and reviews the choices the difference touches.' },
   instructions: { title: 'Your instructions', submit: 'Save and harmonize', does: 'The AI harmonizes the instructions with the inputs.', about: 'Your own Markdown notes. The AI decides how each one fits with the inputs and records why; it never changes them.' },
+  rebuild: { title: 'Rebuild', submit: 'Rebuild', does: 'Muro builds the project again.', about: 'No AI run and no cost: the installed Muro builds the same package again, so every harness it knows gets a build.' },
 };
 /** The words of a dialog and its button for an operation (`create` is a new project). */
 export const operationWords = (operation: ProjectOperation): OperationWords => WORDS[operation];
@@ -262,9 +263,11 @@ export type NewProjectForm = { name: string; slug: string; author: string; folde
 export type NewProjectPayload = { name: string; slug: string; author: string; folder: string; inputs: { source: string }[]; request: string; repository: ProjectRepository | null; budget_usd: number };
 /** What the dialog of a change holds, as typed: the budget as text and, by operation, `source` (add_input), `input` (remove_input, move_pin), `to` (move_pin: empty is the newest release) or `instructions`
  * (the edits `instructionDiff` made). `step` is the version step; without it the operation's default. */
-export type ChangeForm = { budget: string; step?: VersionStep; request?: string; source?: string; input?: string; to?: string; instructions?: readonly InstructionEdit[] };
+export type ChangeForm = { budget: string; step?: VersionStep; request?: string; source?: string; input?: string; to?: string; also?: readonly string[]; instructions?: readonly InstructionEdit[] };
+/** A pin a Move pin moves: the input, and the release or commit (empty: the newest). */
+export type PinMove = { input: string; to: string };
 /** `project_job`: the keys the runtime reads, and for each operation only the ones it uses. */
-export type ChangePayload = { id: string; digest: string; operation: ChangeOperation; budget_usd: number; step: VersionStep; request: string; source?: string; input?: string; to?: string; instructions?: InstructionEdit[] };
+export type ChangePayload = { id: string; digest: string; operation: ChangeOperation; budget_usd: number; step: VersionStep; request: string; source?: string; input?: string; to?: string; moves?: PinMove[]; instructions?: InstructionEdit[] };
 /** What an edit by hand changes: only the keys present are sent. `repository` null takes it away; an empty address does too. */
 export type EditPatch = { name?: string; author?: string; repository?: ProjectRepository | null; records?: readonly ProjectRecord[]; changelog?: string };
 /** `edit_project`: the digest of the file the page read, and what changes. */
@@ -297,6 +300,9 @@ export function changePayload(id: string, digest: string, operation: ChangeOpera
   if (operation === 'add_input') payload.source = (form.source ?? '').trim();
   if (operation === 'remove_input' || operation === 'move_pin') payload.input = (form.input ?? '').trim();
   if (operation === 'move_pin') payload.to = (form.to ?? '').trim();
+  // The other inputs moved in the same run, each to its newest release or commit (the runtime reads `moves` when it is there).
+  const also = (form.also ?? []).map(id => id.trim()).filter(id => id && id !== payload.input);
+  if (operation === 'move_pin' && also.length) payload.moves = [{ input: payload.input ?? '', to: payload.to ?? '' }, ...also.map(input => ({ input, to: '' }))];
   if (operation === 'instructions') payload.instructions = (form.instructions ?? []).map(edit => ({ path: edit.path.trim(), text: edit.text }));
   return payload;
 }
@@ -314,6 +320,21 @@ export function editPayload(id: string, digest: string, patch: EditPatch): EditP
 
 /** `delete_project` for the project `id`, with the revision of the registry the page read. */
 export const deletePayload = (id: string, revision: number): DeletePayload => ({ id, revision });
+
+// ---------- rebuilding a project, with no AI ----------
+
+/** `rebuild_project`: the digest of the file the page read. */
+export type RebuildPayload = { id: string; digest: string };
+export const rebuildPayload = (id: string, digest: string): RebuildPayload => ({ id, digest });
+/** The harnesses Muro builds that the file's own build lacks (an older Muro made it): what Rebuild adds. Empty when the page does not know what the file holds. */
+export function missingBuilds(held: readonly string[] | undefined): string[] {
+  if (!Array.isArray(held) || held.length === 0) return [];
+  return EXTRACT_HARNESSES.filter(h => !held.includes(h));
+}
+/** What the page says of the actions of a project, in one line: which are AI runs that spend the budget, and which cost nothing. */
+export const ACTIONS_NOTE = 'No AI and no cost: Rebuild, Release, Export. AI runs on your budget: Add input, Harmonize again.';
+/** What Rebuild does, as its tooltip. */
+export const REBUILD_HINT = 'Builds the project again with this Muro: no AI run, no cost. Use it after a Muro update to get the builds of new harnesses.';
 
 // ---------- releasing a project ----------
 
@@ -427,6 +448,16 @@ export function endedBetween(before: readonly Job[], after: readonly Job[]): Job
 }
 /** The jobs with `job` in place of the one of its id, or first when it is new. */
 export const upsertJob = (jobs: readonly Job[], job: Job): Job[] => (jobs.some(j => j.id === job.id) ? jobs.map(j => (j.id === job.id ? job : j)) : [job, ...jobs]);
+
+/** What a running run did last, in words, with how long ago (`nowSeconds`): "Reading capabilities/x.md · 12 s ago". Null before the log says anything. */
+export function activityLine(job: Job, nowSeconds: number): string | null {
+  const activity = job.activity;
+  if (!activity) return null;
+  const ago = typeof activity.updated === 'number' ? Math.max(0, Math.floor(nowSeconds - activity.updated)) : null;
+  const when = ago === null ? '' : ago < 60 ? `${ago} s ago` : `${Math.floor(ago / 60)} min ago`;
+  if (activity.action) return when ? `${activity.action} · ${when}` : activity.action;
+  return when ? `Last output ${when}` : null;
+}
 
 /** What to say when a project run is over, in the runtime's words (its title and its message), and whether it is an error. Null while it runs, and for a status this window does not know. */
 export function outcomeOf(job: Job): { text: string; error: boolean } | null {

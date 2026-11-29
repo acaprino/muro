@@ -209,6 +209,22 @@ def test_commit_after_a_change_moves_the_version_records_the_run_and_lists_what_
     project.verify(mp, tmp_path / "cache")
 
 
+def test_a_rebuild_without_ai_says_which_harness_builds_it_adds_and_records_what_the_run_spent(tmp_path, mp):
+    """A factory that learned a new host gives an old project that build on its next commit, with no AI (owner,
+    2026-11-29): the changelog says which build is new. An AI run's own cost goes to the history beside its budget."""
+    work, digest = checkout(mp, tmp_path)
+    slug = json.loads((work / "sources.json").read_text(encoding="utf-8"))["plugin"]["slug"]
+    shutil.rmtree(work / "release" / slug / "adapters" / "antigravity")   # the file an older factory built
+    old = tmp_path / "old.mp"
+    project.pack(work, old, release_dir=work / "release")
+    work, digest = project.unpack(old, tmp_path / "work2"), project.digest(old)
+    done = project_work.commit(work, old, expect_digest=digest, operation="Rebuild", cost_usd=0.0)
+    entry = project.info(old, tmp_path / "cache2")["changelog"].split("\n\n# ")[0]
+    assert "- Adds the build for antigravity." in entry
+    assert done["run"]["cost_usd"] == 0.0 and done["run"]["budget_usd"] is None
+    assert (project.cached(old, tmp_path / "cache3") / "release" / slug / "adapters" / "antigravity" / "INSTALL.md").is_file()
+
+
 def test_commit_refuses_a_file_that_changed_since_the_checkout(tmp_path, mp):
     work, digest = checkout(mp, tmp_path)
     before = mp.read_bytes()

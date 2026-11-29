@@ -25,8 +25,13 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// The changes of an existing project that an AI run makes.
+/// The changes of an existing project that an AI run makes. A Move pin whose inputs all move mechanically
+/// (`repin`) runs no AI; a rebuild (`rebuild`) never does.
 pub const OPERATIONS: [&str; 5] = ["harmonize", "add_input", "remove_input", "move_pin", "instructions"];
+/// The phase in which a run checks every input against its upstream before anything is spent (`prepare_inputs`).
+pub const CHECKING: &str = "Checking the inputs against their upstreams";
+/// The phase of the AI's own work.
+pub const AI_PHASE: &str = "AI intake and harmonization";
 /// What a page says when the coding agent of the AI settings is not Claude Code.
 pub const NEEDS_CLAUDE: &str =
     "Making and changing a project needs Claude Code (the only agent Muro can hold to a budget). Choose Claude Code in Settings → AI.";
@@ -307,17 +312,25 @@ pub fn task(operation: &str, payload: &Value, inputs: &[Value]) -> Result<(Strin
             )
         }
         "move_pin" => {
-            let id = line(&payload["input"], "The input")?;
-            ensure!(known(id.as_str()), "This project has no input {id}");
-            let to = match payload["to"].as_str().map(str::trim) {
-                Some(to) if !to.is_empty() => line(&json!(to), "The release to move to")?,
-                _ => String::new(),
+            let moving = moves(payload, inputs)?;
+            let target = |to: &str| {
+                if to.is_empty() { "its newest published release (or its latest commit, for an upstream without releases)".to_owned() } else { format!("{to:?}") }
             };
-            let target = if to.is_empty() { "its newest published release (or its latest commit, for an upstream without releases)".to_owned() } else { format!("{to:?}") };
+            let title = match moving.as_slice() {
+                [(id, to)] => format!("Move {id} to {}", if to.is_empty() { "its newest release" } else { to.as_str() }),
+                _ => format!("Move {}", and_list(&moving.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>())),
+            };
+            let which = match moving.as_slice() {
+                [(id, to)] => format!("Move the pin of the input {id:?} to {}.", target(to)),
+                _ => format!(
+                    "Move the pins of these inputs, all in this run (the build checks every pin against its upstream, so one left behind fails the save):\n{}\nFor each,",
+                    moving.iter().map(|(id, to)| format!("- {id:?} to {}", target(to))).collect::<Vec<_>>().join("\n")
+                ),
+            };
             (
-                format!("Move {id} to {}", if to.is_empty() { "its newest release" } else { to.as_str() }),
+                title,
                 format!(
-                    "Move the pin of the input {id:?} to {target}. Follow AGENTS.md \"Adding or re-pinning a source\": diff the selected paths, LICENSE and NOTICE between the pinned commit and the new one, check that no capability relies on what changed or disappeared, run the input's intake again on the new commit and its coverage.json, update every capability's Sources line, and review the decisions that the difference touches.{asked}"
+                    "{which} Follow AGENTS.md \"Adding or re-pinning a source\": diff the selected paths, LICENSE and NOTICE between the pinned commit and the new one, check that no capability relies on what changed or disappeared, run the input's intake again on the new commit and its coverage.json, update every capability's Sources line, and review the decisions that the difference touches.{asked}"
                 ),
             )
         }
@@ -339,6 +352,39 @@ pub fn task(operation: &str, payload: &Value, inputs: &[Value]) -> Result<(Strin
     })
 }
 
+/// The pins a Move pin moves: `moves: [{input, to?}]`, or one `input` with its `to`. Each is an input of the project,
+/// named once and not frozen at a reviewed commit; an empty `to` is the newest release (or latest commit).
+pub fn moves(payload: &Value, inputs: &[Value]) -> Result<Vec<(String, String)>> {
+    let asked: Vec<Value> = match payload["moves"].as_array() {
+        Some(items) => items.clone(),
+        None => vec![json!({"input": payload["input"], "to": payload["to"]})],
+    };
+    ensure!(!asked.is_empty(), "Name the input whose pin moves");
+    ensure!(asked.len() <= MAX_INPUTS, "At most {MAX_INPUTS} pins at once");
+    let mut moving: Vec<(String, String)> = vec![];
+    for item in &asked {
+        let id = line(&item["input"], "The input")?;
+        let held = inputs.iter().find(|input| input["id"] == id.as_str()).with_context(|| format!("This project has no input {id}"))?;
+        ensure!(held["pin"] != "static", "{id} is frozen at the commit that was reviewed: its pin is not moved from here");
+        ensure!(!moving.iter().any(|(known, _)| *known == id), "The input {id} is named twice");
+        let to = match item["to"].as_str().map(str::trim) {
+            Some(to) if !to.is_empty() => line(&json!(to), "The release to move to")?,
+            _ => String::new(),
+        };
+        moving.push((id, to));
+    }
+    Ok(moving)
+}
+
+/// "a", "a and b", "a, b and c".
+fn and_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// Everything a run needs once it is started, apart from the registry.
 struct Run {
     data: PathBuf,
@@ -353,10 +399,141 @@ struct Run {
     identity: Vec<String>,
     expect: Option<String>,
     edits: Vec<(String, Option<String>)>,
+    /// The agent's arguments of a new project; a change composes its own once its inputs are checked (`change_args`).
     agent_args: Vec<String>,
     title: String,
     step: String,
     budget: f64,
+    /// `create`, a change of `OPERATIONS`, or `rebuild`.
+    operation: String,
+    /// The request of a change, and the inputs and name of its project, for the task the AI is given.
+    payload: Value,
+    inputs: Vec<Value>,
+    name: String,
+    project_id: String,
+    model: String,
+}
+
+/// A pin Muro moved without an AI (`repin`): the input, and the commits or releases from and to.
+struct Moved {
+    id: String,
+    from: String,
+    to: String,
+}
+
+/// What `muro repin` answered for one input.
+enum Repin {
+    Current,
+    Moved(Moved),
+    NeedsAi(Vec<String>),
+}
+
+/// `muro repin` on the work folder's package: the pin of `id` moved to `to` (empty: the newest) when nothing the
+/// intake read changed (exit 0), or the reasons the AI must move it (exit 2). Any other end is an error.
+fn repin(run: &Run, factory: &Factory, id: &str, to: &str) -> Result<Repin> {
+    let mut args = vec!["repin".to_owned(), "--manifest".into(), run.work.join("sources.json").to_string_lossy().into_owned(),
+        id.to_owned(), "--json".into()];
+    if !to.is_empty() {
+        args.push(format!("--to={to}"));
+    }
+    let cancelled = || run.dir.join("cancel").exists();
+    let done = factory.run(&args, "Moving a pin", &cancelled, UPDATES_LIMIT)?;
+    log_output(&run.dir, &done);
+    if cancelled() {
+        return Err(jobs::Cancelled::new("Cancelled while the inputs were checked").into());
+    }
+    let code = done.status.code();
+    let row: Value = match serde_json::from_str(done.stdout.trim()) {
+        Ok(row) if matches!(code, Some(0 | 2)) => row,
+        _ => {
+            let reason = done.stderr.trim();
+            bail!("{}", if reason.is_empty() { format!("Moving the pin of {id} failed ({})", done.status) } else { reason.to_owned() })
+        }
+    };
+    let label = |commit: &Value, release: &Value| -> String {
+        release.as_str().map(str::to_owned).unwrap_or_else(|| commit.as_str().unwrap_or("").chars().take(7).collect())
+    };
+    Ok(match row["status"].as_str() {
+        Some("current") => Repin::Current,
+        Some("moved") => Repin::Moved(Moved { id: id.to_owned(), from: label(&row["from"], &Value::Null), to: label(&row["to"], &row["release"]) }),
+        _ => Repin::NeedsAi(row["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()),
+    })
+}
+
+/// Before anything is spent: every input whose pin the build would refuse (one that follows its upstream's latest
+/// commit and is behind it, or a release whose tag moved), apart from `skip` (the inputs the run itself moves or
+/// removes), is moved here when that is mechanical (`repin`); one that is not stops the run, saying which and what
+/// to do. An upstream that cannot be read stops nothing: the build will say. Returns the pins moved.
+fn prepare_inputs(run: &Run, factory: &Factory, skip: &[String]) -> Result<Vec<Moved>> {
+    let manifest = run.work.join("sources.json");
+    if !manifest.is_file() {
+        return Ok(vec![]);
+    }
+    let args = vec!["baseline".to_owned(), "--manifest".into(), manifest.to_string_lossy().into_owned(), "--json".into()];
+    let cancelled = || run.dir.join("cancel").exists();
+    let done = factory.run(&args, CHECKING, &cancelled, UPDATES_LIMIT)?;
+    if cancelled() {
+        return Err(jobs::Cancelled::new("Cancelled while the inputs were checked").into());
+    }
+    let Ok(report) = serde_json::from_str::<Value>(done.stdout.trim()) else { return Ok(vec![]) };
+    let mut moved = vec![];
+    let mut blocked: Vec<(String, String)> = vec![];
+    for row in report["baseline"].as_array().into_iter().flatten() {
+        let id = row["id"].as_str().unwrap_or("");
+        let stale = (row["status"] == "behind" && row["pin"] == "head") || row["status"] == "drifted";
+        if id.is_empty() || !stale || skip.iter().any(|known| known == id) {
+            continue;
+        }
+        match repin(run, factory, id, "") {
+            Ok(Repin::Moved(one)) => moved.push(one),
+            Ok(Repin::Current) => {}
+            Ok(Repin::NeedsAi(reasons)) => blocked.push((id.to_owned(), reasons.first().cloned().unwrap_or_default())),
+            Err(error) if jobs::is_cancelled(&error) => return Err(error),
+            Err(error) => blocked.push((id.to_owned(), format!("{error:#}"))),
+        }
+    }
+    if blocked.is_empty() {
+        return Ok(moved);
+    }
+    let names: Vec<&str> = blocked.iter().map(|(id, _)| id.as_str()).collect();
+    let why: Vec<String> = blocked.iter().map(|(id, reason)| format!("{id}: {reason}")).collect();
+    let (them, are) = if blocked.len() == 1 { ("it", "is") } else { ("them", "are") };
+    bail!(
+        "{} {are} behind {} upstream, and the build refuses an old pin, so this run could not be saved ({}). Nothing was spent. \
+         Move {them} first: Inputs → Move pin… on {}{}",
+        and_list(&names),
+        if blocked.len() == 1 { "its" } else { "their" },
+        why.join("; "),
+        names[0],
+        if blocked.len() > 1 { ", with the others ticked to move in the same run" } else { "" }
+    )
+}
+
+/// The agent's arguments for a change, once its inputs are checked: the task of its operation for what is left to the
+/// AI (`moving`, for a Move pin), and the pins Muro already moved, which the AI leaves where they are.
+fn change_args(run: &Run, factory: &Factory, moving: &[(String, String)], moved: &[Moved]) -> Result<Vec<String>> {
+    let mut payload = run.payload.clone();
+    if run.operation == "move_pin" {
+        payload["moves"] = json!(moving.iter().map(|(id, to)| json!({"input": id, "to": to})).collect::<Vec<_>>());
+    }
+    let (_, mut text) = task(&run.operation, &payload, &run.inputs)?;
+    if !moved.is_empty() {
+        let lines: Vec<String> = moved.iter().map(|m| format!("- {} from {} to {}", m.id, m.from, m.to)).collect();
+        text.push_str(&format!(
+            "\nMuro already moved these pins, because the files their intake read are the same at the new commit and nothing new was added upstream; leave them where they are:\n{}\n",
+            lines.join("\n")
+        ));
+    }
+    let text = prompt(&factory.root().to_string_lossy(), factory.python(), &run.work.to_string_lossy(), &run.name, &run.project_id, &text);
+    jobs::agent_args("claude-code", &text, run.budget, &run.model)
+}
+
+/// The version of the factory a rebuild uses, from its `muro/__init__.py`; None when it cannot be read.
+fn factory_version(factory: &Factory) -> Option<String> {
+    let text = fs::read_to_string(factory.root().join("muro").join("__init__.py")).ok()?;
+    let line = text.lines().find(|line| line.trim_start().starts_with("__version__"))?;
+    let value = line.split_once('=')?.1.trim().trim_matches(['"', '\'']);
+    (!value.is_empty() && value.len() <= 40).then(|| value.to_owned())
 }
 
 /// A factory command of the run before the AI's: logged with the agent's output, stopped by its cancellation.
@@ -448,15 +625,62 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
             }
         }
     }
-    let instructions = muro_registry::instructions::read_directory(&run.work.join("custom-instructions"))?.files;
-    state["phase"] = json!("AI intake and harmonization");
-    jobs::write_state(&run.dir, state)?;
-    let (exe, args) = agent_command(run, &factory, &run.agent_args)?;
-    jobs::run_for(&run.dir, &exe, &args, &run.work, "The AI run", PROJECT_LIMIT, true)?;
-    ensure!(
-        muro_registry::instructions::read_directory(&run.work.join("custom-instructions"))?.files == instructions,
-        "The AI changed the custom instruction files; they are the owner's and must stay as they are. Nothing was saved"
-    );
+    // A change and a rebuild: what the build would refuse is found, and moved when that is mechanical, before
+    // anything is spent; a Move pin moves its own inputs here when it can, and leaves the AI only the rest.
+    let mut moved: Vec<Moved> = vec![];
+    let mut moving: Vec<(String, String)> = vec![];
+    if run.create.is_none() {
+        state["phase"] = json!(CHECKING);
+        jobs::write_state(&run.dir, state)?;
+        let asked = if run.operation == "move_pin" { moves(&run.payload, &run.inputs)? } else { vec![] };
+        let mut skip: Vec<String> = asked.iter().map(|(id, _)| id.clone()).collect();
+        if run.operation == "remove_input" {
+            skip.extend(run.payload["input"].as_str().map(str::to_owned));
+        }
+        moved = prepare_inputs(run, &factory, &skip)?;
+        for (id, to) in asked {
+            // What cannot be moved here, for whatever reason (a difference, a release Muro cannot resolve), is the AI's.
+            match repin(run, &factory, &id, &to) {
+                Ok(Repin::Moved(one)) => moved.push(one),
+                Ok(Repin::Current) => {}
+                Err(error) if jobs::is_cancelled(&error) => return Err(error),
+                Ok(Repin::NeedsAi(_)) | Err(_) => moving.push((id, to)),
+            }
+        }
+    }
+    let ai = match run.operation.as_str() {
+        "rebuild" => false,
+        "move_pin" => !moving.is_empty(),
+        _ => true,
+    };
+    if ai {
+        let instructions = muro_registry::instructions::read_directory(&run.work.join("custom-instructions"))?.files;
+        let args = if run.create.is_some() { run.agent_args.clone() } else { change_args(run, &factory, &moving, &moved)? };
+        fs::write(run.dir.join("prompt.txt"), args.get(1).cloned().unwrap_or_default())?;
+        state["phase"] = json!(AI_PHASE);
+        jobs::write_state(&run.dir, state)?;
+        let (exe, args) = agent_command(run, &factory, &args)?;
+        jobs::run_agent(&run.dir, &exe, &args, &run.work, "The AI run", PROJECT_LIMIT, state)?;
+        ensure!(
+            muro_registry::instructions::read_directory(&run.work.join("custom-instructions"))?.files == instructions,
+            "The AI changed the custom instruction files; they are the owner's and must stay as they are. Nothing was saved"
+        );
+    } else {
+        // No AI: the changelog's first line is Muro's own, and the factory adds what it counts (the pins moved,
+        // the harness builds added).
+        let words = match run.operation.as_str() {
+            "rebuild" => format!(
+                "Rebuilt by Muro{} without an AI run: the package is the same, built again{}.",
+                factory_version(&factory).map(|v| format!(" {v}")).unwrap_or_default(),
+                if moved.is_empty() { String::new() } else { format!(", after moving {} because the files the intake read are the same at the new commit", and_list(&moved.iter().map(|m| m.id.as_str()).collect::<Vec<_>>())) }
+            ),
+            _ => format!(
+                "Muro moved {} without an AI run: the files the intake read are the same at the new commit, and nothing new was added upstream.",
+                and_list(&moved.iter().map(|m| m.id.as_str()).collect::<Vec<_>>())
+            ),
+        };
+        fs::write(run.work.join(".muro-summary.md"), words)?;
+    }
     if run.dir.join("cancel").exists() {
         return Err(jobs::Cancelled::new("Cancelled before the project was saved").into());
     }
@@ -470,7 +694,13 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
             commit.extend(run.identity.iter().cloned());
         }
     }
-    commit.extend([format!("--operation={}", run.title), "--engine=claude-code".to_owned(), format!("--budget={}", run.budget)]);
+    commit.push(format!("--operation={}", run.title));
+    if ai {
+        commit.extend(["--engine=claude-code".to_owned(), format!("--budget={}", run.budget)]);
+        if let Some(cost) = state["cost_usd"].as_f64() {
+            commit.push(format!("--cost={cost}"));
+        }
+    }
     let summary = run.work.join(".muro-summary.md");
     if summary.is_file() {
         commit.push(format!("--summary={}", path(&summary)));
@@ -517,7 +747,6 @@ fn file_after_failure(run: &Run, saved: bool, error: &str) -> String {
 /// Writes the first state of a run and starts its thread.
 fn launch(data: &Path, run: Run, mut state: Value) -> Result<Value> {
     fs::create_dir_all(&run.dir)?;
-    fs::write(run.dir.join("prompt.txt"), run.agent_args.get(1).cloned().unwrap_or_default())?;
     jobs::write_state(&run.dir, &state)?;
     let initial = state.clone();
     let data = data.to_owned();
@@ -530,6 +759,7 @@ fn launch(data: &Path, run: Run, mut state: Value) -> Result<Value> {
         state["phase"] = json!("Finished");
         state["message"] = json!(match &result {
             Ok(()) if run.create.is_some() => "The project was created and added to your list. Install it with Install via Sync…".to_owned(),
+            Ok(()) if run.operation == "rebuild" => "The project was rebuilt with no AI run. Use Install via Sync… to bring it to your harnesses".to_owned(),
             Ok(()) => "The project was saved. Use Install via Sync… to bring the change to your harnesses".to_owned(),
             Err(error) => {
                 let text = format!("{error:#}");
@@ -616,7 +846,8 @@ pub fn create(data: &Path, payload: &Value) -> Result<Value> {
         "status":"running","phase":"Starting the project","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"file":file,
         "message":"The AI makes the project; nothing is installed"});
     let run = Run { data: data.to_owned(), dir, work, file, settings: current["settings"].clone(), create: Some(create), identity, expect: None,
-        edits: vec![], agent_args, title, step: "none".into(), budget };
+        edits: vec![], agent_args, title, step: "none".into(), budget, operation: "create".to_owned(), payload: payload.clone(),
+        inputs: vec![], name: name.clone(), project_id: slug.clone(), model: model.to_owned() };
     launch(data, run, state)
 }
 
@@ -650,14 +881,48 @@ pub fn change(data: &Path, payload: &Value) -> Result<Value> {
         .to_owned();
     let (job, dir) = new_job(data)?;
     let work = dir.join("work");
-    let text = prompt(&factory.root().to_string_lossy(), factory.python(), &work.to_string_lossy(), &name, id, &task_text);
     let model = muro_registry::ai::harness_model(&current["settings"]);
-    let agent_args = jobs::agent_args("claude-code", &text, budget, model)?;
+    // The arguments are checked now, so a model the agent cannot be given is refused before the run; the task itself
+    // is composed once the inputs are checked (`change_args`).
+    jobs::agent_args("claude-code", &task_text, budget, model)?;
+    let message = if operation == "move_pin" {
+        "Muro checks each input first: a pin whose read files are the same moves with no AI run. The file is replaced only when the build succeeds"
+    } else {
+        "Muro checks the inputs first, then the AI changes the project; the file is replaced only when the build succeeds"
+    };
     let state = json!({"id":job,"kind":"project","project_id":id,"operation":operation,"title":title,"time":jobs::now(),
         "status":"running","phase":"Opening the project","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"file":file,
-        "message":"The AI changes the project; the file is replaced only when the build succeeds"});
+        "message":message});
     let run = Run { data: data.to_owned(), dir, work, file, settings: current["settings"].clone(), create: None, identity: vec![],
-        expect: Some(digest.to_owned()), edits, agent_args, title, step, budget };
+        expect: Some(digest.to_owned()), edits, agent_args: vec![], title, step, budget, operation: operation.to_owned(),
+        payload: payload.clone(), inputs, name, project_id: id.to_owned(), model: model.to_owned() };
+    launch(data, run, state)
+}
+
+/// `rebuild_project {id, digest, step?}`: the project built again by the installed Muro, with no AI run and no
+/// budget: the harness builds a newer factory makes (a host it learned) come into the file, and an input that follows
+/// its upstream's latest commit moves first when the files its intake read are the same there (`prepare_inputs`).
+/// Saved over the file only while it still has `digest`. Needs no coding agent.
+pub fn rebuild(data: &Path, payload: &Value) -> Result<Value> {
+    let id = payload["id"].as_str().unwrap_or("");
+    let current = registry(data)?;
+    let file = projects::listed_file(&current, id)?;
+    let digest = payload["digest"].as_str().unwrap_or("");
+    ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "Open the project again: the rebuild names no version of its file");
+    ensure!(list::file_digest(&file)? == digest, CHANGED);
+    let step = step(payload, "patch")?;
+    ensure_idle(data)?;
+    let factory = Factory::from_settings(&current["settings"])?;
+    let version = factory_version(&factory);
+    let title = match &version { Some(v) => format!("Rebuild with Muro {v}"), None => "Rebuild".to_owned() };
+    let (job, dir) = new_job(data)?;
+    let work = dir.join("work");
+    let state = json!({"id":job,"kind":"project","project_id":id,"operation":"rebuild","title":title,"time":jobs::now(),
+        "status":"running","phase":"Opening the project","budget_usd":null,"model":"","log_path":dir.join("output.log"),"file":file,
+        "message":"No AI run: Muro builds the project again; the file is replaced only when the build succeeds"});
+    let run = Run { data: data.to_owned(), dir, work, file, settings: current["settings"].clone(), create: None, identity: vec![],
+        expect: Some(digest.to_owned()), edits: vec![], agent_args: vec![], title, step, budget: 0.0, operation: "rebuild".to_owned(),
+        payload: payload.clone(), inputs: vec![], name: id.to_owned(), project_id: id.to_owned(), model: String::new() };
     launch(data, run, state)
 }
 
@@ -916,6 +1181,10 @@ mod tests {
         assert!(text.contains("Adding or re-pinning a source"));
         let (title, _) = task("move_pin", &json!({"input":"alpha"}), &inputs).unwrap();
         assert_eq!(title, "Move alpha to its newest release");
+        let (title, text) = task("move_pin", &json!({"moves":[{"input":"alpha"},{"input":"beta","to":"v3"}]}), &inputs).unwrap();
+        assert_eq!(title, "Move alpha and beta");
+        assert!(text.contains("all in this run") && text.contains("- \"beta\" to \"v3\""), "{text}");
+        assert!(task("move_pin", &json!({"moves":[]}), &inputs).is_err());
         let (_, text) = task("instructions", &json!({"instructions":[{"path":"rules.md","text":"x"}]}), &inputs).unwrap();
         assert!(text.contains("custom-instructions/rules.md (written)"));
         assert!(task("rename", &json!({}), &inputs).is_err());

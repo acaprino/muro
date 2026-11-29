@@ -18,6 +18,10 @@
 //! the work folder holds `commit-fails`; waiting for a `go-commit` file beside the work folder when it holds
 //! `commit-waits`; else the file written as a descriptor with what the commit was asked under `committed`.
 //!
+//! With a descriptor's `baseline` (the rows `muro baseline --json` prints) and `repin` (`{input: row}`), the unpack
+//! holds a `sources.json`, and `baseline` and `repin` on it answer those rows; `repin` of an input not named is
+//! `current`, and one `moved` leaves `moved-<input>` beside the manifest, holding the `--to` it was given.
+//!
 //! `project extract` answers from the descriptor's `build`: refused for a harness it does not name; else it writes
 //! `<out>/<harness>/INSTALL.md` and prints `{"harness", "folders"}`.
 //!
@@ -109,7 +113,7 @@ if args[:2] == ["project", "info"] or args[:2] == ["project", "verify"] and "--b
     if "--summary" in args:
         shown.update(inputs=1, capabilities=2, entries=3, examples=4, records=5, runs=6)
     else:
-        shown.update(inputs=[], decisions=[], records=[], history=[], changelog="", prompts=[], graph={}, files=[])
+        shown.update(inputs=held.get("inputs", []), decisions=[], records=[], history=[], changelog="", prompts=[], graph={}, files=[])
     print(json.dumps(shown, ensure_ascii=False))
 elif args[:2] == ["project", "verify"]:
     held = json.loads(Path(args[2]).read_text(encoding="utf-8"))
@@ -172,6 +176,12 @@ elif args[:2] == ["project", "unpack"]:
         target = out / "custom-instructions" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
+    if "baseline" in held:
+        # what the upstreams say of each input, and what a mechanical move of each answers: read by the stand-ins
+        # of `baseline` and `repin` beside the package's sources.json
+        (out / "sources.json").write_text("{}", encoding="utf-8")
+        (out / "baseline.json").write_text(json.dumps(held["baseline"]), encoding="utf-8")
+        (out / "repin.json").write_text(json.dumps(held.get("repin", {})), encoding="utf-8")
     print(out)
 elif args[:2] == ["project", "commit"]:
     work, out = Path(args[2]), Path(option("--out"))
@@ -239,6 +249,18 @@ elif args[:2] == ["project", "release"]:
         print("Warning: " + warning, file=sys.stderr)
         shown["reason"] += " " + warning
     print(json.dumps(shown))
+elif args[:1] == ["repin"]:
+    manifest = Path(option("--manifest"))
+    source = args[args.index("--manifest") + 2]
+    rows = json.loads((manifest.parent / "repin.json").read_text(encoding="utf-8")) if (manifest.parent / "repin.json").exists() else {}
+    row = {"id": source, "from": "a" * 40, "to": "b" * 40, "release": None, "reasons": [], "status": "current", **rows.get(source, {})}
+    if row["status"] == "moved":
+        (manifest.parent / f"moved-{source}").write_text(option("--to", ""), encoding="utf-8")
+    print(json.dumps(row))
+    sys.exit(2 if row["status"] == "needs-ai" else 0)
+elif args[:1] == ["baseline"] and (Path(option("--manifest")).parent / "baseline.json").exists():
+    print(json.dumps({"baseline": json.loads((Path(option("--manifest")).parent / "baseline.json").read_text(encoding="utf-8"))}))
+    sys.exit(1)
 elif args[:1] == ["baseline"]:
     # exit 1: something moved, and the JSON is the report all the same
     print(json.dumps({"baseline": [{"id": "alpha", "pin": "release", "pinned": "v1.0.0", "upstream": "v2.0.0", "status": "behind", "note": ""},

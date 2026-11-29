@@ -10,7 +10,7 @@ import {
   agentRefusal, busyReason, canCancel, editBlockedReason, changePayload, checkBudget, checkFolder, checkInputs, checkInstructions, checkRecords, checkRepository, checkSlug, checkSource, checkText,
   defaultStep, deletePayload, editPayload, endedBetween, inputLines, instructionDiff, isFullPath, jobTitle, lastOver, newProjectPayload, newRecordId,
   operationWords, outcomeOf, parseBudget, releasePayload, releasedLine, repositoryOf, runLimit, runningJob, runningOn, slugOf, startedAt, upsertJob,
-  EXTRACT_HARNESSES, extractPayload, extractedLine, indexProjectPlugins,
+  EXTRACT_HARNESSES, extractPayload, extractedLine, indexProjectPlugins, ACTIONS_NOTE, activityLine, missingBuilds, rebuildPayload,
 } from '../src/pages/project/write/jobs.ts';
 import { createTransport } from './fake-transport.js';
 
@@ -747,4 +747,46 @@ test('a project an AI run is changing is not released; the run of another projec
   const beside: any = await fake.request('release_project', { id: 'sample', digest: fake.behind.digest('sample') });
   assert.equal(beside.pushed, true);
   fake.behind.finish('cancelled');
+});
+
+
+// ---------- what a run costs, and the runs that cost nothing (owner, 2026-11-29) ----------
+
+test('a Move pin can take other inputs along: the runtime reads `moves`, the first one with its release', () => {
+  const form = { budget: '5', request: '' };
+  const one = changePayload('demo', DIGEST, 'move_pin', { ...form, input: 'alpha', to: 'v2' });
+  assert.equal(one.moves, undefined, 'one input: the request is as before');
+  const many = changePayload('demo', DIGEST, 'move_pin', { ...form, input: 'alpha', to: 'v2', also: ['beta', ' gamma ', 'alpha', ''] });
+  assert.deepEqual(many.moves, [{ input: 'alpha', to: 'v2' }, { input: 'beta', to: '' }, { input: 'gamma', to: '' }]);
+  assert.equal(changePayload('demo', DIGEST, 'harmonize', { ...form, also: ['beta'] }).moves, undefined, 'only a Move pin moves pins');
+});
+
+test('the builds a file lacks are the harnesses Muro builds that it does not hold; a rebuild names the file the page read', () => {
+  assert.deepEqual(missingBuilds(['claude-code', 'codex', 'hermes', 'opencode', 'pi']), ['antigravity']);
+  assert.deepEqual(missingBuilds([...EXTRACT_HARNESSES]), []);
+  assert.deepEqual(missingBuilds([]), [], 'a file with no build at all is a harmonization, not a rebuild');
+  assert.deepEqual(missingBuilds(undefined), []);
+  assert.deepEqual(rebuildPayload('demo', DIGEST), { id: 'demo', digest: DIGEST });
+  assert.match(operationWords('rebuild').about, /No AI run and no cost/);
+  assert.match(ACTIONS_NOTE, /No AI and no cost: Rebuild, Release, Export/);
+});
+
+test('a running job says what its agent did last and how long ago; before it printed anything, nothing', () => {
+  const job: Job = { id: 'j', status: 'running', phase: 'AI intake and harmonization', budget_usd: 5, log_path: '', message: '', time: 1000 };
+  assert.equal(activityLine(job, 2000), null);
+  assert.equal(activityLine({ ...job, activity: { action: 'Reading capabilities/x.md', updated: 1990 } }, 2000), 'Reading capabilities/x.md · 10 s ago');
+  assert.equal(activityLine({ ...job, activity: { action: null, updated: 1800 } }, 2000), 'Last output 3 min ago');
+  assert.equal(activityLine({ ...job, activity: { action: 'Running tests', updated: null } }, 2000), 'Running tests');
+});
+
+test('the fake runtime rebuilds with no AI and moves several pins in one run', async () => {
+  const fake = createTransport('projects');
+  const digest = fake.behind.digest('sample');
+  const rebuilt: any = await fake.request('rebuild_project', { id: 'sample', digest });
+  assert.equal(rebuilt.operation, 'rebuild');
+  assert.equal(rebuilt.budget_usd, null);
+  fake.behind.finish();
+  const info: any = await fake.request('project', { id: 'sample' });
+  assert.ok(info.export_harnesses.includes('antigravity'));
+  await assert.rejects(fake.request('rebuild_project', { id: 'sample', digest }), { message: CHANGED });
 });

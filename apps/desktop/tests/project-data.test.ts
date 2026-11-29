@@ -139,7 +139,7 @@ test('a record, a run, a choice or an input with an object where the file should
     inputs: [{ id: 'taste-skill', url: { u: 1 }, pin: 'release', release: 7, commit: false, license: ['MIT'], became: { capability: '2', hook: 1 } }, { id: 9 }],
   });
   assert.deepEqual(d.records, [{ id: 'r1', date: '', subjects: [], text: '{"en":"One owner per output."}', author: 'muro', binding: false }]);
-  assert.deepEqual(d.history, [{ id: 'x', time: '', version: '', status: 'odd', budget_usd: null, engine: null, pins: { a: 'v1' }, changelog: '["a","b"]' }]);
+  assert.deepEqual(d.history, [{ id: 'x', time: '', version: '', status: 'odd', budget_usd: null, cost_usd: null, engine: null, pins: { a: 'v1' }, changelog: '["a","b"]' }]);
   assert.deepEqual(d.decisions, [{ source: 'taste-skill', content: '{"path":"SKILL.md"}', form: 'capability', targets: ['a'], reason: '' }]);
   assert.deepEqual(d.inputs, [{ id: 'taste-skill', url: null, pin: 'release', release: null, commit: null, license: null, paths: [], became: { capability: 0, 'always-on': 0, hook: 1, 'mcp-server': 0, 'package-tool': 0, dropped: 0 } }]);
   const none = projectData(info({ records: 'x', history: {}, decisions: 3, inputs: null }));

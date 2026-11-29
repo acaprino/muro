@@ -170,6 +170,22 @@ def _run_baseline(manifest: dict, project_root: Path, as_json: bool) -> int:
     return 0 if all(row["status"] in {"current", "frozen"} for row in rows) else 1
 
 
+def _run_repin(manifest_path: Path, source_id: str, to: str | None, dry_run: bool, as_json: bool) -> int:
+    """Move one pin without an AI when nothing the intake read changed; exit 2 when the AI must do it."""
+    from .repin import repin
+    try:
+        row = repin(manifest_path, source_id, to or None, dry_run=dry_run)
+    except (OSError, ValueError) as e:
+        print(f"Repin failed: {e}", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(row, ensure_ascii=False, indent=2))
+    else:
+        reasons = "".join(f"\n- {reason}" for reason in row["reasons"])
+        print(f"{row['status']} {source_id}: {str(row['from'])[:12]} -> {str(row['to'] or '')[:12]}{reasons}")
+    return 2 if row["status"] == "needs-ai" else 0
+
+
 def _run_init(directory: Path, repo_url: str, *, slug: str | None, license_name: str,
               goal: str, selected: list[str], release: str | None, head: bool) -> int:
     from .scaffold import scaffold_package
@@ -306,7 +322,8 @@ def _run_project_write(args: argparse.Namespace) -> int:
     try:
         _print_json(project_work.commit(args.folder, args.out, expect_digest=args.expect_digest, create=args.create,
                                         step=args.step, operation=args.operation, summary=summary,
-                                        engine=args.engine, budget_usd=args.budget, slug=args.slug, name=args.name,
+                                        engine=args.engine, budget_usd=args.budget, cost_usd=args.cost,
+                                        slug=args.slug, name=args.name,
                                         author=args.author))
     except (KeyError, TypeError, AttributeError) as e:      # a package the AI wrote in a shape the build cannot read
         raise ValueError(f"the package cannot be built: {type(e).__name__}: {e}") from None
@@ -559,6 +576,13 @@ def _modern_main(argv: list[str]) -> int:
                        help="Report each source's pin against its upstream (read-only; "
                             "exit 1 when a source is behind, unknown or in error)")
     p.add_argument("--json", action="store_true", help="Machine-readable report")
+    p = sub.add_parser("repin", parents=[common],
+                       help="Move one source's pin without an AI when its selected files, LICENSE and NOTICE are "
+                            "the same at the new commit and nothing new was added upstream (exit 2: the AI must)")
+    p.add_argument("source_id", help="A source id from the manifest")
+    p.add_argument("--to", help="The release or the full commit to move to (default: the newest upstream)")
+    p.add_argument("--dry-run", action="store_true", help="Say whether it is mechanical; write nothing")
+    p.add_argument("--json", action="store_true", help="Machine-readable report")
     p = sub.add_parser("init", help="Scaffold a single-source package from a repository link "
                                     "(pin resolved upstream, license gate verified)")
     p.add_argument("repo_url", help="Git URL (or local path) of the skill/plugin to absorb")
@@ -695,6 +719,7 @@ def _modern_main(argv: list[str]) -> int:
     p.add_argument("--summary", type=Path, metavar="FILE", help="The AI's changelog text for this version")
     p.add_argument("--engine", help="The agent that ran it, for the history")
     p.add_argument("--budget", type=float, help="Its budget in USD, for the history")
+    p.add_argument("--cost", type=float, help="What the run spent in USD, as the agent reported it, for the history")
     for option, what in (("--slug", "plugin id"), ("--name", "name"), ("--author", "author")):
         p.add_argument(option, help=f"With --create: the {what} the project was started with, which it must still have")
     p = project_sub.add_parser("release", help="Put a project's file into its repository with your own Git, as "
@@ -784,6 +809,8 @@ def _modern_main(argv: list[str]) -> int:
         return _run_review(project_root)
     if args.command == "baseline":
         return _run_baseline(manifest, project_root, args.json)
+    if args.command == "repin":
+        return _run_repin(manifest_path, args.source_id, args.to, args.dry_run, args.json)
     if args.command == "agent":
         return _run_agent(args.step, args.source_id, manifest, project_root,
                           args.api_base, args.model, args.api_key_env, args.rounds)
