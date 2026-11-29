@@ -816,6 +816,29 @@ mod tests {
     }
 
     #[test]
+    fn an_antigravity_build_is_found_in_a_muro_layout_and_at_the_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let built = temp.path().join("built");
+        put(&built.join("adapters/antigravity/plugin.json"), r#"{"name":"sample","version":"1.0.0"}"#);
+        assert_eq!(found(&built), [dist("antigravity", "adapters/antigravity", "1.0.0")]);
+        let loose = temp.path().join("loose");
+        put(&loose.join("plugin.json"), r#"{"name":"sample","version":"2.0.0"}"#);
+        put(&loose.join("skills/x/SKILL.md"), "x");
+        assert_eq!(found(&loose), [dist("antigravity", "", "2.0.0")]);
+    }
+
+    // `plugin.json` is a name many tools use: at the root it is agy's only with a version and something agy loads.
+    #[test]
+    fn a_root_plugin_json_of_something_else_is_no_antigravity_build() {
+        let temp = tempfile::tempdir().unwrap();
+        put(&temp.path().join("plugin.json"), r#"{"name":"panel","version":"1.0.0"}"#);
+        assert!(found(temp.path()).is_empty());
+        put(&temp.path().join("skills/x/SKILL.md"), "x");
+        put(&temp.path().join("plugin.json"), r#"{"name":"panel"}"#);
+        assert!(found(temp.path()).is_empty());
+    }
+
+    #[test]
     fn a_store_and_its_project_file_offer_only_the_variants_in_the_verified_release() {
         let data = tempfile::tempdir().unwrap();
         let store = tempfile::tempdir().unwrap();

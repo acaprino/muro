@@ -663,3 +663,25 @@ fn a_start_removes_the_leftovers_older_than_a_day_and_nothing_younger() {
     let empty = Home::new();
     projects::sweep(&empty.data);
 }
+
+// The target has no executable and nothing is planned, so no agy runs.
+#[test]
+fn a_project_goes_on_an_antigravity_target() {
+    let home = Home::new();
+    let config = home.data.parent().unwrap().join("home").join(".gemini").join("config");
+    fs::create_dir_all(&config).unwrap();
+    home.call("save_target", json!({"revision":home.registry()["revision"],"target":{"id":"agy","harness":"antigravity",
+        "name":"agy","root":config,"executable":"","exclusive":true,"enabled":true}}))
+    .unwrap();
+    built(&home, "demo", &["pi", "antigravity"]);
+    let done = home.call("install_project", json!({"id":"demo","targets":["agy"]})).unwrap();
+    assert_eq!((done["targets"].clone(), done["harnesses"].clone()), (json!(["agy"]), json!(["antigravity"])));
+    let mut builds: Vec<(String, String)> = home.plugin("demo")["distributions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["harness"].as_str().unwrap().to_owned(), d["version"].as_str().unwrap().to_owned()))
+        .collect();
+    builds.sort();
+    assert_eq!(builds, [("antigravity".to_owned(), "1.0.0".to_owned()), ("pi".to_owned(), "1.0.0".to_owned())]);
+}
