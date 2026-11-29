@@ -428,6 +428,17 @@ enum Repin {
     NeedsAi(Vec<String>),
 }
 
+/// A factory command of the input check, stopped by the run's Cancel: a command stopped that way is the run's
+/// cancellation (`jobs::Cancelled`), not a failure of the check.
+fn checking(run: &Run, factory: &Factory, args: &[String], what: &str) -> Result<crate::exec::Captured> {
+    let cancelled = || run.dir.join("cancel").exists();
+    let done = factory.run(args, what, &cancelled, UPDATES_LIMIT);
+    if cancelled() {
+        return Err(jobs::Cancelled::new("Cancelled while the inputs were checked").into());
+    }
+    done
+}
+
 /// `muro repin` on the work folder's package: the pin of `id` moved to `to` (empty: the newest) when nothing the
 /// intake read changed (exit 0), or the reasons the AI must move it (exit 2). Any other end is an error.
 fn repin(run: &Run, factory: &Factory, id: &str, to: &str) -> Result<Repin> {
@@ -436,12 +447,8 @@ fn repin(run: &Run, factory: &Factory, id: &str, to: &str) -> Result<Repin> {
     if !to.is_empty() {
         args.push(format!("--to={to}"));
     }
-    let cancelled = || run.dir.join("cancel").exists();
-    let done = factory.run(&args, "Moving a pin", &cancelled, UPDATES_LIMIT)?;
+    let done = checking(run, factory, &args, "Moving a pin")?;
     log_output(&run.dir, &done);
-    if cancelled() {
-        return Err(jobs::Cancelled::new("Cancelled while the inputs were checked").into());
-    }
     let code = done.status.code();
     let row: Value = match serde_json::from_str(done.stdout.trim()) {
         Ok(row) if matches!(code, Some(0 | 2)) => row,
@@ -455,7 +462,7 @@ fn repin(run: &Run, factory: &Factory, id: &str, to: &str) -> Result<Repin> {
     };
     Ok(match row["status"].as_str() {
         Some("current") => Repin::Current,
-        Some("moved") => Repin::Moved(Moved { id: id.to_owned(), from: label(&row["from"], &Value::Null), to: label(&row["to"], &row["release"]) }),
+        Some("moved") => Repin::Moved(Moved { id: id.to_owned(), from: label(&row["from"], &row["from_release"]), to: label(&row["to"], &row["release"]) }),
         _ => Repin::NeedsAi(row["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()),
     })
 }
@@ -470,11 +477,7 @@ fn prepare_inputs(run: &Run, factory: &Factory, skip: &[String]) -> Result<Vec<M
         return Ok(vec![]);
     }
     let args = vec!["baseline".to_owned(), "--manifest".into(), manifest.to_string_lossy().into_owned(), "--json".into()];
-    let cancelled = || run.dir.join("cancel").exists();
-    let done = factory.run(&args, CHECKING, &cancelled, UPDATES_LIMIT)?;
-    if cancelled() {
-        return Err(jobs::Cancelled::new("Cancelled while the inputs were checked").into());
-    }
+    let done = checking(run, factory, &args, CHECKING)?;
     let Ok(report) = serde_json::from_str::<Value>(done.stdout.trim()) else { return Ok(vec![]) };
     let mut moved = vec![];
     let mut blocked: Vec<(String, String)> = vec![];
@@ -647,6 +650,17 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
                 Ok(Repin::NeedsAi(_)) | Err(_) => moving.push((id, to)),
             }
         }
+    }
+    // A Move pin whose inputs are all where it would move them saves nothing: no version for no change.
+    if run.operation == "move_pin" && moving.is_empty() && moved.is_empty() {
+        let names: Vec<String> = moves(&run.payload, &run.inputs)?.into_iter().map(|(id, _)| id).collect();
+        let one = names.len() == 1;
+        bail!(
+            "{} {} already at {} newest pin: nothing to move, and nothing was spent",
+            and_list(&names.iter().map(String::as_str).collect::<Vec<_>>()),
+            if one { "is" } else { "are" },
+            if one { "its" } else { "their" }
+        );
     }
     let ai = match run.operation.as_str() {
         "rebuild" => false,

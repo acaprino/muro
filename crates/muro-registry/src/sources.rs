@@ -492,6 +492,9 @@ fn narrowed(source: &str, folder: &str) -> String {
 pub fn missing(plugin: &Value, h: &str) -> String {
     let name = native::harness_name(h);
     if plugin["resolved_project"].is_object() {
+        if !native::supported(h) {
+            return format!("Muro builds no plugin for {name}");
+        }
         // Muro builds every harness it knows: a file without one was made by an earlier Muro, and a rebuild makes it.
         return format!("the .mp file holds no build for {name}: an earlier Muro made it. Rebuild the project (Projects, More, Rebuild…): no AI run, no cost");
     }

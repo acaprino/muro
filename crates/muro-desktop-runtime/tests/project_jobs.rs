@@ -817,3 +817,33 @@ fn a_running_job_says_what_its_agent_did_last() {
     let ended = finished(&home, &started);
     assert!(ended.get("activity").is_none(), "an ended run has no activity");
 }
+
+#[test]
+fn a_cancel_while_the_inputs_are_checked_ends_the_run_as_cancelled() {
+    let home = Home::new().with_agent();
+    let inputs = json!([{"id":"alpha","pin":"head"}]);
+    let file = home.listed("demo", json!({"plugin":plugin("Demo","demo"),"inputs":inputs,"baseline":[row("alpha","head","behind")],
+        "repin":{},"baseline_sleeps":true}));
+    let started = harmonize(&home, &file, "");
+    wait(&home, &started, |state| state["phase"] == project_jobs::CHECKING);
+    let asked = Instant::now();
+    home.call("cancel_job", json!({"id":started["id"]})).unwrap();
+    let ended = finished(&home, &started);
+    assert!(asked.elapsed() < Duration::from_secs(30), "the check sleeps a minute: the cancel ended it");
+    assert_eq!(ended["status"], "cancelled", "{ended}");
+    assert!(!agent_ran(&home, &ended));
+    assert!(commits(&home).is_empty());
+}
+
+#[test]
+fn a_move_pin_with_nothing_to_move_saves_nothing() {
+    let home = Home::new().with_agent();
+    let file = checked(&home, json!([row("alpha","head","current")]), json!({}));
+    let before = fs::read(&file).unwrap();
+    let started = home.call("project_job", json!({"id":"demo","operation":"move_pin","digest":digest(&file),"budget_usd":1.0,"input":"alpha"})).unwrap();
+    let ended = finished(&home, &started);
+    assert_eq!(ended["status"], "failed", "{ended}");
+    assert!(ended["message"].as_str().unwrap().starts_with("alpha is already at its newest pin: nothing to move, and nothing was spent"), "{ended}");
+    assert!(!agent_ran(&home, &ended) && commits(&home).is_empty());
+    assert_eq!(fs::read(&file).unwrap(), before);
+}

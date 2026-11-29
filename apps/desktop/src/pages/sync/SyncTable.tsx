@@ -13,7 +13,8 @@ import { NARROW, useMedia } from '@acaprino/sigrid';
 import { ItemList, ItemRow } from '@acaprino/sigrid/components';
 import { Badge, Button, Cluster, Column, Icon, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '@acaprino/sigrid/primitives';
 import type { Plan, Plugin, Snapshot, Target } from '../../types.ts';
-import { cellState, harnessState, outsideList, versionOf, type CellStatus } from '../../model.ts';
+import { cellState, harnessState, notBuilt, outsideList, versionOf, type CellStatus } from '../../model.ts';
+import { isFullPath } from '../project/write/jobs.ts';
 import { plural } from '../../words.ts';
 import { useSync } from './useSync.tsx';
 
@@ -216,7 +217,7 @@ function Cell({ state, plugin, target, checked }: { state: CellStatus; plugin: P
     case 'unknown': return <Text variant="muted">Unknown</Text>;
     case 'paused': return <Text variant="muted">Paused</Text>;
     default:
-      if (notBuilt(plugin, target)) return <Badge variant="outline" title={notBuiltWhy(plugin, target)}>Not built</Badge>;
+      if (notBuilt(plugin, target.harness)) return <Badge variant="outline" title={notBuiltWhy(plugin, target)}>Not built</Badge>;
       // Not chosen here: a quiet dash, so the cell is not read as missing, and the words for a screen reader.
       if (plugin.project_source_error || !plugin.distributions.some(d => d.harness === target.harness && d.path)) return <Text variant="muted" title="Not selected for this harness"><span aria-hidden="true">–</span><Text srOnly>Not selected</Text></Text>;
       action = 'Select for sync';
@@ -224,14 +225,13 @@ function Cell({ state, plugin, target, checked }: { state: CellStatus; plugin: P
   return <CellAction label={action} state={state} plugin={plugin} target={target} />;
 }
 
-/** A plugin from a Muro project whose file holds no build for this harness: Muro builds every harness, so an earlier Muro made the file. */
-export function notBuilt(plugin: Plugin, target: Target): boolean {
-  return !!plugin.resolved_project && !plugin.project_source_error && !plugin.distributions.some(d => d.harness === target.harness && d.path);
-}
-/** Why, and what to do: the file, and Rebuild in the project. */
+/** Why, and what to do: the file, and Rebuild in the project, where the person has it (a file on this computer) or where its owner does (a store). */
 function notBuiltWhy(plugin: Plugin, target: Target): string {
   const file = plugin.source.split(/[\\/]/).pop() || plugin.name;
-  return `${file} holds no build for ${target.name}: an earlier Muro made it. Open the project in Projects and choose Rebuild (More): no AI run, no cost.`;
+  const fix = isFullPath(plugin.source)
+    ? 'Open it in Projects and choose Rebuild (More): no AI run, no cost.'
+    : 'Its project is rebuilt (Rebuild, no AI run) and released again where it is kept; a copy of the .mp file can also be opened in Projects and rebuilt.';
+  return `${file} holds no build for ${target.name}: an earlier Muro made it. ${fix}`;
 }
 
 function CellAction({ label, state, plugin, target }: { label: string; state: CellStatus; plugin: Plugin; target: Target }) {
@@ -289,7 +289,7 @@ function cellWords(state: CellStatus, plugin: Plugin, target: Target, checked: b
     case 'unscanned': return 'Check installation';
     case 'unknown': return 'Unknown';
     case 'paused': return 'Paused';
-    default: return notBuilt(plugin, target) ? 'Not built' : plugin.project_source_error || !plugin.distributions.some(d => d.harness === target.harness && d.path) ? null : 'Not selected';
+    default: return notBuilt(plugin, target.harness) ? 'Not built' : plugin.project_source_error || !plugin.distributions.some(d => d.harness === target.harness && d.path) ? null : 'Not selected';
   }
 }
 

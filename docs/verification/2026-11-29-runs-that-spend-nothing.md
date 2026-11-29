@@ -62,3 +62,22 @@ Sigrid and Imago rules, shell tests, the browser tests on Edge, the photographs 
   the same events; the simulator already runs Claude Code that way).
 - A rebuild of the real package through the desktop: it still needs its changed `head` input moved by an AI run.
 - The window on Windows against a real Antigravity CLI after a rebuild.
+
+## After the code review (same day)
+
+A review of the change found, and this commit fixes: a cancel during the input check ended the run as failed, not
+cancelled; a Move pin of inputs already at their newest pin saved a new version with an empty changelog line (it now
+stops, saving nothing); a mechanical re-pin could rewrite another source's identical tag on the same line (the session
+policy is one JSON line) or a commit two sources share (both are now replaced only after a mention of the source, and
+line endings are kept); "Not built" and the plan's rebuild advice were given for a harness Muro builds nothing for
+(DeepSeek). Also: a failure without a result event no longer quotes the stream's JSON events, a rebuild is not called an
+AI run, a moved release names the release it moved from, the tooltip of a store's plugin no longer sends the person to a
+project they do not have, and the README names `repin`.
+
+| Command | Result |
+|---|---|
+| `python -m pytest -q tests/test_repin.py tests/test_project_work.py tests/test_cli.py` | 91 passed (3 new) |
+| `cargo test -p muro-desktop-runtime --test project_jobs -- --test-threads=1` | 38 passed (2 new: cancel during the check, nothing to move) |
+| `cargo test -p muro-registry --lib` | 62 passed |
+| `npm test`, `npx tsc --noEmit`, `sigrid-check`, `imago-check` | 216 passed; no error; 0 errors; no findings |
+| `browser-sync.mjs`, `browser-write-ai.mjs`, `browser-workspace.mjs` on Chromium | passed |

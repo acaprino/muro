@@ -20,7 +20,8 @@
 //!
 //! With a descriptor's `baseline` (the rows `muro baseline --json` prints) and `repin` (`{input: row}`), the unpack
 //! holds a `sources.json`, and `baseline` and `repin` on it answer those rows; `repin` of an input not named is
-//! `current`, and one `moved` leaves `moved-<input>` beside the manifest, holding the `--to` it was given.
+//! `current`, and one `moved` leaves `moved-<input>` beside the manifest, holding the `--to` it was given. With
+//! `baseline_sleeps`, `baseline` sleeps a minute first, for a run to be cancelled while it checks its inputs.
 //!
 //! `project extract` answers from the descriptor's `build`: refused for a harness it does not name; else it writes
 //! `<out>/<harness>/INSTALL.md` and prints `{"harness", "folders"}`.
@@ -182,6 +183,8 @@ elif args[:2] == ["project", "unpack"]:
         (out / "sources.json").write_text("{}", encoding="utf-8")
         (out / "baseline.json").write_text(json.dumps(held["baseline"]), encoding="utf-8")
         (out / "repin.json").write_text(json.dumps(held.get("repin", {})), encoding="utf-8")
+        if held.get("baseline_sleeps"):
+            (out / "baseline-sleeps").write_text("sleep", encoding="utf-8")
     print(out)
 elif args[:2] == ["project", "commit"]:
     work, out = Path(args[2]), Path(option("--out"))
@@ -259,6 +262,8 @@ elif args[:1] == ["repin"]:
     print(json.dumps(row))
     sys.exit(2 if row["status"] == "needs-ai" else 0)
 elif args[:1] == ["baseline"] and (Path(option("--manifest")).parent / "baseline.json").exists():
+    if (Path(option("--manifest")).parent / "baseline-sleeps").exists():
+        time.sleep(60)
     print(json.dumps({"baseline": json.loads((Path(option("--manifest")).parent / "baseline.json").read_text(encoding="utf-8"))}))
     sys.exit(1)
 elif args[:1] == ["baseline"]:

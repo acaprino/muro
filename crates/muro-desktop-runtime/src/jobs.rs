@@ -348,7 +348,16 @@ fn said(log: &Path, from: u64) -> String {
         .find(|event| event["type"] == "result")
         .map(|event| crate::simulate::closing_words(&event))
         .filter(|words| !words.is_empty());
-    crate::exec::tail(&closing.unwrap_or(printed))
+    // Without a result event, the lines that are events of the agent's stream are left out: what explains the
+    // failure is what was printed in words (its stderr, a factory's reason).
+    let words = || {
+        printed
+            .lines()
+            .filter(|line| serde_json::from_str::<Value>(line.trim()).map_or(true, |event| !event.is_object()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    crate::exec::tail(&closing.unwrap_or_else(words))
 }
 
 /// One process of a job, its output appended to the job's output.log, stopped with the processes it started

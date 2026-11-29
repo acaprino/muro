@@ -11,8 +11,10 @@ this module says why, without deciding anything about what the difference means.
 
 Python compares Git object ids and rewrites the pin. Where the package names the old commit (a capability's
 `## Sources` line, the router's record, a line of the session policy) the old commit, or a prefix of it of seven
-characters or more, becomes the new one at the same length; a release tag is replaced only on a line that names
-the source. Nothing else is rewritten.
+characters or more, becomes the new one at the same length. A release tag, and a commit another source is pinned
+to as well, are replaced only right after a mention of the source, before the next source or the end of the line
+(an escaped newline in JSON): another source's identical tag is never touched. Nothing else is rewritten, and the
+line endings of a file stay as they were.
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ import json
 import re
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .baseline import _newest_stable, _remote, _tags
 from .sources import _covers, _git, _matches, license_files, pin_mode
@@ -116,25 +118,64 @@ def _replace_commit(text: str, old: str, new: str) -> str:
     return re.sub(rf"(?<![0-9a-f]){old[:7]}[0-9a-f]{{0,33}}(?![0-9a-f])", swap, text)
 
 
-def _replace_tag(text: str, source_id: str, old_tag: str, new_tag: str) -> str:
-    """The release tag, on the lines that name the source only."""
+_SPAN = 200          # how far after a mention of the source its pin is looked for
+
+
+def _mentions(text: str, name: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])", re.IGNORECASE)
+
+
+def _in_spans(text: str, source_id: str, others: list[str], replace: Callable[[str], str]) -> str:
+    """`replace` applied to the stretch after each mention of `source_id`: up to the next mention of another source,
+    the end of the line (or an escaped newline, in JSON) and at most `_SPAN` characters."""
+    other = [_mentions(text, name) for name in others if name != source_id]
+    out, at = [], 0
+    for found in _mentions(text, source_id).finditer(text):
+        if found.start() < at:
+            continue
+        start, end = found.end(), min(len(text), found.end() + _SPAN)
+        for stop in ("\n", "\\n"):
+            cut = text.find(stop, start, end)
+            end = cut if cut != -1 else end
+        for pattern in other:
+            hit = pattern.search(text, start, end)
+            end = hit.start() if hit else end
+        out += [text[at:start], replace(text[start:end])]
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
+def _replace_tag(text: str, source_id: str, old_tag: str, new_tag: str, others: list[str] | None = None) -> str:
+    """The release tag, where it follows a mention of the source (`_in_spans`), first one in each span."""
     tag = re.compile(rf"(?<![\w.]){re.escape(old_tag)}(?![\w])")
-    return "\n".join(tag.sub(new_tag, line) if source_id in line else line for line in text.split("\n"))
+    return _in_spans(text, source_id, others or [], lambda span: tag.sub(new_tag, span, count=1))
 
 
 def rewrite_references(package: Path, source_id: str, old_commit: str, new_commit: str,
-                       old_tag: str | None, new_tag: str | None) -> list[str]:
-    """Rewrite where the package names the old pin; returns the files changed, relative to `package`."""
+                       old_tag: str | None, new_tag: str | None, others: list[str] | None = None,
+                       shared_commit: bool = False) -> list[str]:
+    """Rewrite where the package names the old pin; returns the files changed, relative to `package`.
+
+    `others` are the package's other source ids; `shared_commit` says another source is pinned to the same commit,
+    whose mentions then stay as they are (the commit is rewritten only after a mention of this source).
+    """
+    others = others or []
     files = sorted((package / "capabilities").glob("*.md")) if (package / "capabilities").is_dir() else []
     files += [package / name for name in _TEXT_FILES if (package / name).is_file()]
     touched = []
     for path in files:
-        text = path.read_text(encoding="utf-8")
-        updated = _replace_commit(text, old_commit, new_commit)
+        with open(path, encoding="utf-8", newline="") as handle:     # the line endings as they are
+            text = handle.read()
+        if shared_commit:
+            updated = _in_spans(text, source_id, others, lambda span: _replace_commit(span, old_commit, new_commit))
+        else:
+            updated = _replace_commit(text, old_commit, new_commit)
         if old_tag and new_tag and old_tag != new_tag:
-            updated = _replace_tag(updated, source_id, old_tag, new_tag)
+            updated = _replace_tag(updated, source_id, old_tag, new_tag, others)
         if updated != text:
-            path.write_text(updated, encoding="utf-8", newline="")
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(updated)
             touched.append(path.relative_to(package).as_posix())
     return touched
 
@@ -142,7 +183,8 @@ def rewrite_references(package: Path, source_id: str, old_commit: str, new_commi
 def repin(manifest_path: Path, source_id: str, to: str | None = None, *, dry_run: bool = False) -> dict[str, Any]:
     """Move the pin of `source_id` to `to` (or the newest commit or release upstream) when it is mechanical.
 
-    Returns `{id, status, pin, from, to, release, reasons, changed, appeared, vanished, added_elsewhere, files}`:
+    Returns `{id, status, pin, from, from_release, to, release, reasons, changed, appeared, vanished,
+    added_elsewhere, files}`:
     `status` is `current` (already there), `moved` (rewritten; with `dry_run`, `movable`) or `needs-ai`, with the
     reasons in words. The manifest and the package files are written only for `moved`.
     """
@@ -154,7 +196,8 @@ def repin(manifest_path: Path, source_id: str, to: str | None = None, *, dry_run
     if src is None:
         raise ValueError(f"the package has no input {source_id}")
     mode, tag = pin_mode(src)
-    row: dict[str, Any] = {"id": source_id, "pin": mode, "from": src.get("commit"), "to": None, "release": tag,
+    row: dict[str, Any] = {"id": source_id, "pin": mode, "from": src.get("commit"), "from_release": tag,
+                           "to": None, "release": tag,
                            "status": "needs-ai", "reasons": [], "changed": [], "appeared": [], "vanished": [],
                            "added_elsewhere": [], "files": []}
     if mode == "static":
@@ -188,7 +231,9 @@ def repin(manifest_path: Path, source_id: str, to: str | None = None, *, dry_run
     src["commit"] = new_commit
     if new_tag:
         src["release"] = new_tag
-    row["files"] = rewrite_references(package, source_id, old_commit, new_commit, tag, new_tag)
+    others = [s["id"] for s in sources if isinstance(s, dict) and isinstance(s.get("id"), str) and s is not src]
+    shared = any(isinstance(s, dict) and s is not src and s.get("commit") == old_commit for s in sources)
+    row["files"] = rewrite_references(package, source_id, old_commit, new_commit, tag, new_tag, others, shared)
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     row["status"] = "moved"
     return row

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { harnessWarnings, listedPlugin, listing, inList, pluginState, filterPlugins, cellState, harnessState, syncSummary, syncHeadline, sameOperations, unlisted, exclusiveMode, intervalOptions, stamp, versionOf, removals, removalLabel, applyPayload, appliedNotice, mustReview, harnessNames, harnessInitials } from '../src/model.ts';
+import { harnessWarnings, listedPlugin, listing, inList, pluginState, filterPlugins, cellState, harnessState, syncSummary, syncHeadline, sameOperations, unlisted, exclusiveMode, intervalOptions, stamp, versionOf, removals, removalLabel, applyPayload, appliedNotice, mustReview, harnessNames, harnessInitials, notBuilt } from '../src/model.ts';
 import type { Snapshot, Plugin, Plan, Operation, Target, InstalledPlugin } from '../src/types.ts';
 
 // The rules of the window's model (src/model.ts): what a snapshot and a plan say of each plugin, harness and sync. Plan R0, Task 6 took out of this file what tested the
@@ -428,4 +428,14 @@ test('cellState: instructions added to a plugin no one adapted ask for a first a
 test('the window names Antigravity', () => {
   assert.equal(harnessNames.antigravity, 'Antigravity CLI');
   assert.equal(harnessInitials.antigravity, 'AG');
+});
+
+test('a project plugin is "not built" for a harness Muro builds and its file lacks, never for one Muro builds nothing for', () => {
+  const plugin = { id: 'p', name: 'P', source: 'D:/p.mp', policy: 'stable', pinned_version: '', targets: [], distributions: [{ harness: 'codex', path: 'x', version: '1' }],
+    resolved_project: { path: 'D:/p.mp', digest: 'a'.repeat(64), harnesses: ['codex'] } } as any;
+  assert.equal(notBuilt(plugin, 'antigravity'), true);
+  assert.equal(notBuilt(plugin, 'codex'), false, 'the file holds it');
+  assert.equal(notBuilt(plugin, 'deepseek'), false, 'Muro builds nothing for DeepSeek: a rebuild would not help');
+  assert.equal(notBuilt({ ...plugin, resolved_project: undefined }, 'antigravity'), false, 'only a project file says what Muro built');
+  assert.equal(notBuilt({ ...plugin, project_source_error: 'unreadable' }, 'antigravity'), false);
 });

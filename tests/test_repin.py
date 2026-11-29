@@ -135,3 +135,35 @@ def test_the_command_exits_2_when_the_ai_must_move_it(tmp_path, upstream):
                           capture_output=True, text=True, cwd=ROOT)
     assert done.returncode == 2, done.stderr
     assert json.loads(done.stdout)["status"] == "needs-ai"
+
+
+def test_another_sources_identical_tag_on_the_same_line_is_left_alone(tmp_path, upstream):
+    """The session policy is one JSON line: moving one source's tag must not move another's that reads the same."""
+    from muro.repin import rewrite_references
+    package = tmp_path / "pkg"
+    (package / "capabilities").mkdir(parents=True)
+    policy = "Sources: Demo v1.0.0, other v1.0.0 and demo again\nNext line other v1.0.0"
+    (package / "delivery.json").write_text(json.dumps({"always_on": policy}), encoding="utf-8")
+    rewrite_references(package, "demo", "a" * 40, "b" * 40, "v1.0.0", "v1.1.0", ["other"])
+    text = json.loads((package / "delivery.json").read_text(encoding="utf-8"))["always_on"]
+    assert text == "Sources: Demo v1.1.0, other v1.0.0 and demo again\nNext line other v1.0.0"
+
+
+def test_a_commit_two_sources_share_moves_only_where_this_source_is_named(tmp_path):
+    from muro.repin import rewrite_references
+    package = tmp_path / "pkg"
+    (package / "capabilities").mkdir(parents=True)
+    old, new = "c" * 40, "d" * 40
+    (package / "capabilities" / "a.md").write_text(f"- Source: demo@{old[:8]}\r\n- Source: other@{old[:8]}\r\n", encoding="utf-8", newline="")
+    rewrite_references(package, "demo", old, new, None, None, ["other"], shared_commit=True)
+    data = (package / "capabilities" / "a.md").read_bytes()
+    assert data == f"- Source: demo@{new[:8]}\r\n- Source: other@{old[:8]}\r\n".encode(), "and the CRLF line endings stay"
+
+
+def test_a_moved_release_says_the_release_it_moved_from(tmp_path, upstream):
+    repo, first = upstream
+    git(repo, "tag", "v1.0.0", first)
+    second = commit(repo, {"skills/a/notes.md": "x\n"}, "unread")
+    git(repo, "tag", "v1.1.0", second)
+    row = repin(package(tmp_path, repo, first, pin="release", release="v1.0.0"), "demo")
+    assert (row["from_release"], row["release"]) == ("v1.0.0", "v1.1.0")

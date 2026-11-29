@@ -149,13 +149,14 @@ Moves one source's pin without an AI, only when the move is bookkeeping
 selected file, the license file and the NOTICE beside it, and adds no file outside the selection except under
 `excluded_paths`. Git object ids are compared (trees only, no blob is downloaded). When it holds, `sources.json`
 gets the new commit (and tag), and the old commit, or a prefix of it of seven characters or more, becomes the new
-one at the same length in `capabilities/*.md`, `ROUTER.md` and `delivery.json`; a release tag is replaced only on a
-line that names the source. Nothing else is rewritten.
+one at the same length in `capabilities/*.md`, `ROUTER.md` and `delivery.json`; a release tag, and a commit another
+source is pinned to as well, are replaced only right after a mention of the source, before the next source or the end
+of the line (an escaped newline in JSON). Nothing else is rewritten, and line endings stay as they were.
 
 Anything else is the AI's re-pin procedure (AGENTS.md, "Adding or re-pinning a source"), and the command says why:
 a selected file that changed, appeared or disappeared, a new file outside the selection (never read yet), a source
 that ships an MCP server (its tools were judged on its commit), or a frozen pin. `--dry-run` says whether the move
-is mechanical (`movable`) and writes nothing. `--json` prints `{id, status, pin, from, to, release, reasons,
+is mechanical (`movable`) and writes nothing. `--json` prints `{id, status, pin, from, from_release, to, release, reasons,
 changed, appeared, vanished, added_elsewhere, files}` with `status` `current`, `moved`, `movable` or `needs-ai`.
 Exit `0` for `current`, `moved` and `movable`, `2` for `needs-ai`, `1` with the reason on stderr (`Repin failed: ...`).
 

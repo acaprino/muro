@@ -1,6 +1,7 @@
 import type {
   ChangeOperation, InstructionEdit, InstructionFile, Job, Plugin, ProjectFile, ProjectOperation, ProjectRecord, ProjectRelease, ProjectRepository, Transport, VersionStep,
 } from '../../../types.ts';
+import { MURO_HARNESSES } from '../../../model.ts';
 
 /** The write side of a project, as plain data (ADR-0032): the shapes of the requests the runtime reads (`crates/muro-desktop-runtime/src/project_jobs.rs`), the checks of what a person typed
  * that the runtime makes again, and the words of the operations and of the runs. Pure (no React, no toolkit), so it is tested under Node and the dialogs, the job card and the
@@ -392,7 +393,7 @@ export function indexProjectPlugins(plugins: readonly Plugin[]): (project: Proje
   };
 }
 /** The harnesses Muro builds an adapter for (the runtime's `HARNESSES`). A file whose build lacks one is refused by the command, which says which it has. */
-export const EXTRACT_HARNESSES = ['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity'] as const;
+export const EXTRACT_HARNESSES = MURO_HARNESSES;
 export type ExtractPayload = { id: string; harness: string; folder: string };
 export const extractPayload = (id: string, harness: string, folder: string): ExtractPayload => ({ id, harness, folder: folder.trim() });
 /** What the page says once it is done: the folders written, as the command named them. */
@@ -423,7 +424,8 @@ export const jobTitle = (job: Job): string => job.title || (isProject(job) ? 'Ch
 /** Why the page offers no other change while a run goes, in its words, or null when none does. The card of that run, with its Cancel, is on the Projects page (`JobCard`). */
 export function busyReason(running: Job | null): string | null {
   if (!running) return null;
-  return `${jobTitle(running)} is running: one AI run goes at a time. Wait for it to finish${canCancel(running) ? ', or cancel it' : ''}.`;
+  // A rebuild runs no AI, but it is a run of a project all the same: one run goes at a time.
+  return `${jobTitle(running)} is running: one ${running.operation === 'rebuild' ? 'run' : 'AI run'} goes at a time. Wait for it to finish${canCancel(running) ? ', or cancel it' : ''}.`;
 }
 /** Why an edit by hand (details, records, a release, a deletion) waits: a run is changing this very project, and the runtime refuses the edit meanwhile. Not the rule of one AI run at a time,
  * which an edit is not. Null when no run changes it. */
