@@ -875,13 +875,8 @@ fn validate_target(t: &Value, reg: &Value) -> Result<()> {
     for k in ["name", "harness", "executable"] {
         str_field(t, k)?;
     }
-    ensure!(
-        matches!(
-            str_field(t, "harness")?,
-            "claude-code" | "codex" | "opencode" | "pi" | "hermes" | "deepseek"
-        ),
-        "Unknown harness"
-    );
+    let harness = str_field(t, "harness")?;
+    ensure!(native::supported(harness) || harness == "deepseek", "Unknown harness");
     ensure!(
         t["exclusive"].is_boolean() && t["enabled"].is_boolean(),
         "Target enabled/exclusive must be booleans"
@@ -895,6 +890,9 @@ fn validate_target(t: &Value, reg: &Value) -> Result<()> {
         !root.is_symlink(),
         "Linked configuration roots are not supported"
     );
+    if harness == "antigravity" {
+        native::antigravity_home(root)?;
+    }
     let canonical = root.canonicalize()?;
     for other in reg["targets"].as_array().context("targets")? {
         if other["id"] == t["id"] {
@@ -969,7 +967,7 @@ fn inventories(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Resul
     let mut results = Vec::with_capacity(targets.len());
     for target in targets {
         let tid = str_field(target, "id")?;
-        let inventory = if matches!(target["harness"].as_str(), Some("claude-code" | "codex" | "hermes")) {
+        let inventory = if matches!(target["harness"].as_str(), Some("claude-code" | "codex" | "hermes" | "antigravity")) {
             match cache.get(tid).filter(|v| v["target_hash"] == hash(target)) {
                 Some(cached) => {
                     let mut inventory = cached.clone();

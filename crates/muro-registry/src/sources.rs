@@ -10,7 +10,7 @@ fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
     native::command(
         "git",
         &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-        Some(("GIT_TERMINAL_PROMPT", "0")),
+        &[("GIT_TERMINAL_PROMPT", "0")],
         cwd,
     )
     .map(|s| s.trim().to_owned())
@@ -84,7 +84,7 @@ fn latest_release(url: &url::Url) -> Result<Option<String>> {
             "\n%{http_code}".into(),
             api,
         ],
-        None,
+        &[],
         None,
     )?;
     let (body, status) = output.rsplit_once('\n').context("Missing HTTP status")?;

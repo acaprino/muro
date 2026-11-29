@@ -1,5 +1,6 @@
 pub mod ai;
 mod native;
+pub use native::HARNESSES;
 pub mod instructions;
 pub mod projects;
 pub mod service;
