@@ -212,7 +212,7 @@ you add is yours, and a record Muro wrote becomes yours when you change its word
 no edit is offered (the runtime refuses one); a run of another project does not stop it.
 
 **Export to folder…** (the foot of the workspace) writes the plugin the project's file carries for one harness into a folder
-([ADR-0035](adr/ADR-0035-project-extract.md)). You choose the harness (Claude Code, Codex, OpenCode, Pi or Hermes) and
+([ADR-0035](adr/ADR-0035-project-extract.md)). You choose the harness (Claude Code, Codex, OpenCode, Pi, Hermes or Antigravity CLI) and
 the folder, typed or picked with **Choose folder…**; the page sends `extract_project` and the runtime runs
 [`muro project extract`](cli.md#muro-project-extract-filemp---harness-h---out-dir---cache-dir---expect-digest-sha256). The plugin goes into a
 new folder named after the harness (Hermes can add `hermes-mcp`). The chooser lists the variants in the file.
@@ -331,7 +331,13 @@ One sync runs at a time, whoever asks: the worker, the tray's **Sync now** or a 
 
 For diagnostics, `Muro.exe --request ACTION '<json>'` runs one request through the bundled `muroctl` and prints the result without opening a window (the windowed release build has no console, so prefer `tools\muroctl.exe` for scripts). The actions are listed in [the CLI reference](desktop-cli.md#request-actions). `autostart` and `set_autostart` are answered by the window's shell only, not by `muroctl`. Moving the portable folder rebases registry, receipt and plan paths inside it at the next start.
 
-Claude Code, Codex, OpenCode, Pi and Hermes have separate installation contracts. DeepSeek is discoverable through Mukade but has no Muro plugin adapter. An unavailable command or failed inventory is shown as incomplete, never as an empty installation. Existing host permissions remain authoritative.
+Claude Code, Codex, OpenCode, Pi, Hermes and Antigravity CLI have separate installation contracts. DeepSeek is discoverable through Mukade but has no Muro plugin adapter. An unavailable command or failed inventory is shown as incomplete, never as an empty installation. Existing host permissions remain authoritative.
+
+On Antigravity CLI the harness's configuration folder is `.gemini\config` of a user folder (Add harness fills it in), and Muro
+runs `agy plugin list`, `install` and `uninstall` with `USERPROFILE` and `HOME` set to that user folder. `agy` replaces a
+plugin of the same name without asking, so a plan never installs over a copy Muro did not put there: it says so, and
+**take over** makes the copy the plugin's. A plugin you turned off stays off after an update. (`muro install --harness
+antigravity --home` takes the user folder itself, not the configuration folder.)
 
 AI adaptation currently requires Claude Code for its budgeted execution. Codex does not expose an equivalent dollar-budget flag, so the app does not pretend to enforce one. Claude's budget is checked by the host between turns, not a strict prepaid ceiling. Adaptation jobs have a 30-minute deadline; the AI runs of a project have their own, 120 minutes. On Windows their subprocess trees are attached to a kill-on-close job object. Cancellation leaves the registry unchanged unless validated output has already been recorded. Native install commands can have host-specific effects; inspect the plan and resulting activity.
 

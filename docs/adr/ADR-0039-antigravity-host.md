@@ -5,7 +5,7 @@ title: Antigravity CLI (agy) as a sixth host
 status: Proposed
 author: Claude Code
 scope:
-  paths: [muro/antigravity_adapter.py, muro/adapters.py, muro/delivery.py, muro/installer.py, muro/cli.py, muro/mcp.py, tests/test_antigravity_adapter.py, tests/test_native_install.py, tests/test_agentic.py, README.md, AGENTS.md, docs/cli.md]
+  paths: [crates/muro-registry/src/native.rs, crates/muro-registry/src/service.rs, crates/muro-registry/src/sources.rs, muro/antigravity_adapter.py, muro/adapters.py, muro/delivery.py, muro/installer.py, muro/cli.py, muro/mcp.py, tests/test_antigravity_adapter.py, tests/test_native_install.py, tests/test_agentic.py, README.md, AGENTS.md, docs/cli.md]
   modules: [muro.antigravity_adapter, muro.adapters, muro.delivery, muro.installer]
   domains: [adapters, delivery, install]
 governs_symbols: [write_antigravity_adapter, RULES_LIMIT, antigravity_hooks, antigravity_mcp, ANTIGRAVITY_EVENTS, ANTIGRAVITY_MATCHED]
@@ -17,7 +17,8 @@ accepted_on: null
 
 # ADR-0039: Antigravity CLI (`agy`) as a sixth host
 
-- **Status:** Implemented (2026-11-28), owner request "Antigravity CLI (agy) support", design approved the same day.
+- **Status:** Implemented (2026-11-28), owner request "Antigravity CLI (agy) support", design approved the same day;
+  Sync added on 2026-11-29 (amendment below).
 - **Context:** Antigravity CLI loads plugins: a folder with a root `plugin.json`, `skills/`, `rules/`, a root
   `hooks.json` and a root `mcp_config.json`. Before any code, a hand-written probe plugin was run live on agy
   1.5.19 (docs/verification/2026-11-28-antigravity-cli-live-probe.md): every part reached the model, a rule
@@ -47,7 +48,7 @@ as every host but Claude Code does.
 ## Not run
 
 - The desktop app: Sync does not install on Antigravity, and the app's harness lists do not name it. A later
-  change, with Sync's own install, list and removal through `agy`.
+  change, with Sync's own install, list and removal through `agy`. (Done on 2026-11-29: amendment below.)
 - The TUI, `/plugin` and `/hooks`; the permission prompt of a plugin's MCP tool outside `agy -p`.
 - The hook events other than `SessionStart`, `PreInvocation` and `Stop` (the trampoline ran under `cmd /c` on
   `Stop`); the coordinator's two-step workflow on `agy`.
@@ -56,3 +57,23 @@ as every host but Claude Code does.
 - Whether a subagent's conversation or a compacted one keeps the `SessionStart` message (one `agy -c` turn kept it).
 - `--home` on Linux and macOS, where agy is expected to read `HOME`.
 - Linux and macOS; the Antigravity 2.0 app and the IDE.
+
+## Amendment 2026-11-29: Sync installs on Antigravity
+
+The desktop app's Sync lists, installs, updates and removes on Antigravity through `agy plugin list --json`,
+`install` and `uninstall` (docs/verification/2026-11-29-antigravity-sync-live.md).
+
+- The harness's configuration folder is `.gemini\config` of a user folder, where `agy` keeps its plugins; Muro points
+  `agy` at the user folder above with `USERPROFILE` and `HOME`. Any other folder is refused. The user folder itself
+  cannot be the target: target folders may not overlap, and it holds the other harnesses' folders.
+- `agy` replaces a plugin of the same name without a word, so every plan protects a copy that is not the plugin's own
+  (on other harnesses only a scoped plan does).
+- A plugin renamed by its source is installed under the new name, then the old one is uninstalled.
+- A plugin turned off stays off after an update, and the check after an install accepts it. A renamed plugin is a new
+  one to `agy` and comes back on.
+- A name that is no plain folder name (`.`, `..`) is refused on install and on removal: `agy` makes it a folder under
+  `config/plugins`.
+- A loose source's root `plugin.json` is Antigravity's only with a `version` and `skills/`, `rules/`, `hooks.json` or
+  `mcp_config.json` beside it.
+- One list of harness kinds, `muro_registry::HARNESSES`.
+- Add harness finds `agy` through Mukade `98e9faa`, whose catalog states the configuration folder.
