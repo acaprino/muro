@@ -2554,3 +2554,18 @@ fn an_antigravity_plugin_named_like_a_folder_is_not_installed() {
         assert!(plan["blockers"][0].as_str().unwrap().contains("Invalid native plugin name"), "{name}: {plan}");
     }
 }
+
+// A manifest someone else wrote can call a plugin `..`: `agy plugin uninstall ..` would reach agy's own configuration.
+#[test]
+fn an_antigravity_plugin_named_like_a_folder_is_not_uninstalled() {
+    let (_t, root, config, _) = antigravity_fixture();
+    let folder = config.join("plugins").join("odd");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("plugin.json"), r#"{"name":"..","version":"1.0.0"}"#).unwrap();
+    antigravity_target(&root, &config, true);
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!((kinds_of(&plan), removal_count(&plan)), (vec!["remove".to_owned()], 1), "{plan}");
+    let error = request(&root, "apply", confirmed(&plan)).unwrap_err().to_string();
+    assert!(error.contains("Invalid native plugin selector"), "{error}");
+    assert!(folder.join("plugin.json").is_file());
+}
