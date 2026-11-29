@@ -23,10 +23,10 @@ Owner's rule of 2026-11-29, recorded in ADR-0023 and in `AGENTS.md` ("Releasing"
 | the same, once a debug build looks in `target/debug/tools` (`cli::bundled_tool`) | Actions, run 46277858248 | 322 passed, 0 failed, 4 ignored |
 | `muroctl request discover` with that Mukade, both runs | Actions | the 7 harnesses, under Muro's names, with their configuration folders |
 | the whole Tests run on the branch, with release 0.6.0 as the latest | Actions, run 46278687282 | `tests` passed; in `desktop` the shell, frontend, type, Sigrid, Imago and browser checks passed, the Mukade step failed and the Rust tests were skipped; `program` failed in Build. Both failures are "Mukade v0.6.0 does not answer `harnesses --json`" |
+| `scripts/desktop_tools.py --only-mukade` once Mukade 0.7.0 was released (acaprino/mukade pull request 17) | this machine | v0.7.0 taken, SHA-256 `d2a238bd…5a02088`, "mukade 0.7.0" |
+| that program, `harnesses --json` | this machine, with the agents installed | 6.9 s the first time, with an empty cache; Claude Code 2.1.332, Codex 0.169.0, OpenCode 2.2.5 and Pi 1.4.0 read, each with its executable and folder (the rest of the output was not read) |
 
 ## Not executed
 
-- The build of Muro with a published Mukade that has `harnesses --json`: there is none until Mukade's next release.
-  Until then `build-release.bat` and the `desktop` and `program` jobs of Tests stop at the staging of Mukade.
-- A machine with the coding agents installed: the runner has none, so a found executable and a version are covered by
-  Mukade's own test and by the unit test of the records.
+- The window of a Muro built with Mukade 0.7.0 on a machine with the agents installed: Tests run it on a runner that
+  has none.
