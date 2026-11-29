@@ -1,4 +1,4 @@
-export type Harness = 'claude-code'|'codex'|'opencode'|'pi'|'hermes'|'deepseek';
+export type Harness = 'claude-code'|'codex'|'opencode'|'pi'|'hermes'|'antigravity'|'deepseek';
 export interface Distribution { harness: string; path: string; version: string; origin?:'native'|'muro'; source_revision?:string; custom_instructions_digest?:string }
 export interface ResolvedProject { path:string; digest:string; harnesses:string[] }
 /** `project` is the id of the project (a `.mp` file) the plugin is the build of; a plugin without it is installed as its author ships it. */

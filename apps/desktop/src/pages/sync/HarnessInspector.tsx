@@ -65,7 +65,7 @@ export function HarnessFields({ values, problems, refs, onChange }: { values: Ha
       <FormField label="Harness">
         <Select options={KINDS} value={values.harness} onValueChange={harness => onChange({ harness })} />
       </FormField>
-      <FormField label="Configuration folder" required help="Where the harness keeps its settings. OpenCode: the folder of opencode.json. Pi: the folder of settings.json." error={problems.root}>
+      <FormField label="Configuration folder" required help="Where the harness keeps its settings. OpenCode: the folder of opencode.json. Pi: the folder of settings.json. Antigravity: the .gemini\config folder of your user folder." error={problems.root}>
         <Input ref={refs.root} name="root" mono autoComplete="off" spellCheck={false} value={values.root} onChange={e => onChange({ root: e.currentTarget.value })} />
       </FormField>
       <FormField label="Executable" required error={problems.executable}>

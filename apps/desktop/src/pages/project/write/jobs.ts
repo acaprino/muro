@@ -371,7 +371,7 @@ export function indexProjectPlugins(plugins: readonly Plugin[]): (project: Proje
   };
 }
 /** The harnesses Muro builds an adapter for (the runtime's `HARNESSES`). A file whose build lacks one is refused by the command, which says which it has. */
-export const EXTRACT_HARNESSES = ['claude-code', 'codex', 'opencode', 'pi', 'hermes'] as const;
+export const EXTRACT_HARNESSES = ['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity'] as const;
 export type ExtractPayload = { id: string; harness: string; folder: string };
 export const extractPayload = (id: string, harness: string, folder: string): ExtractPayload => ({ id, harness, folder: folder.trim() });
 /** What the page says once it is done: the folders written, as the command named them. */
