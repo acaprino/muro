@@ -51,9 +51,10 @@ their folder.
 
 ## CI
 
-The `Tests` workflow on the push of 4e89bfe to develop, run 46290123225 (Windows runner, every Python test, the
-Rust tests, the desktop job with `sigrid-check`, `imago-check`, the browser tests on Edge and the screenshots):
-success, 2026-11-29 17:32 to 17:51 UTC.
+The `Tests` workflow on the push of 4e89bfe to develop, run 46290123225, success (2026-11-29, 17:32 to 17:51 UTC):
+`tests` (Ubuntu: every Python test), `desktop` (Windows: Rust tests, frontend unit tests, type check, frontend build,
+Sigrid and Imago rules, shell tests, the browser tests on Edge, the photographs of every screen) and `program`
+(Windows: the build, the program, the program on a real window, closing and quitting).
 
 ## Not executed
 
