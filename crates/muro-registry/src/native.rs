@@ -602,6 +602,11 @@ pub fn distribution_identity(h: &str, path: &Path, recorded: &Value) -> Result<(
     );
     Ok((name, declared))
 }
+/// A native id as the harness tells installations apart. agy makes the name a folder, and Windows compares folder
+/// names without case: installing `demo` replaced `Demo` (probed, agy 1.5.20).
+pub fn id_key(h: &str, id: &str) -> String {
+    if h == "antigravity" { id.to_lowercase() } else { id.to_owned() }
+}
 pub fn native_id(h: &str, plugin_id: &str, name: &str, artifact: &Path) -> Result<String> {
     match h {
         "claude-code" | "codex" => Ok(format!("{name}@muro-{plugin_id}")),
@@ -760,9 +765,10 @@ pub fn install(
         // agy copies the folder itself and replaces a plugin of the same name without a word (agy 1.5.19): the
         // plan never asks it to over a copy that is not Muro's.
         run(target, &["plugin".into(), "install".into(), artifact.to_string_lossy().into_owned()])?;
-        // As in `install_commands`: a failed removal of the replaced name does not fail the install.
-        if let Some(old) = previous.filter(|old| *old != id && plain_component(old)) {
-            let _ = run(target, &["plugin".into(), "uninstall".into(), old.into()]);
+        // The replaced name goes, unless it is the same folder as the new one. As in `install_commands`, a failed
+        // removal does not fail the install.
+        if let Some(old) = previous.filter(|old| id_key(h, old) != id_key(h, &id)) {
+            let _ = remove(target, old);
         }
     } else {
         let data = artifact

@@ -1272,7 +1272,7 @@ fn plan(
         {
             let pid = str_field(plugin, "id")?;
             for old in installed.iter().filter(|i| i["registry_id"] == pid) {
-                owners.entry(str_field(old, "id")?.to_owned()).or_default().insert(pid);
+                owners.entry(native::id_key(h, str_field(old, "id")?)).or_default().insert(pid);
             }
             // Without a build this plugin has no additional native identity to claim here.
             // Its installed identities above still protect it from another plugin's install.
@@ -1296,13 +1296,14 @@ fn plan(
             let hermes_pair = h == "hermes" && artifacts.iter().any(|a| a["component"] == native::HERMES_MCP);
             for artifact in artifacts {
                 let native_id = str_field(&artifact, "native_id")?;
-                owners.entry(native_id.to_owned()).or_default().insert(pid);
+                let key = native::id_key(h, native_id);
+                owners.entry(key.clone()).or_default().insert(pid);
                 if installed.iter().any(|i| {
                     // agy replaces a plugin of the same name without a word, so every plan protects a copy that is not this plugin's.
                     (selected_plugin == Some(pid) || h == "antigravity" || (h == "hermes" && (hermes_pair || i["component"] == native::HERMES_MCP))) &&
-                    i["id"] == native_id && (i["registry_id"] != pid || i["component"] != artifact["component"])
+                    i["id"].as_str().is_some_and(|id| native::id_key(h, id) == key) && (i["registry_id"] != pid || i["component"] != artifact["component"])
                 }) {
-                    protected_installs.insert(native_id.to_owned());
+                    protected_installs.insert(key);
                 }
                 let previous = installed.iter().find(|i| i["registry_id"] == pid && i["component"] == artifact["component"]);
                 let receipt = receipt_for(receipts, tid, pid, artifact["component"].as_str()).unwrap_or(&Value::Null);

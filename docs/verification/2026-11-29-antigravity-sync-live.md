@@ -18,6 +18,9 @@ Date: 2026-11-29. Host: Windows 11. The code is the branch `antigravity-sync`; t
 | `config/import_manifest.json` not JSON | `list` exits 1: `Error: error reading manifest: ...` |
 | home that does not exist | `list` answers `[]`, exit 0 |
 | `.muro-plugin-writer.lock` in `.gemini/config` | ignored by `agy` |
+| install `demo` where `Demo` is installed (1.5.20) | replaces it: one folder, `demo`; `uninstall Demo` removes it |
+| a hand-made folder whose manifest names another plugin (1.5.20) | listed under the folder's name |
+| `plugin import gemini`, then `uninstall` (1.5.20) | listed with source `gemini-cli` under `config/plugins`; the uninstall removes that copy only, the extension in `~/.gemini/extensions` stays |
 
 ## The run (agy 1.5.20, one run)
 
@@ -44,6 +47,5 @@ temporary workflow, removed before the merge). The whole `Tests` workflow was al
 - The window itself against a real Antigravity (its screens are in the Tests screenshots, on the fake transport).
 - A session of the model after Sync installed a plugin (the same `agy plugin install` was run live on 2026-11-28,
   docs/verification/2026-11-28-antigravity-cli-live-probe.md).
-- A `.gemini/config` shared with the Antigravity app, and plugins brought in by `agy plugin import` on an exclusive
-  target.
+- A `.gemini/config` shared with the Antigravity app, and plugins brought in by `agy plugin import claude`.
 - Linux and macOS.

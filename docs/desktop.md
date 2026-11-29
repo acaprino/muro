@@ -335,9 +335,11 @@ Claude Code, Codex, OpenCode, Pi, Hermes and Antigravity CLI have separate insta
 
 On Antigravity CLI the harness's configuration folder is `.gemini\config` of a user folder (Add harness fills it in), and Muro
 runs `agy plugin list`, `install` and `uninstall` with `USERPROFILE` and `HOME` set to that user folder. `agy` replaces a
-plugin of the same name without asking, so a plan never installs over a copy Muro did not put there: it says so, and
-**take over** makes the copy the plugin's. A plugin you turned off stays off after an update. (`muro install --harness
-antigravity --home` takes the user folder itself, not the configuration folder.)
+plugin of the same name without asking, so a plan never installs over a copy Muro did not put there: it says so. Names
+that differ only in case are the same plugin to `agy` on Windows. To let Muro install there, remove that copy with
+`agy plugin uninstall <name>` and sync again; a Muro project installed from Projects takes the copy over instead. A
+plugin you turned off stays off after an update. (`muro install --harness antigravity --home` takes the user folder
+itself, not the configuration folder.)
 
 AI adaptation currently requires Claude Code for its budgeted execution. Codex does not expose an equivalent dollar-budget flag, so the app does not pretend to enforce one. Claude's budget is checked by the host between turns, not a strict prepaid ceiling. Adaptation jobs have a 30-minute deadline; the AI runs of a project have their own, 120 minutes. On Windows their subprocess trees are attached to a kill-on-close job object. Cancellation leaves the registry unchanged unless validated output has already been recorded. Native install commands can have host-specific effects; inspect the plan and resulting activity.
 

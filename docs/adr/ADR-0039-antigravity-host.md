@@ -67,7 +67,8 @@ The desktop app's Sync lists, installs, updates and removes on Antigravity throu
   `agy` at the user folder above with `USERPROFILE` and `HOME`. Any other folder is refused. The user folder itself
   cannot be the target: target folders may not overlap, and it holds the other harnesses' folders.
 - `agy` replaces a plugin of the same name without a word, so every plan protects a copy that is not the plugin's own
-  (on other harnesses only a scoped plan does).
+  (on other harnesses only a scoped plan does). Names are compared without case: `agy` makes the name a folder, and
+  installing `demo` replaced a hand-installed `Demo` (probed on agy 1.5.20).
 - A plugin renamed by its source is installed under the new name, then the old one is uninstalled.
 - A plugin turned off stays off after an update, and the check after an install accepts it. A renamed plugin is a new
   one to `agy` and comes back on.
