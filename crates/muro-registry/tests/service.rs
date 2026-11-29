@@ -2353,12 +2353,7 @@ fn adapter_at(folder: &Path, name: &str, version: &str) {
     fs::write(folder.join("plugin.json"), json!({"name":name,"version":version}).to_string()).unwrap();
     fs::write(
         folder.join("skills").join("demo").join("SKILL.md"),
-        format!("---
-name: demo
-description: demo
----
-{name} {version}
-"),
+        format!("---\nname: demo\ndescription: demo\n---\n{name} {version}\n"),
     )
     .unwrap();
 }
@@ -2399,8 +2394,7 @@ fn antigravity_lists_what_agy_lists_and_a_snapshot_does_not_run_it() {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("plugin.json"), manifest.to_string()).unwrap();
     }
-    fs::write(config.join("disabled.txt"), "off
-").unwrap();
+    fs::write(config.join("disabled.txt"), "off\n").unwrap();
     antigravity_target(&root, &config, false);
     let unread = snapshot(&root);
     assert_eq!((&unread["inventory"][0]["complete"], &unread["inventory"][0]["unscanned"]), (&json!(false), &json!(true)), "{unread}");
@@ -2530,8 +2524,7 @@ fn an_antigravity_plugin_turned_off_stays_off_after_an_update() {
     antigravity_target(&root, &config, false);
     antigravity_plugin(&root, &adapter, "1.0.0");
     apply_planned(&root, &["install"]);
-    fs::write(config.join("disabled.txt"), "demo
-").unwrap();
+    fs::write(config.join("disabled.txt"), "demo\n").unwrap();
     nothing_planned(&root);
     adapter_at(&adapter, "demo", "1.1.0");
     antigravity_plugin(&root, &adapter, "1.1.0");
