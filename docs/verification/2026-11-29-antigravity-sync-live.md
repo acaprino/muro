@@ -40,7 +40,10 @@ by `build_release` as `tests/conftest.py` builds `portable_project`.
 ## CI
 
 Rust and frontend tests were run on GitHub Actions only, each task's tests red first and then green (the branch's
-temporary workflow, removed before the merge). The whole `Tests` workflow was also run on the branch.
+temporary workflow, removed before the merge). The whole `Tests` workflow had one completed run on the branch before
+the merge, 46260755731 on d75794c, and it failed in the desktop job: a browser test that already failed on the base
+commit (fixed on develop by d251360) and one screenshot stopped by a Vite dev-server error. The owner asked to merge
+before the run on the final tip finished; its result is the `Tests` run of the push to develop.
 
 ## Not executed
 
