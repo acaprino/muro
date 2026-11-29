@@ -1930,8 +1930,8 @@ dependencies = [
 
 [[package]]
 name = "mukade"
-version = "0.1.4"
-source = "git+https://github.com/acaprino/mukade?rev=02baf4fa1f269380fce8b84ccb5a2dbca8676907#02baf4fa1f269380fce8b84ccb5a2dbca8676907"
+version = "0.5.3"
+source = "git+https://github.com/acaprino/mukade?rev=98e9faa59239d3ccc8b5132fd6da3fedb8d4e017#98e9faa59239d3ccc8b5132fd6da3fedb8d4e017"
 dependencies = [
  "anyhow",
  "chrono",
