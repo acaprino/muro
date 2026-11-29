@@ -57,9 +57,9 @@ fn adaptation_prompt_preserves_ai_authority_and_validation_boundary() {
 
 #[test]
 fn agent_command_rejects_unsupported_agent_and_invalid_budget() {
-    assert!(jobs::agent_args("hermes", "task", 2.0).is_err());
-    assert!(jobs::agent_args("claude-code", "task", -1.0).is_err());
-    let args = jobs::agent_args("claude-code", "task", 2.0).unwrap();
+    assert!(jobs::agent_args("hermes", "task", 2.0, "").is_err());
+    assert!(jobs::agent_args("claude-code", "task", -1.0, "").is_err());
+    let args = jobs::agent_args("claude-code", "task", 2.0, "").unwrap();
     assert!(args.contains(&"--max-budget-usd".to_string()));
     assert!(!args.iter().any(|a| a.contains("dangerously")));
 }

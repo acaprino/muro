@@ -2,7 +2,7 @@ import * as React from 'react';
 import type { Job } from '../../../types.ts';
 import { useNotify } from '@acaprino/imago';
 import { useRegistry } from '../../../state/registry.tsx';
-import { message } from '../../../words.ts';
+import { brief, message } from '../../../words.ts';
 import { endedBetween, isRunning, outcomeOf, runningJob, upsertJob } from './jobs.ts';
 
 /** How often the runs are read while one is going: the runtime keeps them in files and sends no event. */
@@ -64,7 +64,7 @@ export function ProjectJobsProvider({ children }: { children?: React.ReactNode }
     setSettled(n => n + 1);
     for (const job of ended) {
       const outcome = outcomeOf(job);
-      if (outcome) say.current(outcome.text, outcome.error ? { kind: 'error' } : undefined);
+      if (outcome) say.current(brief(outcome.text), outcome.error ? { kind: 'error' } : undefined);
     }
   }, []);
 

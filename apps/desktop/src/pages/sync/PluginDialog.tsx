@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Button, Card, Cell, Checkbox, Cluster, Column, Icon, Input, RadioGroup, RadioGroupItem, Select, Text } from '@acaprino/sigrid/primitives';
 import { Dialog, Disclosure, FormField, Note } from '@acaprino/sigrid/components';
 import type { Distribution, Plan, Plugin, ResolvedProject, Snapshot, Target, Transport } from '../../types.ts';
-import { engineOf, harnessNames, versionOf } from '../../model.ts';
+import { engineOf, harnessNames, modelLine, versionOf } from '../../model.ts';
 import type { Engine } from '../../model.ts';
 import { useNotify } from '@acaprino/imago';
 import { useRegistry } from '../../state/registry.tsx';
@@ -537,6 +537,7 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
         <FormField id={fieldId(ids, 'budget')} label="Maximum budget (USD)" help="Checked between turns: the run can end slightly above it." error={ui.budgetProblem}>
           <Input name="budget" short="sm" autoFocus inputMode="decimal" autoComplete="off" value={ui.budget} onChange={e => patchUi({ budget: e.currentTarget.value, budgetProblem: null })} />
         </FormField>
+        {codex ? null : <Text as="p" variant="muted">{modelLine(engine)}</Text>}
         {!codex && stop ? <RefusalLine>{stop}</RefusalLine> : null}
         {fault ? <RefusalLine>{fault.text}</RefusalLine> : null}
       </Column></form>

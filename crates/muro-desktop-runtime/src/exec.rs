@@ -5,7 +5,7 @@
 //! through `supervise`; none keeps a loop of its own.
 use anyhow::{Context, Result, bail};
 use std::{
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom, Write},
     process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
@@ -33,6 +33,11 @@ const POLL: Duration = Duration::from_millis(200);
 /// time is killed with the processes it started.
 pub fn supervise(mut command: Command, cancelled: &dyn Fn() -> bool, limit: Duration) -> Result<Ended> {
     command.stdin(Stdio::null());
+    watch(command, cancelled, limit)
+}
+
+/// `supervise` for a command whose input its caller has set.
+fn watch(mut command: Command, cancelled: &dyn Fn() -> bool, limit: Duration) -> Result<Ended> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -100,13 +105,26 @@ pub struct Captured {
 /// `supervise` with the output kept: each stream goes to an unnamed temporary file, read once the
 /// process has ended. A process that was cancelled or ran out of time is an error naming `what`; the
 /// second is an `OutOfTime`.
-pub fn capture(mut command: Command, what: &str, cancelled: &dyn Fn() -> bool, limit: Duration) -> Result<Captured> {
+pub fn capture(command: Command, what: &str, cancelled: &dyn Fn() -> bool, limit: Duration) -> Result<Captured> {
+    captured(command, Stdio::null(), what, cancelled, limit)
+}
+
+/// `capture` of a process that reads `input`, whole, as its input.
+pub fn capture_with_input(command: Command, input: &str, what: &str, cancelled: &dyn Fn() -> bool, limit: Duration) -> Result<Captured> {
+    let mut file = tempfile::tempfile()?;
+    file.write_all(input.as_bytes())?;
+    file.seek(SeekFrom::Start(0))?;
+    captured(command, Stdio::from(file), what, cancelled, limit)
+}
+
+fn captured(mut command: Command, input: Stdio, what: &str, cancelled: &dyn Fn() -> bool, limit: Duration) -> Result<Captured> {
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
     command
+        .stdin(input)
         .stdout(Stdio::from(out.try_clone()?))
         .stderr(Stdio::from(err.try_clone()?));
-    let status = match supervise(command, cancelled, limit)? {
+    let status = match watch(command, cancelled, limit)? {
         Ended::Finished(status) => status,
         Ended::Stopped(Stop::Cancelled) => bail!("{what} was cancelled"),
         Ended::Stopped(Stop::TimedOut) => {
@@ -124,4 +142,31 @@ pub fn capture(mut command: Command, what: &str, cancelled: &dyn Fn() -> bool, l
         stdout: read(out)?,
         stderr: read(err)?,
     })
+}
+
+/// How much of what a process printed a message repeats.
+const SAID_LIMIT: usize = 2000;
+
+/// The end of what a process printed, for the message that says why it failed: its last `SAID_LIMIT` characters,
+/// after an ellipsis when there was more.
+pub fn tail(text: &str) -> String {
+    let text = text.trim();
+    let count = text.chars().count();
+    if count <= SAID_LIMIT {
+        return text.to_owned();
+    }
+    format!("…{}", text.chars().skip(count - SAID_LIMIT).collect::<String>())
+}
+
+/// `error` followed by what explains it: how the process ended, when it failed, and what it printed as errors.
+pub fn with_output(error: anyhow::Error, done: &Captured) -> anyhow::Error {
+    let mut said = format!("{error:#}");
+    if !done.status.success() {
+        said.push_str(&format!("\n{}", done.status));
+    }
+    let errors = tail(&done.stderr);
+    if !errors.is_empty() {
+        said.push_str(&format!("\n{errors}"));
+    }
+    anyhow::anyhow!(said)
 }

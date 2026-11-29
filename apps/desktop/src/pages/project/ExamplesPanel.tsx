@@ -135,7 +135,7 @@ function Result({ outcome: o, known, onCapability, onClear }: { outcome: Outcome
       {asked}
       <Text as="p" variant="strong">The simulation could not run</Text>
       <Text as="p" variant="soft" pre>{o.message}</Text>
-      <Text as="p" variant="note">When the message is about the engine, its address or its key, check Settings → AI.</Text>
+      <Text as="p" variant="note">When the message is about the model or its limit, the budget, the engine, its address or its key, check Settings → AI.</Text>
       {clear}
     </Card>
   );

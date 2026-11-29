@@ -17,8 +17,8 @@
 //!   and has the factory validate them (`simulate-check`).
 //!
 //! An invalid answer is a result (`valid: false` with its errors), never repaired here.
-use crate::{exec, factory::Factory};
-use anyhow::{Context, Result, bail, ensure};
+use crate::{exec, factory::Factory, models};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -173,10 +173,10 @@ Your whole reply is the one JSON object they ask for: no code fence, no comment.
 /// one): as the result of an MCP tool it went over what Claude Code hands a model (about 100 KB; the rest
 /// is left in a file this call cannot read) and the agent answered nothing, and a command line cannot hold
 /// it either (32,767 characters on Windows). Every flag is in `claude --help` (2.1.332); `--tools` takes a
-/// list, so it gets one argument and a flag after it.
-pub fn claude_args(instructions: &Path, budget: f64) -> Result<Vec<String>> {
+/// list, so it gets one argument and a flag after it. `model` is the one the person chose (`models`), empty for none.
+pub fn claude_args(instructions: &Path, budget: f64, model: &str) -> Result<Vec<String>> {
     muro_registry::ai::validate_budget(budget)?;
-    Ok(vec![
+    let mut args: Vec<String> = vec![
         "-p".into(),
         CLAUDE_REQUEST.into(),
         "--system-prompt-file".into(),
@@ -197,7 +197,9 @@ pub fn claude_args(instructions: &Path, budget: f64) -> Result<Vec<String>> {
         "stream-json".into(),
         "--verbose".into(),
         "--no-session-persistence".into(),
-    ])
+    ];
+    args.extend(models::model_args(model));
+    Ok(args)
 }
 
 /// A TOML value for `-c key=value`, written as a JSON string or list: valid TOML for the text here.
@@ -212,9 +214,9 @@ fn toml(value: &Value) -> String {
 /// field of the server's configuration that `codex mcp get <name> --json` printed for
 /// `-c mcp_servers.muro.enabled_tools=[...]` on this machine (0.169.0). The server is started with
 /// `--tools` as well, so the two limits are each enough on their own.
-pub fn codex_args(prompt: &str, factory: &Factory, work: &Path, last: &Path) -> Vec<String> {
+pub fn codex_args(prompt: &str, factory: &Factory, work: &Path, last: &Path, model: &str) -> Vec<String> {
     let (python, args) = factory.invocation(&server_args());
-    vec![
+    let mut all: Vec<String> = vec![
         "exec".into(),
         "--ephemeral".into(),
         "--skip-git-repo-check".into(),
@@ -230,8 +232,10 @@ pub fn codex_args(prompt: &str, factory: &Factory, work: &Path, last: &Path) -> 
         format!("mcp_servers.{SERVER}.args={}", toml(&json!(args))),
         "-c".into(),
         format!("mcp_servers.{SERVER}.enabled_tools={}", toml(&json!(TOOLS))),
-        prompt.into(),
-    ]
+    ];
+    all.extend(models::model_args(model));
+    all.push(prompt.into());
+    all
 }
 
 /// A command for a harness: no input, run in the request's own folder, and without the variable the AI
@@ -261,15 +265,35 @@ pub fn first_json_object(text: &str) -> Option<Value> {
 }
 
 /// What a harness's run left: the answer it ended with (the classification it gave `simulate_check`),
-/// and what the run cost when the harness says. The answer is not a result: it is judged by the factory.
+/// and, when the harness says, what the run cost and the model it started on. The answer is not a result: it is judged
+/// by the factory.
 #[derive(Debug)]
 pub struct Harvest {
     pub answer: Value,
     pub cost_usd: Option<f64>,
+    pub model: Option<String>,
 }
 
-/// What the page is told when the harness ended without an answer to judge.
+/// What the page is told when the harness ended without an answer to judge, before what it said instead.
 pub const NO_ANSWER: &str = "The agent gave no answer";
+
+/// The answer in the harness's last message: its first JSON object. A message without one is `NO_ANSWER` and the message.
+fn answer_of(message: &str) -> Result<Value> {
+    first_json_object(message).ok_or_else(|| match exec::tail(message) {
+        said if said.is_empty() => anyhow!(NO_ANSWER),
+        said => anyhow!("{NO_ANSWER}. It said: {said}"),
+    })
+}
+
+/// The words Claude Code ended a run with, from its closing `result` event. A run it stopped itself (its budget, its
+/// turns) has no `result`: its words are in `errors`.
+pub(crate) fn closing_words(event: &Value) -> String {
+    let said = text_of(&event["result"]);
+    match said.trim() {
+        "" => event["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("; "),
+        words => words.to_owned(),
+    }
+}
 
 fn text_of(content: &Value) -> String {
     match content {
@@ -282,32 +306,33 @@ fn text_of(content: &Value) -> String {
 /// What Claude Code's stream (`--output-format stream-json --verbose`) ends with: the closing `result`
 /// line carries the last message the model wrote and the run's cost. The last message is the answer the
 /// prompt asks for: its first JSON object. Nothing else in the stream is read as a verdict: the factory
-/// judges the answer. A run that ended in error is an error with the harness's own words, and a last
-/// message with no JSON object is `NO_ANSWER`.
+/// judges the answer. A run that ended in error is an error with the harness's own words and the model it started on
+/// (the stream's `init` event), and a last message with no JSON object is `NO_ANSWER`.
 pub fn claude_result(stream: &str) -> Result<Harvest> {
-    let (mut cost, mut closing) = (None, None);
+    let (mut cost, mut closing, mut model) = (None, None, None);
     for line in stream.lines() {
         let Ok(event) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        if event["type"] == "system" && event["subtype"] == "init" {
+            model = event["model"].as_str().map(str::to_owned);
+        }
         if event["type"] == "result" {
             cost = event["total_cost_usd"].as_f64();
-            // A run Claude Code stopped itself (its budget, its turns) has no `result`: its words are in `errors`.
-            let mut said = text_of(&event["result"]);
-            if said.trim().is_empty() {
-                said = event["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
-            }
-            closing = Some((event["is_error"] == true, said));
+            closing = Some((event["is_error"] == true, closing_words(&event)));
         }
     }
     match closing {
-        Some((true, text)) => bail!("Claude Code stopped: {}", text.trim()),
-        Some((false, text)) => Ok(Harvest { answer: first_json_object(&text).context(NO_ANSWER)?, cost_usd: cost }),
-        None => bail!("Claude Code printed no result"),
+        Some((true, words)) => bail!("Claude Code stopped{}: {words}", model.map(|name| format!(" on {name}")).unwrap_or_default()),
+        Some((false, words)) => Ok(Harvest { answer: answer_of(&words)?, cost_usd: cost, model }),
+        None => match exec::tail(stream) {
+            said if said.is_empty() => bail!("Claude Code printed no result"),
+            said => bail!("Claude Code printed no result. It printed: {said}"),
+        },
     }
 }
 
 /// Codex's last message (`-o`), which the prompt asks to be the answer: its first JSON object.
 pub fn codex_answer(last_message: &str) -> Result<Value> {
-    first_json_object(last_message).context(NO_ANSWER)
+    answer_of(last_message)
 }
 
 /// What the factory prepares for this request (`muro project simulate-prepare`): the context the harness's
@@ -349,7 +374,7 @@ pub fn judge(factory: &Factory, manifest: &Path, context: &Value, answer: &Value
     factory.json(&args, "The validation of the answer", cancelled, crate::factory::READ_LIMIT)
 }
 
-fn resolved(harness: &str) -> Result<String> {
+pub(crate) fn resolved(harness: &str) -> Result<String> {
     let exe = crate::cli::resolve_executable(harness)?;
     ensure!(!mukade::exe::is_batch(&exe), "Choose an executable, not a batch launcher");
     Ok(exe)
@@ -359,33 +384,29 @@ fn through_harness(factory: &Factory, manifest: &Path, task: &str, stack: &[Stri
     // What the answer is judged against comes from the factory, now: the harness never gives it.
     let prepared = prepared(factory, manifest, task, stack, cancelled)?;
     let harness = ai["harness"].as_str().unwrap_or("claude-code");
-    let (answer, cost) = match harness {
+    let chosen = ai["harness_model"].as_str().unwrap_or("");
+    let (answer, cost, model) = match harness {
         "claude-code" => {
             let instructions = work.join("classify.md");
             std::fs::write(&instructions, &prepared.prompt)?;
-            let args = claude_args(&instructions, ai["budget_usd"].as_f64().unwrap_or(f64::NAN))?;
+            let args = claude_args(&instructions, ai["budget_usd"].as_f64().unwrap_or(f64::NAN), chosen)?;
             let command = harness_command(&resolved("claude-code")?, args, work, ai);
             let done = exec::capture(command, "Claude Code", cancelled, LIMIT)?;
-            let harvest = claude_result(&done.stdout).map_err(|error| match (done.status.success(), done.stderr.trim()) {
-                (false, reason) if !reason.is_empty() => anyhow::anyhow!("Claude Code failed ({}): {reason}", done.status),
-                _ => error,
-            })?;
-            let cost = json!(harvest.cost_usd);
-            (harvest.answer, cost)
+            // The reason Claude Code gives comes first, never hidden by what it printed beside it.
+            let harvest = claude_result(&done.stdout).map_err(|error| exec::with_output(error, &done))?;
+            (harvest.answer, json!(harvest.cost_usd), json!(harvest.model))
         }
         "codex" => {
             let last = work.join("last-message.txt");
             // shortcut: Codex still takes the prompt through `simulate_prepare`, and whether it hands a model a
             // result of 100 KB was not checked; give it `prepared.prompt` too if a large catalog leaves it without an answer.
             let prompt = harness_prompt(manifest, task, stack);
-            let command = harness_command(&resolved("codex")?, codex_args(&prompt, factory, work, &last), work, ai);
+            let command = harness_command(&resolved("codex")?, codex_args(&prompt, factory, work, &last, chosen), work, ai);
             let done = exec::capture(command, "Codex", cancelled, LIMIT)?;
             let message = std::fs::read_to_string(&last).unwrap_or_default();
-            if !done.status.success() && message.trim().is_empty() {
-                bail!("Codex failed ({}): {}", done.status, done.stderr.trim());
-            }
-            // Codex's stream is not read, and has no cost to report.
-            (codex_answer(&message)?, Value::Null)
+            // Codex's stream is not read and reports no cost: the model is the one it was told.
+            let answer = codex_answer(&message).map_err(|error| exec::with_output(error, &done))?;
+            (answer, Value::Null, if chosen.is_empty() { Value::Null } else { json!(chosen) })
         }
         _ => bail!("The AI harness must be claude-code or codex"),
     };
@@ -393,6 +414,7 @@ fn through_harness(factory: &Factory, manifest: &Path, task: &str, stack: &[Stri
     let object = result.as_object_mut().context("The validation did not answer with an object")?;
     object.insert("engine".into(), json!("harness"));
     object.insert("harness".into(), json!(harness));
+    object.insert("model".into(), model);
     object.insert("cost_usd".into(), cost);
     Ok(result)
 }

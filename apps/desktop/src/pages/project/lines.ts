@@ -18,13 +18,14 @@ export function noteText(e: Engine): string {
   if (e.api) return `Free-text requests are sent to ${e.model || 'the model set in Settings'} through ${e.base || 'the endpoint set in Settings'} and billed by your API provider. Documented examples run no AI.`;
   const name = harnessName(e.harness);
   const cost = e.harness === 'codex' ? ` Muro sets no budget for ${name}.` : e.budget !== null ? ` Each costs up to ${money(e.budget)} a request.` : '';
-  return `Free-text requests use ${name} on this computer, with its own credentials.${cost} Documented examples run no AI.`;
+  return `Free-text requests use ${name}${e.harnessModel ? ` (${e.harnessModel})` : ''} on this computer, with its own credentials.${cost} Documented examples run no AI.`;
 }
 
 /** Who answered a free-text request, what it cost and how long it took, as far as the runtime knows. */
 export function whoLine(w: Who | null): string {
   if (!w) return '';
-  const name = w.engine === 'api' ? w.model || 'the API' : harnessName(w.harness ?? '') || w.harness || w.engine;
+  const agent = harnessName(w.harness ?? '') || w.harness || w.engine;
+  const name = w.engine === 'api' ? w.model || 'the API' : w.model ? `${agent} (${w.model})` : agent;
   return [`Asked ${name}`, w.cost_usd !== null ? money(w.cost_usd) : '', w.duration_ms !== null ? took(w.duration_ms) : ''].filter(Boolean).join(' · ');
 }
 

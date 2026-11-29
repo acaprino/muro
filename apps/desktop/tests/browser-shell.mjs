@@ -215,6 +215,44 @@ await test('Settings switches the automatic sync and saves it at once on the reg
   assert.equal(await automatic.isChecked(), true);
 });
 
+await test('Settings lists the models the coding agent itself says it has, saves the one chosen, and another agent starts without it', 'default', {}, async app => {
+  const { page } = app;
+  await ready(page);
+  await tab(page, 'Settings').click();
+  const model = content(page).getByRole('combobox', { name: 'Agent model' });
+  await content(page).getByText('None is chosen: Claude Code picks one by itself, and not always the same.').waitFor();
+  assert.deepEqual((await app.calls()).filter(c => c.action === 'models').map(c => c.payload), [{ harness: 'claude-code' }], 'asked once');
+  await model.click();
+  assert.deepEqual(await texts(page.getByRole('option')), ['Not chosen', 'Default (recommended)', 'Sonnet 5.5']);
+  await page.getByRole('option', { name: 'Sonnet 5.5' }).click();
+  await content(page).getByText('Most efficient for simpler tasks').waitFor();
+  const saved = async () => (await app.calls()).filter(c => c.action === 'settings').map(c => c.payload.settings.ai);
+  assert.equal((await saved()).at(-1).harness_model, 'sonnet');
+  await content(page).getByRole('combobox', { name: 'Coding agent' }).click();
+  await page.getByRole('option', { name: 'Codex' }).click();
+  await content(page).getByText('None is chosen: Codex picks one by itself, and not always the same.').waitFor();
+  await model.click();
+  assert.deepEqual(await texts(page.getByRole('option')), ['Not chosen', 'GPT-6.2-Sol']);
+});
+
+await test('an agent that does not list its models says why, can be asked again, and a name can be typed meanwhile', 'default', {}, async app => {
+  const { page } = app;
+  await ready(page);
+  await app.flags({ modelsError: 'It printed no list of models\nexit code: 1\nInvalid API key' });
+  await tab(page, 'Settings').click();
+  const alert = content(page).getByRole('alert');
+  await alert.waitFor();
+  assert.match(await alert.textContent(), /^Claude Code did not list its models\. It printed no list of models\nexit code: 1\nInvalid API key\n/, 'the whole of what the agent said');
+  await page.screenshot({ path: shots + '/settings-models-error.png' });
+  const typed = content(page).getByRole('textbox', { name: 'Agent model' });
+  await typed.fill('opus');
+  await typed.press('Enter');
+  await page.waitForFunction(() => window.calls.some(c => c.action === 'settings' && c.payload.settings.ai.harness_model === 'opus'));
+  await app.flags({ modelsError: '' });
+  await content(page).getByRole('button', { name: 'Ask again' }).click();
+  await content(page).getByText('Claude Code does not list opus.').waitFor();
+});
+
 await test('Settings chooses the theme with the shell\'s own commands: dark at first, light and system from the page, kept as the palette keeps it', 'default', { colorScheme: 'light' }, async app => {
   const { page } = app;
   await ready(page);

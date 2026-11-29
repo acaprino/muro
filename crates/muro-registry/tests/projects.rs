@@ -147,7 +147,7 @@ fn an_older_registry_without_projects_reads_with_an_empty_list() {
 #[test]
 fn settings_start_at_the_ai_defaults() {
     let temp = tempfile::tempdir().unwrap();
-    let defaults = json!({"engine":"harness","harness":"claude-code","budget_usd":0.5,
+    let defaults = json!({"engine":"harness","harness":"claude-code","harness_model":"","budget_usd":0.5,
                           "api_base":"https://api.openai.com/v1","model":"","api_key_env":"MURO_API_KEY"});
     assert_eq!(registry(temp.path())["settings"]["ai"], defaults);
     assert_eq!(ai::defaults(), defaults);
@@ -181,7 +181,7 @@ fn ai_settings_are_saved_and_agent_follows_the_harness() {
     })
     .unwrap();
     let settings = &saved["registry"]["settings"];
-    assert_eq!(settings["ai"], json!({"engine":"api","harness":"codex","budget_usd":2.5,
+    assert_eq!(settings["ai"], json!({"engine":"api","harness":"codex","harness_model":"","budget_usd":2.5,
         "api_base":"http://localhost:8080/v1","model":"gpt-x","api_key_env":"MY_KEY"}));
     assert_eq!(settings["agent"], "codex", "what still reads `agent` sees the harness");
     assert_eq!(registry(root)["settings"], *settings);
@@ -218,6 +218,36 @@ fn a_page_that_sends_only_the_old_agent_keeps_the_rest_of_the_ai_settings() {
 }
 
 #[test]
+fn the_agents_model_is_kept_with_its_agent_and_an_older_registry_starts_without_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    // a registry whose `ai` was saved before there was a model of the agent
+    fs::write(root.join("registry.json"), json!({"schema":1,"revision":2,"plugins":[],"targets":[],
+        "settings":{"auto_sync":true,"interval_minutes":15,"close_to_tray":true,"agent":"claude-code","python":"py","factory_path":"f",
+            "ai":{"engine":"harness","harness":"claude-code","budget_usd":0.5,"api_base":"https://api.openai.com/v1","model":"","api_key_env":"MURO_API_KEY"}}}).to_string()).unwrap();
+    assert_eq!(registry(root)["settings"]["ai"]["harness_model"], "");
+    assert!(ai::validate(&registry(root)["settings"]["ai"]).is_ok());
+    for model in ["opus", "claude-fable-5-2", "opus[1m]", "arn:aws:bedrock:eu-west-1::model/x"] {
+        save_settings(root, |s| s["ai"] = json!({"harness_model":model})).unwrap();
+        assert_eq!(registry(root)["settings"]["ai"]["harness_model"], model);
+        assert_eq!(ai::harness_model(&registry(root)["settings"]), model);
+    }
+    // another agent does not have it: the page sends `ai` whole, with the model it knew ...
+    save_settings(root, |s| s["ai"]["harness"] = json!("codex")).unwrap();
+    assert_eq!(registry(root)["settings"]["ai"]["harness_model"], "");
+    // ... one chosen with the agent is kept ...
+    save_settings(root, |s| s["ai"] = json!({"harness":"claude-code","harness_model":"sonnet"})).unwrap();
+    assert_eq!(registry(root)["settings"]["ai"]["harness_model"], "sonnet");
+    // ... and so it is when an older page sends only `agent`
+    save_settings(root, |s| {
+        s.as_object_mut().unwrap().remove("ai");
+        s["agent"] = json!("codex");
+    })
+    .unwrap();
+    assert_eq!(registry(root)["settings"]["ai"]["harness_model"], "");
+}
+
+#[test]
 fn ai_settings_that_are_not_valid_are_refused_and_change_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -238,6 +268,11 @@ fn ai_settings_that_are_not_valid_are_refused_and_change_nothing() {
         ("another scheme", json!({"api_base":"ftp://example.com/v1"})),
         ("file scheme", json!({"api_base":"file:///etc/passwd"})),
         ("model with a control character", json!({"model":"a\nb"})),
+        ("agent's model that reads as an option", json!({"harness_model":"--dangerously-skip-permissions"})),
+        ("agent's model with a space", json!({"harness_model":"opus sonnet"})),
+        ("agent's model with a control character", json!({"harness_model":"a\nb"})),
+        ("agent's model too long", json!({"harness_model":"m".repeat(201)})),
+        ("agent's model type", json!({"harness_model":null})),
         ("a field it does not know", json!({"api_key":"sk-live-0123456789"})),
         ("not an object", json!("sk-live-0123456789")),
     ];

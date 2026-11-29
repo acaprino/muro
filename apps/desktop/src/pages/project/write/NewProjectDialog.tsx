@@ -3,6 +3,7 @@ import { Button, Cell, Column, Input, Text, Textarea } from '@acaprino/sigrid/pr
 import { Dialog, Disclosure, FormField } from '@acaprino/sigrid/components';
 import type { ProjectRepository, ProjectSummary } from '../../../types.ts';
 import { useNotify } from '@acaprino/imago';
+import { engineOf, modelLine } from '../../../model.ts';
 import { useRegistry } from '../../../state/registry.tsx';
 import { message, unknownTo } from '../../../words.ts';
 import {
@@ -203,7 +204,7 @@ export function NewProjectDialog({ open, onOpenChange, listed, restoreFocusTo, f
           <Input short="sm" autoComplete="off" inputMode="decimal" {...text('budget')} />
         </FormField>
         <Text as="p" variant="note">{words.does} {AI_RUN_NOTE}</Text>
-        {refusal ? <RefusalLine>{refusal}</RefusalLine> : null}
+        {refusal ? <RefusalLine>{refusal}</RefusalLine> : <Text as="p" variant="note">{modelLine(engineOf(snapshot?.registry.settings))}</Text>}
         {busy ? <Text as="p" variant="muted" role="status">{busy}</Text> : null}
         {failure ? <RefusalLine>{failure}</RefusalLine> : null}
       </Column></form>

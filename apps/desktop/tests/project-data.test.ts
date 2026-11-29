@@ -5,12 +5,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ProjectInfo, ProjectInput } from '../src/types.ts';
-import { engineOf } from '../src/model.ts';
+import { engineOf, modelLine } from '../src/model.ts';
+import { brief } from '../src/words.ts';
 import { aboutLine, asking, countsOf, harnessName, noteText, whoLine } from '../src/pages/project/lines.ts';
 import { becameParts, pinnedOf, projectData, releaseOf, runsOf, said, tagOf } from '../src/pages/project/data.ts';
 
 // ---------- fixtures ----------
-const ai = (over: Record<string, unknown> = {}) => ({ engine: 'harness', harness: 'claude-code', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY', ...over });
+const ai = (over: Record<string, unknown> = {}) => ({ engine: 'harness', harness: 'claude-code', harness_model: '', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY', ...over });
 const note = (settings: Record<string, unknown>) => noteText(engineOf(settings));
 const meta = (repository: unknown) => ({ schema: 1, name: 'Sample', slug: 'sample', version: '0.5.0', author: 'acaprino', created: '2026-11-10T09:00:00Z', changed: '2026-11-18T12:00:00Z', repository, builtin: true });
 const REPO = { url: 'https://github.com/owner/sample', branch: 'main', tag_prefix: 'sample-v' };
@@ -27,6 +28,7 @@ const input = (over: Record<string, unknown> = {}): ProjectInput => ({ id: 'tast
 test('before the first free-text request the page says which engine it uses and what it may cost, on every branch, and that the examples cost nothing', () => {
   assert.equal(note({ ai: ai() }), 'Free-text requests use Claude Code on this computer, with its own credentials. Each costs up to $0.50 a request. Documented examples run no AI.');
   assert.match(note({ ai: ai({ budget_usd: 2 }) }), /up to \$2\.00 a request/);
+  assert.match(note({ ai: ai({ harness_model: 'opus' }) }), /^Free-text requests use Claude Code \(opus\) on this computer/, 'the model the person chose');
   const codex = note({ ai: ai({ harness: 'codex' }) });
   assert.match(codex, /^Free-text requests use Codex on this computer/);
   assert.match(codex, /Muro sets no budget for Codex\./);
@@ -48,9 +50,22 @@ test('the button that waits names the engine, and the answer says who answered, 
   assert.equal(asking(engineOf({ ai: ai({ engine: 'api' }) })), 'the API');
   assert.equal(whoLine({ engine: 'harness', model: null, harness: 'claude-code', cost_usd: 0.1234, duration_ms: 4200 }), 'Asked Claude Code · $0.12 · 4.2 s');
   assert.equal(whoLine({ engine: 'api', model: 'gpt-test', harness: null, cost_usd: null, duration_ms: 900 }), 'Asked gpt-test · 0.9 s');
+  assert.equal(whoLine({ engine: 'harness', model: 'claude-opus-5-5', harness: 'claude-code', cost_usd: 0.25, duration_ms: 4200 }), 'Asked Claude Code (claude-opus-5-5) · $0.25 · 4.2 s', 'the model the run started on');
   assert.equal(whoLine(null), '');
   assert.equal(harnessName('constructor'), 'constructor', 'a name of every object is no harness name');
   assert.equal(whoLine({ engine: 'harness', model: null, harness: 'toString', cost_usd: null, duration_ms: null }), 'Asked toString');
+});
+
+test('a dialog that starts an AI run says which model it starts on, or that the agent picks one', () => {
+  assert.equal(modelLine(engineOf({ ai: ai({ harness_model: 'sonnet' }) })), 'Model: sonnet. It is chosen in Settings → AI.');
+  assert.equal(modelLine(engineOf({ ai: ai() })), 'No model is chosen in Settings → AI: Claude Code picks one.');
+  assert.equal(modelLine(engineOf({})), 'No model is chosen in Settings → AI: Claude Code picks one.', 'a service that has no such setting yet');
+});
+
+test('a notice repeats the first line of a message, and no more than fits one', () => {
+  assert.equal(brief('Harmonize again failed: You hit your limit'), 'Harmonize again failed: You hit your limit');
+  assert.equal(brief('It failed: one\ntwo\nthree'), 'It failed: one…');
+  assert.equal(brief('x'.repeat(400)).length, 300);
 });
 
 // ---------- the runs ----------

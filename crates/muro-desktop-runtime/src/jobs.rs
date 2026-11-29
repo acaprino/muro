@@ -3,6 +3,7 @@ use fs2::FileExt;
 use serde_json::{Value, json};
 use std::{
     fs::{self, OpenOptions},
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -24,9 +25,11 @@ Read every supplied Markdown file under custom-instructions/ as owner requiremen
 /// configures it: that folder holds what a source or a project file from anyone carries, so only the person's
 /// user settings are read (their sign-in and provider; not the project or local settings, their hooks, `env`,
 /// permissions and `CLAUDE.md`), and no MCP server is started (`--strict-mcp-config` with no `--mcp-config`).
-pub fn agent_args(agent: &str, task: &str, budget: f64) -> Result<Vec<String>> {
+/// `model` is the one the person chose for the agent (`models`), empty for none.
+pub fn agent_args(agent: &str, task: &str, budget: f64, model: &str) -> Result<Vec<String>> {
     muro_registry::ai::validate_budget(budget)?;
-    let args: Vec<String> = match agent {
+    muro_registry::ai::validate_harness_model(model)?;
+    let mut args: Vec<String> = match agent {
         "claude-code" => vec![
             "-p".into(),
             task.into(),
@@ -48,6 +51,7 @@ pub fn agent_args(agent: &str, task: &str, budget: f64) -> Result<Vec<String>> {
             "Budgeted AI adaptation currently requires Claude Code; choose claude-code in settings"
         ),
     };
+    args.extend(crate::models::model_args(model));
     Ok(args)
 }
 
@@ -208,6 +212,27 @@ pub(crate) fn run(dir: &Path, exe: &str, args: &[String], cwd: &Path, label: &st
     run_for(dir, exe, args, cwd, label, ADAPTATION_LIMIT, true)
 }
 
+/// Why a process that failed says it did, from what it added to the job's log after `from`: the words Claude Code
+/// ended with, else the end of what it printed. Empty when it printed nothing.
+fn said(log: &Path, from: u64) -> String {
+    let read = || -> std::io::Result<String> {
+        let mut file = fs::File::open(log)?;
+        file.seek(SeekFrom::Start(from))?;
+        let mut bytes = vec![];
+        file.read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let printed = read().unwrap_or_default();
+    let closing = printed
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .find(|event| event["type"] == "result")
+        .map(|event| crate::simulate::closing_words(&event))
+        .filter(|words| !words.is_empty());
+    crate::exec::tail(&closing.unwrap_or(printed))
+}
+
 /// One process of a job, its output appended to the job's output.log, stopped with the processes it started
 /// once it has run for `limit`. A `cancellable` one is not started, or is stopped, once the job's `cancel` file
 /// is there, and the error is then `Cancelled`; one that is not runs to its end or its limit whatever that
@@ -220,10 +245,12 @@ pub(crate) fn run_for(dir: &Path, exe: &str, args: &[String], cwd: &Path, label:
         !mukade::exe::is_batch(exe),
         "Choose an executable, not a batch launcher"
     );
+    let log_path = dir.join("output.log");
     let log = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join("output.log"))?;
+        .open(&log_path)?;
+    let from = log.metadata()?.len();
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .current_dir(cwd)
@@ -234,11 +261,13 @@ pub(crate) fn run_for(dir: &Path, exe: &str, args: &[String], cwd: &Path, label:
         .with_context(|| format!("Cannot start {label}: {exe}"))?
     {
         crate::exec::Ended::Finished(status) => {
-            ensure!(
-                status.success(),
-                "{label} failed ({status}); see output.log"
-            );
-            Ok(())
+            if status.success() {
+                return Ok(());
+            }
+            match said(&log_path, from) {
+                said if said.is_empty() => bail!("{label} failed ({status}); see output.log"),
+                said => bail!("{label} failed ({status}): {said}; see output.log"),
+            }
         }
         crate::exec::Ended::Stopped(crate::exec::Stop::Cancelled) => {
             Err(Cancelled::new(format!("{label} was cancelled")).into())
@@ -315,6 +344,11 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
         .or(registry["settings"]["agent"].as_str())
         .unwrap_or("claude-code");
     let budget = payload["budget_usd"].as_f64().unwrap_or(2.0);
+    // The chosen model is of the settings' agent: another one starts with its own.
+    let model = match registry["settings"]["ai"]["harness"] == agent {
+        true => muro_registry::ai::harness_model(&registry["settings"]),
+        false => "",
+    };
     let (python, factory) = factory_tools(&registry["settings"])?;
     // The factory builds from a commit and accepts only a complete MIT or Apache-2.0 text: a source
     // that cannot pass is refused here, before the AI run it would pay for.
@@ -343,13 +377,13 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
     );
     task.push_str(&format!("\nUse exactly the registry's already resolved source revision {:?}. Do not upgrade or select another revision. For a local content hash, keep its absolute resolved_source as repo_path.\n", plugin["upstream_revision"]));
     task.push_str(&format!("\nOwner custom-instructions snapshot (content is in package/custom-instructions/): {}\n", custom.metadata()));
-    let args = agent_args(agent, &task, budget)?;
+    let args = agent_args(agent, &task, budget, model)?;
     let exe = crate::cli::resolve_executable("claude-code")?;
     fs::create_dir_all(&package)?;
     custom.write_to(&dir.join("inputs"))?;
     custom.write_to(&package)?;
     fs::write(dir.join("prompt.txt"), task)?;
-    let mut state = json!({"id":id,"plugin_id":plugin_id,"harness":harness,"time":now(),"status":"running","phase":"AI intake and harmonization","budget_usd":budget,"log_path":dir.join("output.log"),"custom_instructions_digest":custom.digest(),"message":"AI agent started; no installation performed"});
+    let mut state = json!({"id":id,"plugin_id":plugin_id,"harness":harness,"time":now(),"status":"running","phase":"AI intake and harmonization","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"custom_instructions_digest":custom.digest(),"message":"AI agent started; no installation performed"});
     write_state(&dir, &state)?;
     let initial = state.clone();
     let data = data.to_owned();

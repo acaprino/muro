@@ -30,6 +30,10 @@ job = work.parent
 if "STUB:fail" in prompt:
     print("the agent stopped", file=sys.stderr)
     sys.exit(3)
+if "STUB:limit" in prompt:
+    print("a warning beside it", file=sys.stderr)
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your Fable limit"}))
+    sys.exit(1)
 if "STUB:sleep" in prompt:
     time.sleep(60)
 if "STUB:wait" in prompt:
@@ -242,7 +246,7 @@ fn a_change_names_a_known_operation_and_the_file_as_the_page_read_it() {
 fn the_agent_is_configured_by_nothing_in_its_work_folder() {
     // the person's user settings only (their sign-in), no project or local settings and no MCP server: the work
     // folder holds what a project file from anyone carries (adaptation shares these arguments)
-    let args = jobs::agent_args("claude-code", "THE PROMPT", 2.0).unwrap();
+    let args = jobs::agent_args("claude-code", "THE PROMPT", 2.0, "").unwrap();
     assert_eq!(args, [
         "-p", "THE PROMPT",
         "--permission-mode", "acceptEdits",
@@ -253,6 +257,26 @@ fn the_agent_is_configured_by_nothing_in_its_work_folder() {
         "--output-format", "json",
         "--no-session-persistence",
     ]);
+    // the model the person chose is named, and nothing that could be read as an option
+    let chosen = jobs::agent_args("claude-code", "THE PROMPT", 2.0, "opus").unwrap();
+    assert_eq!(chosen[..args.len()], args[..]);
+    assert_eq!(chosen[args.len()..], ["--model", "opus"]);
+    assert!(jobs::agent_args("claude-code", "THE PROMPT", 2.0, "--verbose").is_err());
+}
+
+#[test]
+fn a_run_names_the_chosen_model_and_one_that_fails_says_the_agents_own_reason() {
+    let home = Home::new().with_agent();
+    home.settings(|all| all["ai"]["harness_model"] = json!("opus"));
+    let file = home.listed("demo", json!({"plugin":plugin("Demo","demo")}));
+    let started = harmonize(&home, &file, "STUB:limit");
+    assert_eq!(started["model"], "opus", "the window says which model the run is on");
+    let ended = finished(&home, &started);
+    let message = ended["message"].as_str().unwrap();
+    assert!(message.starts_with("The AI run failed (") && message.ends_with("): You've hit your Fable limit; see output.log. The project file was not changed"), "{message}");
+    let agent = agent_started(&home, &started);
+    let args: Vec<&str> = agent["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap()).collect();
+    assert!(args.windows(2).any(|pair| pair == ["--model", "opus"]), "{args:?}");
 }
 
 #[test]
@@ -264,7 +288,7 @@ fn a_change_whose_agent_fails_leaves_the_file_as_it_was() {
     let ended = finished(&home, &started);
     assert_eq!(ended["status"], "failed", "{ended}");
     let message = ended["message"].as_str().unwrap();
-    assert!(message.starts_with("The AI run failed (") && message.ends_with("; see output.log. The project file was not changed"), "{message}");
+    assert!(message.starts_with("The AI run failed (") && message.ends_with("): the agent stopped; see output.log. The project file was not changed"), "{message}");
     assert_eq!(fs::read(&file).unwrap(), before);
     assert!(commits(&home).is_empty(), "nothing was saved");
     assert!(job_dir(&home, &started).join("work").is_dir(), "the work folder stays, for the log to be read against");

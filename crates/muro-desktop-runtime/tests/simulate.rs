@@ -5,7 +5,7 @@
 mod common;
 
 use common::{calls, install, plugin, project_file};
-use muro_desktop_runtime::{exec, factory::Factory, request, simulate};
+use muro_desktop_runtime::{exec, factory::Factory, models, request, simulate};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -22,7 +22,7 @@ fn factory(root: &Path) -> Factory {
 
 #[test]
 fn claude_code_answers_the_prepared_prompt_from_a_file_with_no_tool_and_nothing_that_could_ask() {
-    let args = simulate::claude_args(Path::new("C:/work/classify.md"), 0.5).unwrap();
+    let args = simulate::claude_args(Path::new("C:/work/classify.md"), 0.5, "").unwrap();
     assert_eq!(args, [
         "-p", simulate::CLAUDE_REQUEST,
         // the prepared prompt holds the whole catalog: as an MCP tool's result Claude Code handed the model
@@ -39,15 +39,19 @@ fn claude_code_answers_the_prepared_prompt_from_a_file_with_no_tool_and_nothing_
     ]);
     assert!(!args.iter().any(|a| a == "--mcp-config" || a == "--allowedTools"), "no MCP server and no tool to allow");
     for budget in [0.0, -1.0, 100.5, f64::NAN, f64::INFINITY] {
-        assert!(simulate::claude_args(Path::new("p.md"), budget).is_err(), "{budget}");
+        assert!(simulate::claude_args(Path::new("p.md"), budget, "").is_err(), "{budget}");
     }
+    // the model the person chose is named, and the rest is as it was
+    let chosen = simulate::claude_args(Path::new("C:/work/classify.md"), 0.5, "opus").unwrap();
+    assert_eq!(chosen[..args.len()], args[..]);
+    assert_eq!(chosen[args.len()..], ["--model", "opus"]);
 }
 
 #[test]
 fn codex_gets_the_server_for_the_call_through_config_overrides_and_no_budget_it_cannot_enforce() {
     let temp = tempfile::tempdir().unwrap();
     let factory = factory(temp.path());
-    let args = simulate::codex_args("THE PROMPT", &factory, Path::new("C:/work"), Path::new("C:/work/last.txt"));
+    let args = simulate::codex_args("THE PROMPT", &factory, Path::new("C:/work"), Path::new("C:/work/last.txt"), "");
     let launcher = temp.path().join("factory").join("muro_build.py").to_string_lossy().into_owned();
     assert_eq!(&args[..9], ["exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-C", "C:/work", "-o", "C:/work/last.txt"]);
     assert_eq!(args[9], "-c");
@@ -61,6 +65,62 @@ fn codex_gets_the_server_for_the_call_through_config_overrides_and_no_budget_it_
     assert_eq!(args[15], "THE PROMPT");
     assert_eq!(args.len(), 16);
     assert!(!args.iter().any(|a| a.contains("budget") || a.contains("dangerously")));
+    let chosen = simulate::codex_args("THE PROMPT", &factory, Path::new("C:/work"), Path::new("C:/work/last.txt"), "gpt-6.2-sol");
+    assert_eq!(chosen[15..], ["--model", "gpt-6.2-sol", "THE PROMPT"], "before the prompt, which stays last");
+}
+
+// --- the models an agent lists ------------------------------------------------------------------------
+
+#[test]
+fn claude_code_is_asked_for_its_models_as_a_simulation_runs_with_no_call_to_a_model() {
+    let (args, input) = models::question("claude-code").unwrap();
+    assert_eq!(args, [
+        "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        "--setting-sources", "project,local", "--strict-mcp-config", "--tools", "", "--no-session-persistence",
+    ]);
+    assert!(input.ends_with('\n'), "one line, and then the end of the input");
+    assert_eq!(serde_json::from_str::<Value>(&input).unwrap(), json!({"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}));
+    assert_eq!(models::question("codex").unwrap(), (vec!["debug".to_owned(), "models".to_owned()], String::new()));
+    assert!(models::question("hermes").is_err());
+    assert_eq!(models::model_args(""), Vec::<String>::new(), "nothing is named when nothing was chosen");
+    assert_eq!(models::model_args("opus"), ["--model", "opus"]);
+}
+
+#[test]
+fn the_models_are_the_agents_own_in_its_order_and_codexs_hidden_ones_are_left_out() {
+    // as Claude Code 2.1.332 answered on 2026-11-29, its other fields left out; a hook's event may come first
+    let listed = models::listed("claude-code", &stream(&[
+        json!({"type":"system","subtype":"hook_started"}),
+        json!({"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"commands":[],"models":[
+            {"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Opus 5.5 · Best for everyday, complex tasks"},
+            {"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5","description":"Most efficient for simpler tasks"},
+            {"value":"bare"},
+            {"displayName":"no value"}]}}}),
+    ])).unwrap();
+    assert_eq!(listed, [
+        json!({"value":"default","name":"Default (recommended)","description":"Opus 5.5 · Best for everyday, complex tasks"}),
+        json!({"value":"sonnet","name":"Sonnet 5.5","description":"Most efficient for simpler tasks"}),
+        json!({"value":"bare","name":"bare","description":""}),
+    ]);
+    // as `codex debug models` 0.169.0 printed, its other fields left out
+    let listed = models::listed("codex", &json!({"models":[
+        {"slug":"gpt-6.2-sol","display_name":"GPT-6.2-Sol","description":"Fast, go-to model for coding and everyday work.","visibility":"list"},
+        {"slug":"codex-auto-review","display_name":"Codex Auto Review","description":"Automatic approval review model for Codex.","visibility":"hide"}]}).to_string()).unwrap();
+    assert_eq!(listed, [json!({"value":"gpt-6.2-sol","name":"GPT-6.2-Sol","description":"Fast, go-to model for coding and everyday work."})]);
+}
+
+#[test]
+fn an_agent_that_lists_no_model_says_what_it_printed() {
+    for (harness, printed) in [("claude-code", "Invalid API key"), ("codex", "not json"),
+                               ("claude-code", r#"{"type":"control_response","response":{"subtype":"error","request_id":"models","error":"Unsupported control request subtype"}}"#)] {
+        let error = models::listed(harness, printed).unwrap_err().to_string();
+        assert!(error.starts_with("It printed no list of models. It printed: ") && error.ends_with(printed), "{error}");
+    }
+    for harness in ["claude-code", "codex"] {
+        assert_eq!(models::listed(harness, " \n").unwrap_err().to_string(), "It printed no list of models");
+    }
+    assert!(models::listed("claude-code", &json!({"type":"control_response","response":{"request_id":"models","response":{"models":[]}}}).to_string()).is_err());
+    assert!(models::listed("codex", r#"{"models":[]}"#).is_err());
 }
 
 #[test]
@@ -133,7 +193,7 @@ fn classification(context: &Value, capabilities: &[&str]) -> Value {
 fn the_answer_is_the_json_object_the_last_message_holds_and_nothing_a_tool_returned() {
     let given = json!({"task":"Write a letter","stack_tokens":[],"catalog_digest":"d","status":"selected","selections":[],"reason":"r","questions":[]});
     let text = stream(&[
-        json!({"type":"system","subtype":"init"}),
+        json!({"type":"system","subtype":"init","model":"claude-opus-5-5"}),
         call("t1", "mcp__muro__simulate_prepare"),
         answer("t1", json!([{"type":"text","text":"{\"context\":{},\"prompt\":\"p\"}"}]), false),
         call("t2", CHECK),
@@ -145,6 +205,7 @@ fn the_answer_is_the_json_object_the_last_message_holds_and_nothing_a_tool_retur
     let harvest = simulate::claude_result(&text).unwrap();
     assert_eq!(harvest.answer, given, "the answer is the last message's first JSON object, wrapped as it may be");
     assert_eq!(harvest.cost_usd, Some(0.25));
+    assert_eq!(harvest.model.as_deref(), Some("claude-opus-5-5"), "the model the run started on");
     assert_eq!(simulate::claude_result(&stream(&[closing(&given.to_string(), false, 0.0)])).unwrap().cost_usd, Some(0.0));
 }
 
@@ -152,8 +213,10 @@ fn the_answer_is_the_json_object_the_last_message_holds_and_nothing_a_tool_retur
 fn a_run_without_an_answer_or_ended_in_error_is_an_error_with_the_harnesss_words() {
     for last in ["", "Done.", "I could not call the tool", "{unterminated", "[1,2,3]", "{not json}"] {
         let error = simulate::claude_result(&stream(&[call("t1", CHECK), closing(last, false, 0.1)])).unwrap_err().to_string();
-        assert_eq!(error, "The agent gave no answer", "{last:?}");
-        assert_eq!(simulate::codex_answer(last).unwrap_err().to_string(), "The agent gave no answer", "{last:?}");
+        // what the agent said instead of an answer is what tells why
+        let expected = if last.is_empty() { "The agent gave no answer".to_owned() } else { format!("The agent gave no answer. It said: {last}") };
+        assert_eq!(error, expected, "{last:?}");
+        assert_eq!(simulate::codex_answer(last).unwrap_err().to_string(), expected, "{last:?}");
     }
     assert_eq!(simulate::NO_ANSWER, "The agent gave no answer");
     let budget = stream(&[closing("Reached the maximum budget", true, 0.5)]);
@@ -161,8 +224,15 @@ fn a_run_without_an_answer_or_ended_in_error_is_an_error_with_the_harnesss_words
     // as Claude Code 2.1.332 ends a run over its budget: no `result`, the words in `errors`
     let stopped = stream(&[json!({"type":"result","subtype":"error_max_budget_usd","is_error":true,"errors":["Reached maximum budget ($0.5)"],"total_cost_usd":0.67})]);
     assert_eq!(simulate::claude_result(&stopped).unwrap_err().to_string(), "Claude Code stopped: Reached maximum budget ($0.5)");
+    // as Claude Code 2.1.332 ended a run on a model whose limit was reached, and the model nobody had chosen
+    let limit = stream(&[
+        json!({"type":"system","subtype":"init","model":"claude-fable-5-2"}),
+        json!({"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You've hit your Fable limit","total_cost_usd":0}),
+    ]);
+    assert_eq!(simulate::claude_result(&limit).unwrap_err().to_string(), "Claude Code stopped on claude-fable-5-2: You've hit your Fable limit");
     assert!(simulate::claude_result("").unwrap_err().to_string().contains("printed no result"));
-    assert!(simulate::claude_result("not json\n{broken").unwrap_err().to_string().contains("printed no result"));
+    let error = simulate::claude_result("not json\n{broken").unwrap_err().to_string();
+    assert_eq!(error, "Claude Code printed no result. It printed: not json\n{broken");
 }
 
 #[test]
@@ -463,6 +533,22 @@ fn a_supervised_process_that_finishes_is_finished_and_its_output_is_captured() {
     let done = exec::capture(python("import sys; print('out é'); print('err', file=sys.stderr); sys.exit(3)"), "A test", &|| false, Duration::from_secs(30)).unwrap();
     assert_eq!(done.status.code(), Some(3));
     assert!(done.stdout.contains("out") && done.stderr.contains("err"));
+}
+
+#[test]
+fn a_process_can_be_given_its_input_and_one_that_failed_says_how() {
+    let echo = "import sys; sys.stdout.write(sys.stdin.read())";
+    let done = exec::capture_with_input(python(echo), "a line\n", "A test", &|| false, Duration::from_secs(30)).unwrap();
+    assert_eq!(done.stdout.trim_end(), "a line");
+    let nothing = exec::capture(python(echo), "A test", &|| false, Duration::from_secs(30)).unwrap();
+    assert_eq!(nothing.stdout, "", "no input otherwise");
+    assert_eq!(exec::with_output(anyhow::anyhow!("The reason"), &done).to_string(), "The reason");
+    let failed = exec::capture(python("import sys; print('beside it', file=sys.stderr); sys.exit(3)"), "A test", &|| false, Duration::from_secs(30)).unwrap();
+    let said = exec::with_output(anyhow::anyhow!("The reason"), &failed).to_string();
+    assert_eq!(said, format!("The reason\n{}\nbeside it", failed.status), "the reason is first and nothing hides it");
+    assert_eq!(exec::tail("  short \n"), "short");
+    let long = exec::tail(&"é".repeat(3000));
+    assert_eq!((long.chars().count(), long.starts_with('…')), (2001, true), "the end of it, whole characters");
 }
 
 #[test]
