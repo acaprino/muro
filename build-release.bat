@@ -1,6 +1,7 @@
 @echo off
-rem Muro: build the optimized portable Muro desktop (Muro.exe, private Python and factory, Git, curl,
-rem muroctl and mukade) in .\release, install into D:\Software\Muro, clean what the build staged.
+rem Muro: build the optimized portable Muro desktop (Muro.exe, private Python and factory, Git, curl
+rem and muroctl, with the mukade.exe of Mukade's latest release, never built here) in .\release, install
+rem into D:\Software\Muro, clean what the build staged.
 rem Needs Rust with the Windows build tools, Python 3.11+, network access and WebView2.
 rem
 rem   build-release.bat                   build, .\release, install, clean
@@ -37,7 +38,7 @@ set "APP=Muro"
 rem The program that must be in .\release once it is assembled.
 set "APP_EXE=Muro.exe"
 rem Tools beyond cargo, node, npm and git.
-set "TOOLS=python curl.exe powershell"
+set "TOOLS=python powershell"
 rem Parallel Rust jobs when neither CARGO_BUILD_JOBS nor --jobs is given (empty: cargo decides).
 set "DEFAULT_JOBS="
 rem The folder (relative to the repo) with package.json and node_modules.
@@ -220,9 +221,6 @@ rem Each subroutine returns 0 when done; errors go to :sub_fail. The working fol
 
 :build
 set "STAGING=%ROOT%.scratch\release"
-set "MUKADE_REV="
-for /f %%r in ('python -c "import tomllib;print(tomllib.load(open(r'crates/muro-desktop-runtime/Cargo.toml','rb'))['dependencies']['mukade']['rev'])"') do set "MUKADE_REV=%%r"
-if not defined MUKADE_REV (echo [ERROR] Mukade revision not read from crates\muro-desktop-runtime\Cargo.toml. & goto :sub_fail)
 if exist "%STAGING%\" rmdir /s /q "%STAGING%"
 
 echo     private Python and the current factory
@@ -230,21 +228,19 @@ python scripts\desktop_resources.py --out "%STAGING%\resources" || goto :sub_fai
 rem Tauri's build checks that its resource folder exists; the package uses the fresh copy above.
 if not exist "apps\desktop\src-tauri\resources\" xcopy /e /i /q "%STAGING%\resources" "apps\desktop\src-tauri\resources" >nul || goto :sub_fail
 
-echo     muroctl.exe, mukade.exe and Muro.exe ^(release^)
+rem Before the long build: a Mukade release that muroctl cannot read stops it here.
+echo     Git, curl and the latest release of Mukade
+python scripts\desktop_tools.py --out "%STAGING%\tools" || goto :sub_fail
+
+echo     muroctl.exe and Muro.exe ^(release^)
 call npm run desktop:build || goto :sub_fail
 
-echo     Git and curl
-python scripts\desktop_tools.py --out "%STAGING%\tools" || goto :sub_fail
 copy /y "target\release\muroctl.exe" "%STAGING%\tools\" >nul || goto :sub_fail
-copy /y "target\release\mukade.exe" "%STAGING%\tools\" >nul || goto :sub_fail
-
-echo     Mukade license at the pinned revision %MUKADE_REV%
-curl.exe -fsSL -o "%STAGING%\Mukade-LICENSE.txt" https://raw.githubusercontent.com/acaprino/mukade/%MUKADE_REV%/LICENSE || goto :sub_fail
 exit /b 0
 
 :assemble
 rem desktop_package.py refuses an existing folder: the common step 3 has just removed .\release.
-python scripts\desktop_package.py --exe target\release\muro-desktop.exe --resources "%STAGING%\resources" --tools "%STAGING%\tools" --mukade-license "%STAGING%\Mukade-LICENSE.txt" --out "%RELEASE%" || goto :sub_fail
+python scripts\desktop_package.py --exe target\release\muro-desktop.exe --resources "%STAGING%\resources" --tools "%STAGING%\tools" --out "%RELEASE%" || goto :sub_fail
 exit /b 0
 
 :clean_project

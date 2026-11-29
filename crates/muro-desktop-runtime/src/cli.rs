@@ -102,9 +102,11 @@ fn hidden(command: &mut Command) {
         command.creation_flags(0x08000000);
     }
 }
-pub fn discover_via_cli(cache: &Path) -> Result<Value> {
+/// The harnesses Mukade finds (`discovery::records`), or the one named. Its own files go to Muro's data.
+pub fn discover(data: &Path, harness: Option<&str>) -> Result<Vec<Value>> {
     let mut cmd = Command::new(bundled_tool("mukade")?);
-    cmd.args(["muro-discover", "--cache"]).arg(cache);
+    cmd.arg("harnesses").args(harness.map(crate::discovery::mukade_id)).arg("--json");
+    cmd.env("MUKADE_DATA_DIR", std::path::absolute(data.join("mukade"))?);
     hidden(&mut cmd);
     let output = cmd.output().context("Cannot invoke bundled Mukade")?;
     ensure!(
@@ -112,26 +114,19 @@ pub fn discover_via_cli(cache: &Path) -> Result<Value> {
         "Mukade discovery failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let result: Value =
-        serde_json::from_slice(&output.stdout).context("Mukade returned invalid JSON")?;
-    ensure!(result.is_array(), "Mukade discovery must return an array");
-    Ok(result)
+    crate::discovery::records(
+        &serde_json::from_slice(&output.stdout).context("Mukade returned invalid JSON")?,
+    )
 }
-pub fn resolve_executable(harness: &str) -> Result<String> {
-    let mut cmd = Command::new(bundled_tool("mukade")?);
-    cmd.args(["muro-resolve", harness]);
-    hidden(&mut cmd);
-    let output = cmd.output()?;
-    ensure!(
-        output.status.success(),
-        "Mukade resolve failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let v: Value = serde_json::from_slice(&output.stdout)?;
-    Ok(v["executable"]
-        .as_str()
-        .context("Mukade omitted executable")?
-        .into())
+/// The record of one harness.
+pub fn discover_one(data: &Path, harness: &str) -> Result<Value> {
+    discover(data, Some(harness))?.pop().with_context(|| format!("Mukade does not know {harness}"))
+}
+pub fn resolve_executable(data: &Path, harness: &str) -> Result<String> {
+    let found = discover_one(data, harness)?;
+    let executable = found["executable"].as_str().unwrap_or("");
+    ensure!(!executable.is_empty(), "Mukade found no {} on this computer", found["name"].as_str().unwrap_or(harness));
+    Ok(executable.into())
 }
 
 /// Whether the registry refused a request because another writer held it. It refuses before it

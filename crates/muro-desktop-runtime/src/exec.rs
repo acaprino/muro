@@ -10,6 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Whether a program is a Windows batch launcher, which cannot take every argument: Rust refuses to pass it a
+/// line break.
+pub fn is_batch(program: &str) -> bool {
+    std::path::Path::new(program)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
 /// Why a process was ended by the supervisor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {

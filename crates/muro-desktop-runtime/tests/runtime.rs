@@ -1,6 +1,6 @@
 mod common;
 
-use muro_desktop_runtime::{autostart, discovery, jobs, sync_gate::SyncGate, tray};
+use muro_desktop_runtime::{autostart, cli, discovery, jobs, request, sync_gate::SyncGate, tray};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -14,33 +14,68 @@ use std::{
     time::Duration,
 };
 
+/// The released Mukade, beside the test as `tools/mukade.exe` (`scripts/desktop_tools.py --only-mukade`): what it
+/// answers is what Muro reads, for every harness Muro manages.
+#[cfg(windows)]
 #[test]
-fn discovery_uses_all_mukade_entries_without_inventing_plugin_roots() {
-    let entries = discovery::catalog();
-    assert_eq!(entries.len(), 7);
-    assert!(entries.iter().any(|e| e["harness"] == "claude-code"));
-    assert!(
-        entries
-            .iter()
-            .any(|e| e["harness"] == "deepseek" && e["supported"] == false)
-    );
-    assert!(entries.iter().all(|e| e.get("plugin_root").is_none()));
-    // The configuration folder is Mukade's, never Muro's guess: DeepSeek's is not established.
-    for entry in mukade::catalog::catalog().harnesses.iter() {
-        let found = entries
-            .iter()
-            .find(|e| e["harness"] == discovery::id(entry.id))
-            .unwrap();
-        let expected = mukade::catalog::config_root(entry.id).map(|(path, _)| path);
-        assert_eq!(found["config_root"], serde_json::json!(expected));
+fn the_released_mukade_answers_every_harness_muro_manages_and_keeps_its_files_in_muros_data() {
+    let data = tempfile::tempdir().unwrap();
+    let found = request(data.path(), "discover", json!({})).unwrap();
+    let found = found.as_array().unwrap();
+    let of = |id: &str| found.iter().find(|e| e["harness"] == id).unwrap_or_else(|| panic!("no {id}"));
+    for harness in muro_registry::HARNESSES {
+        let record = of(harness);
+        assert_eq!(record["supported"], true, "{harness}");
+        assert_eq!(discovery::mukade_id(harness).replace('_', "-"), harness);
+        assert!(record["config_root"].is_string(), "{record}");
+        // Never the plain command name of a harness that is not there.
+        assert!(record["executable"] == "" || Path::new(record["executable"].as_str().unwrap()).is_absolute(), "{record}");
+        assert_eq!(cli::discover_one(data.path(), harness).unwrap()["harness"], harness);
+        if record["executable"] == "" {
+            assert!(cli::resolve_executable(data.path(), harness).unwrap_err().to_string().starts_with("Mukade found no "));
+        }
     }
-    let deepseek = entries.iter().find(|e| e["harness"] == "deepseek").unwrap();
-    assert!(deepseek["config_root"].is_null());
-    // Antigravity is a harness Muro manages, and its folder is the one a target must be (`.gemini/config`).
-    let antigravity = entries.iter().find(|e| e["harness"] == "antigravity").unwrap();
-    assert_eq!(antigravity["supported"], true);
-    let folder = antigravity["config_root"].as_str().unwrap().replace('\\', "/");
+    // The configuration folder is Mukade's, never Muro's guess: DeepSeek's is not established.
+    assert_eq!((&of("deepseek")["supported"], &of("deepseek")["config_root"]), (&json!(false), &Value::Null));
+    let folder = of("antigravity")["config_root"].as_str().unwrap().replace('\\', "/");
     assert!(folder.ends_with("/.gemini/config"), "{folder}");
+    assert!(!cli::bundled_tool("mukade").unwrap().with_file_name("mukade-data").exists());
+}
+
+#[test]
+fn what_mukade_prints_becomes_muros_records() {
+    let records = discovery::records(&json!({"schema":"mukade.harnesses/1","harnesses":[
+        {"harness":"claude_code","name":"Claude Code","executable":{"path":"C:/bin/claude.exe","source":"path"},"version":"2.1.332",
+         "config":{"path":"D:/work","source":"environment","default":"C:/Users/me/.claude"}},
+        {"harness":"deepseek_harness","name":"DeepSeek Harness","executable":null,"version":null,"config":null},
+        {"harness":"codex","name":"Codex CLI","executable":{"path":"C:/bin/codex.exe","source":"path"},"version":null,
+         "config":{"path":"C:/Users/me/.codex","source":"default","default":"C:/Users/me/.codex"}},
+        {"harness":"new_one","name":"New","executable":{"path":"C:/bin/new.exe","source":"path"},"version":"1.0","config":null}]})).unwrap();
+    assert_eq!(records[0], json!({"harness":"claude-code","name":"Claude Code","executable":"C:/bin/claude.exe","version":"2.1.332",
+        "available":true,"config_root":"D:/work","config_default":"C:/Users/me/.claude","supported":true}));
+    assert_eq!(records[1], json!({"harness":"deepseek","name":"DeepSeek Harness","executable":"","version":null,
+        "available":false,"config_root":null,"config_default":null,"supported":false}));
+    // It is there and does not answer: found, not available.
+    assert_eq!((&records[2]["available"], &records[2]["executable"]), (&json!(false), &json!("C:/bin/codex.exe")));
+    // A harness a newer Mukade knows is not one Muro manages.
+    assert_eq!((&records[3]["harness"], &records[3]["supported"]), (&json!("new_one"), &json!(false)));
+    assert_eq!(discovery::mukade_id("claude-code"), "claude_code");
+    assert_eq!(discovery::mukade_id("deepseek"), "deepseek_harness");
+    assert_eq!(discovery::mukade_id("pi"), "pi");
+}
+
+#[test]
+fn another_form_of_mukades_answer_is_refused() {
+    for answer in [json!({"schema":"mukade.harnesses/2","harnesses":[]}), json!([]), json!({"schema":"mukade.harnesses/1"})] {
+        assert!(discovery::records(&answer).is_err(), "{answer}");
+    }
+}
+
+#[test]
+fn a_batch_launcher_is_known_by_its_extension() {
+    use muro_desktop_runtime::exec::is_batch;
+    assert!(is_batch("C:/npm/pi.CMD") && is_batch("run.bat"));
+    assert!(!is_batch("C:/bin/claude.exe") && !is_batch("claude") && !is_batch("C:/a.cmd/claude"));
 }
 
 #[test]

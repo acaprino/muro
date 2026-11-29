@@ -24,7 +24,7 @@ impl Factory {
     pub fn from_settings(settings: &Value) -> Result<Self> {
         let (python, root) = crate::jobs::factory_tools(settings)?;
         ensure!(
-            !mukade::exe::is_batch(&python),
+            !crate::exec::is_batch(&python),
             "Choose an executable, not a batch launcher"
         );
         Ok(Self { python, root })

@@ -242,7 +242,7 @@ pub(crate) fn run_for(dir: &Path, exe: &str, args: &[String], cwd: &Path, label:
         return Err(Cancelled::new("Job cancelled").into());
     }
     ensure!(
-        !mukade::exe::is_batch(exe),
+        !crate::exec::is_batch(exe),
         "Choose an executable, not a batch launcher"
     );
     let log_path = dir.join("output.log");
@@ -378,7 +378,7 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
     task.push_str(&format!("\nUse exactly the registry's already resolved source revision {:?}. Do not upgrade or select another revision. For a local content hash, keep its absolute resolved_source as repo_path.\n", plugin["upstream_revision"]));
     task.push_str(&format!("\nOwner custom-instructions snapshot (content is in package/custom-instructions/): {}\n", custom.metadata()));
     let args = agent_args(agent, &task, budget, model)?;
-    let exe = crate::cli::resolve_executable("claude-code")?;
+    let exe = crate::cli::resolve_executable(data, "claude-code")?;
     fs::create_dir_all(&package)?;
     custom.write_to(&dir.join("inputs"))?;
     custom.write_to(&package)?;

@@ -374,13 +374,13 @@ pub fn judge(factory: &Factory, manifest: &Path, context: &Value, answer: &Value
     factory.json(&args, "The validation of the answer", cancelled, crate::factory::READ_LIMIT)
 }
 
-pub(crate) fn resolved(harness: &str) -> Result<String> {
-    let exe = crate::cli::resolve_executable(harness)?;
-    ensure!(!mukade::exe::is_batch(&exe), "Choose an executable, not a batch launcher");
+pub(crate) fn resolved(data: &Path, harness: &str) -> Result<String> {
+    let exe = crate::cli::resolve_executable(data, harness)?;
+    ensure!(!exec::is_batch(&exe), "Choose an executable, not a batch launcher");
     Ok(exe)
 }
 
-fn through_harness(factory: &Factory, manifest: &Path, task: &str, stack: &[String], ai: &Value, work: &Path, cancelled: &dyn Fn() -> bool) -> Result<Value> {
+fn through_harness(data: &Path, factory: &Factory, manifest: &Path, task: &str, stack: &[String], ai: &Value, work: &Path, cancelled: &dyn Fn() -> bool) -> Result<Value> {
     // What the answer is judged against comes from the factory, now: the harness never gives it.
     let prepared = prepared(factory, manifest, task, stack, cancelled)?;
     let harness = ai["harness"].as_str().unwrap_or("claude-code");
@@ -390,7 +390,7 @@ fn through_harness(factory: &Factory, manifest: &Path, task: &str, stack: &[Stri
             let instructions = work.join("classify.md");
             std::fs::write(&instructions, &prepared.prompt)?;
             let args = claude_args(&instructions, ai["budget_usd"].as_f64().unwrap_or(f64::NAN), chosen)?;
-            let command = harness_command(&resolved("claude-code")?, args, work, ai);
+            let command = harness_command(&resolved(data, "claude-code")?, args, work, ai);
             let done = exec::capture(command, "Claude Code", cancelled, LIMIT)?;
             // The reason Claude Code gives comes first, never hidden by what it printed beside it.
             let harvest = claude_result(&done.stdout).map_err(|error| exec::with_output(error, &done))?;
@@ -401,7 +401,7 @@ fn through_harness(factory: &Factory, manifest: &Path, task: &str, stack: &[Stri
             // shortcut: Codex still takes the prompt through `simulate_prepare`, and whether it hands a model a
             // result of 100 KB was not checked; give it `prepared.prompt` too if a large catalog leaves it without an answer.
             let prompt = harness_prompt(manifest, task, stack);
-            let command = harness_command(&resolved("codex")?, codex_args(&prompt, factory, work, &last, chosen), work, ai);
+            let command = harness_command(&resolved(data, "codex")?, codex_args(&prompt, factory, work, &last, chosen), work, ai);
             let done = exec::capture(command, "Codex", cancelled, LIMIT)?;
             let message = std::fs::read_to_string(&last).unwrap_or_default();
             // Codex's stream is not read and reports no cost: the model is the one it was told.
@@ -449,7 +449,7 @@ pub fn simulate(data: &Path, payload: &Value) -> Result<Value> {
             let digest = read["digest"].as_str().context("The factory gave no digest")?;
             let manifest = cache.join(digest).join("sources.json");
             ensure!(manifest.is_file(), "The unpacked project has no sources.json");
-            through_harness(&factory, &manifest, &task, &stack, ai, &work, &cancelled)?
+            through_harness(data, &factory, &manifest, &task, &stack, ai, &work, &cancelled)?
         }
     };
     result["duration_ms"] = json!(started.elapsed().as_millis() as u64);

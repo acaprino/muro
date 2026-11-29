@@ -341,6 +341,7 @@ pub fn task(operation: &str, payload: &Value, inputs: &[Value]) -> Result<(Strin
 
 /// Everything a run needs once it is started, apart from the registry.
 struct Run {
+    data: PathBuf,
     dir: PathBuf,
     work: PathBuf,
     file: PathBuf,
@@ -366,15 +367,15 @@ fn run_factory(run: &Run, factory: &Factory, args: Vec<String>, label: &str) -> 
 
 /// What starts the agent: Claude Code as Mukade resolves it. A debug build (the tests') runs instead the Python
 /// script the settings name under `TEST_AGENT_SETTING`, with the factory's Python and the same arguments.
-fn agent_command(settings: &Value, factory: &Factory, args: &[String]) -> Result<(String, Vec<String>)> {
+fn agent_command(run: &Run, factory: &Factory, args: &[String]) -> Result<(String, Vec<String>)> {
     if cfg!(debug_assertions) {
-        if let Some(script) = settings[TEST_AGENT_SETTING].as_str().filter(|script| !script.is_empty()) {
+        if let Some(script) = run.settings[TEST_AGENT_SETTING].as_str().filter(|script| !script.is_empty()) {
             let mut all = vec![script.to_owned()];
             all.extend(args.iter().cloned());
             return Ok((factory.python().to_owned(), all));
         }
     }
-    Ok((crate::cli::resolve_executable("claude-code")?, args.to_vec()))
+    Ok((crate::cli::resolve_executable(&run.data, "claude-code")?, args.to_vec()))
 }
 
 /// At the start of a run: the work folders (`jobs/<id>/work`) of the project runs that failed, were cancelled or
@@ -450,7 +451,7 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
     let instructions = muro_registry::instructions::read_directory(&run.work.join("custom-instructions"))?.files;
     state["phase"] = json!("AI intake and harmonization");
     jobs::write_state(&run.dir, state)?;
-    let (exe, args) = agent_command(&run.settings, &factory, &run.agent_args)?;
+    let (exe, args) = agent_command(run, &factory, &run.agent_args)?;
     jobs::run_for(&run.dir, &exe, &args, &run.work, "The AI run", PROJECT_LIMIT, true)?;
     ensure!(
         muro_registry::instructions::read_directory(&run.work.join("custom-instructions"))?.files == instructions,
@@ -614,7 +615,7 @@ pub fn create(data: &Path, payload: &Value) -> Result<Value> {
     let state = json!({"id":id,"kind":"project","project_id":slug,"operation":"create","title":title,"time":jobs::now(),
         "status":"running","phase":"Starting the project","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"file":file,
         "message":"The AI makes the project; nothing is installed"});
-    let run = Run { dir, work, file, settings: current["settings"].clone(), create: Some(create), identity, expect: None,
+    let run = Run { data: data.to_owned(), dir, work, file, settings: current["settings"].clone(), create: Some(create), identity, expect: None,
         edits: vec![], agent_args, title, step: "none".into(), budget };
     launch(data, run, state)
 }
@@ -655,7 +656,7 @@ pub fn change(data: &Path, payload: &Value) -> Result<Value> {
     let state = json!({"id":job,"kind":"project","project_id":id,"operation":operation,"title":title,"time":jobs::now(),
         "status":"running","phase":"Opening the project","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"file":file,
         "message":"The AI changes the project; the file is replaced only when the build succeeds"});
-    let run = Run { dir, work, file, settings: current["settings"].clone(), create: None, identity: vec![],
+    let run = Run { data: data.to_owned(), dir, work, file, settings: current["settings"].clone(), create: None, identity: vec![],
         expect: Some(digest.to_owned()), edits, agent_args, title, step, budget };
     launch(data, run, state)
 }
