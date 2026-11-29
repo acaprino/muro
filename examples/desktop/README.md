@@ -7,7 +7,7 @@ Read the current state and prepare a plan:
 ```powershell
 ./tools/muroctl.exe request snapshot
 ./tools/muroctl.exe request plan
-./tools/mukade.exe muro-resolve claude-code
+./tools/mukade.exe harnesses claude_code --json
 ```
 
 Write request payloads as UTF-8 JSON without a BOM. `examples/desktop/verify.json` is a read-only maintenance request:

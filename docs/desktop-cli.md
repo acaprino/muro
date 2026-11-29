@@ -1,6 +1,6 @@
 # Portable desktop and command-line tools
 
-The Windows desktop calls the bundled native `muroctl.exe` service. The same executable is available for scripts and diagnostics. Harness discovery and executable resolution run through the bundled `mukade.exe`, built against the pinned upstream Mukade revision. Registry changes and native plugin operations share the same implementation in the UI and CLI.
+The Windows desktop calls the bundled native `muroctl.exe` service. The same executable is available for scripts and diagnostics. Harness discovery and executable resolution run through the bundled `mukade.exe`, the program of the latest Mukade release when this Muro was built ([ADR-0023](adr/ADR-0023-global-desktop-registry.md)). Registry changes and native plugin operations share the same implementation in the UI and CLI.
 
 The [request actions](#request-actions) cover the app's four jobs. Harness manager: `discover`, `save_target`, `remove_target` and `scan`. Plugin sync: `plan`, `apply` and `extract_plugin` (export one variant of a checked `.mp`). Plugin updater: `resolve`, `plan` with `reinstall`, and `maintenance`. Projects: `projects`, `project`, `open_project`, `install_project`, `open_folder` and `save_projects` (the `.mp` files, [Projects and the AI engine](#projects-and-the-ai-engine)), `create_project`, `project_job`, `edit_project`, `delete_project` and `project_updates` (making and changing a project, [ADR-0032](adr/ADR-0032-desktop-projects-write-side.md)), `release_project` (putting a project's file into its repository, [ADR-0034](adr/ADR-0034-project-stores.md)), `extract_project` (writing the plugin of one harness into a folder, [ADR-0035](adr/ADR-0035-project-extract.md)), and `simulate`, `cancel_simulation` and `env_present` (the simulator and its engine). `adapt` starts an AI adaptation for a harness without a native build; `jobs` and `cancel_job` follow and stop an AI run, an adaptation or a project's.
 
@@ -58,11 +58,12 @@ For an isolated registry:
 
 ```powershell
 .\tools\mukade.exe harnesses
-.\tools\mukade.exe muro-discover --cache .\data\mukade-cache
-.\tools\mukade.exe muro-resolve codex
+.\tools\mukade.exe harnesses --json
+.\tools\mukade.exe harnesses codex --json
+.\tools\muroctl.exe request discover
 ```
 
-`harnesses` is the upstream human-readable command. Muro adds two JSON interfaces: `muro-discover` returns discovery records, and `muro-resolve` returns the resolved executable. Other commands are forwarded to the pinned upstream Mukade CLI. The Muro JSON interfaces use canonical harness names: `claude-code`, `codex`, `opencode`, `pi`, `hermes`, `antigravity`, `deepseek`.
+`mukade.exe` is Mukade's own program, unchanged: `harnesses` is for a person, `harnesses --json` is what `muroctl` reads (`mukade.harnesses/1`), with Mukade's names of the harnesses. `request discover` returns the same harnesses as Muro's discovery records, under Muro's names: `claude-code`, `codex`, `opencode`, `pi`, `hermes`, `antigravity`, `deepseek`. What Mukade keeps for Muro is in `data/mukade`. `tools/PROVENANCE.json` names the release it came from.
 
 A discovered session-store path is evidence about sessions, not authorization to manage plugins there. Configure each target's plugin configuration root explicitly.
 
@@ -277,9 +278,11 @@ From the source checkout, stage a fresh directory:
 python scripts/desktop_tools.py --out .scratch/tools-new
 ```
 
-This stages Git and curl only. For the complete portable folder, follow the [packaging commands](desktop.md#run-from-source), including the required `--mukade-license` argument pointing to the pinned Mukade source's `LICENSE`.
+This stages Git, curl and Mukade. For the complete portable folder, follow the [packaging commands](desktop.md#run-from-source).
 
-For an offline repeat build, provide the two already downloaded official archives with `--git-archive` and `--curl-archive`. Both are checked against pinned SHA-256 digests before extraction. Existing output is refused. The script runs both executables with `--version` and writes the source URLs, checksums and observed versions into `PROVENANCE.json`.
+Mukade is not pinned: the script takes the portable zip of the latest release of [acaprino/mukade](https://github.com/acaprino/mukade/releases/latest), checks it against the SHA-256 GitHub records for it, and refuses a release whose program is not the version it says or does not answer `harnesses --json` as `muroctl` reads it. It needs the network; `GH_TOKEN`, when set, is sent to GitHub's API. `--only-mukade` stages Mukade alone, which the Rust tests need beside them: `python scripts/desktop_tools.py --only-mukade --out target/debug/deps/tools`.
+
+The Git and curl archives can be ones already downloaded, with `--git-archive` and `--curl-archive`. Both are checked against pinned SHA-256 digests before extraction. Existing output is refused. The script runs each executable for its version and writes the source URLs, checksums and observed versions into `PROVENANCE.json`.
 
 The reviewed Git pin is [Git for Windows v2.56.1.windows.1](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.1), using `MinGit-2.56.1-64-bit.zip`. Its SHA-256 is `4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd`, verified against the official GitHub release asset digest. MinGit contains libcurl but no `curl.exe`, so the bundle also contains the [official curl Windows build 8.23.0_9](https://curl.se/windows/dl-8.23.0_9/curl-8.23.0_9-win64-mingw.zip), SHA-256 `89cb71930f4242d884e8e349463455932ab1d089b20f4f99318261a3cbff9167`, from its [published checksum](https://curl.se/windows/dl-8.23.0_9/curl-8.23.0_9-win64-mingw.zip.txt).
 

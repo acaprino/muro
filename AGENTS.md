@@ -664,6 +664,12 @@ proves packaging; say what was not executed.
 Two products are released, each with its own tag: Muro from this repository, a package from its own public
 repository (owner request of 2026-11-19, ADR-0011 amendment). This repository releases only Muro.
 
+- Owner rule of 2026-11-29 ("muro non deve rimpilare da sè itool come muakde", "ma deve usarne l'ultima verione
+  disponibile in produzione!"): Muro compiles no tool of the suite, neither as a program nor as a crate it links. It
+  takes the program of the tool's latest production release when Muro is built, unchanged, checked against the
+  SHA-256 GitHub records, and talks to it through what it prints as JSON; a form Muro needs and the tool lacks is
+  added to the tool and released there first. Mukade is the one such tool today (`scripts/desktop_tools.py`,
+  ADR-0023); `imago-shell` is the window's library, not a tool, and stays a crate.
 - The factory and its desktop app, `muro-v<version>` (version in `muro/__init__.py`, `__version__`): released
   at every merge of `develop` into `main` by `.github/workflows/release.yml` (see "Git"). The GitHub Release
   carries `Muro-<version>-windows-x64.zip`, the portable folder `build-release.bat` makes. Do not bump
