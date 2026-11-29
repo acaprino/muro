@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { FILTERS, emptyWords, entries, finished, matches } from '../src/pages/activity/entries.ts';
 import type { Activity, Job, Snapshot } from '../src/types.ts';
 
-const AI = { engine: 'harness', harness: 'claude-code', budget_usd: 0.5, api_base: '', model: '', api_key_env: 'KEY' } as const;
+const AI = { engine: 'harness', harness: 'claude-code', harness_model: '', budget_usd: 0.5, api_base: '', model: '', api_key_env: 'KEY' } as const;
 const event = (id: string, time: number, action: string, status = 'complete', message = ''): Activity => ({ id, time: String(time), action, status, message });
 const run = (id: string, over: Partial<Job> = {}): Job => ({ id, plugin_id: 'docs', harness: 'opencode', status: 'completed', phase: 'done', budget_usd: 1, log_path: `/logs/${id}.txt`, message: 'Adapted.', time: 100, ...over });
 function snapshot(activity: Activity[], jobs?: Job[]): Snapshot {

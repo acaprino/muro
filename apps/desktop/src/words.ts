@@ -20,5 +20,10 @@ export function at(iso: string): string {
 export const day = (iso: string): string => /^\d{4}-\d{2}-\d{2}/.exec(iso)?.[0] ?? iso;
 /** The words of an error, whatever was thrown. */
 export const message = (e: unknown): string => String(e instanceof Error ? e.message : e);
+/** A message for a notice: its first line, at most 300 characters. The whole one is where it is kept (the run's card, Activity). */
+export function brief(text: string): string {
+  const line = text.split('\n', 1)[0];
+  return line.length > 300 ? `${line.slice(0, 299)}…` : line === text ? text : `${line}…`;
+}
 /** A request only the shell answers (a file dialog, a folder), refused by a shell that does not know it yet: the service says "Unknown ... action: <name>". */
 export const unknownTo = (e: unknown, action: string): boolean => /unknown/i.test(message(e)) && message(e).includes(action);

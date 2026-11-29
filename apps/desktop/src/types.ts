@@ -8,7 +8,10 @@ export interface Target { id:string; harness:string; name:string; root:string; e
 /** The engine that answers an AI job: a coding agent on this computer (`harness`, reached over MCP) or an OpenAI-compatible API. The key is never a setting: `api_key_env` is the NAME of the environment variable it is read from. */
 export type AiEngine = 'harness'|'api';
 export type AiHarness = 'claude-code'|'codex';
-export interface AiSettings { engine:AiEngine; harness:AiHarness; budget_usd:number; api_base:string; model:string; api_key_env:string }
+/** `harness_model` is the model the coding agent starts with, empty when none was chosen and the agent picks its own; `model` is the API's. */
+export interface AiSettings { engine:AiEngine; harness:AiHarness; harness_model:string; budget_usd:number; api_base:string; model:string; api_key_env:string }
+/** A model a coding agent lists (`models {harness}`): `value` is what the agent takes as its model. */
+export interface AgentModel { value:string; name:string; description:string }
 /** `agent` is the old setting of the harness: the service keeps it equal to `ai.harness`. */
 export interface Settings { auto_sync:boolean; interval_minutes:number; close_to_tray:boolean; agent:string; python:string; factory_path:string; ai:AiSettings }
 export interface ProjectFile { id:string; path:string }
@@ -20,8 +23,8 @@ export interface InstalledPlugin { id:string; registry_id?:string; component?:st
 export interface Inventory { target_id:string; complete:boolean; unscanned?:boolean; error:string|null; warnings?:string[]; plugins:InstalledPlugin[]; supported:boolean }
 export interface Activity { id:string; time:string; action:string; status:string; message:string }
 /** An AI run of the runtime (`jobs`): an adaptation of a plugin (`plugin_id`, `harness`; no `kind`), or, with `kind` "project", a project made or changed (`project_id`, `operation`, `title`, `file`).
- * `status` is running, completed, failed, cancelled or interrupted. `time` is when it started, in epoch seconds (the runtime sends a number; a text of digits is read the same). */
-export interface Job { id:string; kind?:'project'; plugin_id?:string; harness?:string; project_id?:string; operation?:string; title?:string; file?:string; status:string; phase:string; budget_usd:number; log_path:string; message:string; time:string|number }
+ * `status` is running, completed, failed, cancelled or interrupted. `time` is when it started, in epoch seconds (the runtime sends a number; a text of digits is read the same). `model` is the one the person chose, empty when the agent picks its own. */
+export interface Job { id:string; kind?:'project'; plugin_id?:string; harness?:string; project_id?:string; operation?:string; title?:string; file?:string; status:string; phase:string; budget_usd:number; model?:string; log_path:string; message:string; time:string|number }
 /** Epoch seconds as text, or null while it never happened; the overall fields are those of the last full plan, and `errors` is the sources the last check could not resolve (null before any check). */
 export interface SyncTimes { checked:string|null; synced:string|null }
 /** `installed_since`: the counts were dropped because a plugin was installed on its own since the last full check (the list did not change). */

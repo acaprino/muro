@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Button, Column, Input, Text, Textarea, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
 import { Dialog, FormField, Note } from '@acaprino/sigrid/components';
 import type { ChangeOperation, ProjectInfo, VersionStep } from '../../../types.ts';
-import { text } from '../../../model.ts';
+import { engineOf, modelLine, text } from '../../../model.ts';
 import { useRegistry } from '../../../state/registry.tsx';
 import { message } from '../../../words.ts';
 import { AI_RUN_NOTE, BUDGET_HINT, DEFAULT_BUDGET, STEP_HINT, VERSION_STEPS, agentRefusal, busyReason, changePayload, checkBudget, checkText, defaultStep, operationWords } from './jobs.ts';
@@ -115,8 +115,9 @@ export function RefusalLine({ children }: { children: React.ReactNode }) {
   return <Note tone="error" title={<Text>{children}</Text>} />;
 }
 
-/** The fields every change has, after the dialog's own: the request in words, the version step, who runs it and at what cost, the budget, and what the runtime said. */
+/** The fields every change has, after the dialog's own: the request in words, the version step, who runs it, on which model and at what cost, the budget, and what the runtime said. */
 export function RunFields({ form }: { form: RunForm }) {
+  const { snapshot } = useRegistry();
   return (
     <>
       <FormField label="Your request" help={REQUEST_HINT} error={form.errors.request}>
@@ -129,7 +130,12 @@ export function RunFields({ form }: { form: RunForm }) {
         </ToggleGroup>
         <Text as="p" variant="note">{STEP_HINT}</Text>
       </Column>
-      {form.stop ? <RefusalLine>{form.stop}</RefusalLine> : <Text as="p" variant="soft">{AI_RUN_NOTE}</Text>}
+      {form.stop ? <RefusalLine>{form.stop}</RefusalLine> : (
+        <>
+          <Text as="p" variant="soft">{AI_RUN_NOTE}</Text>
+          <Text as="p" variant="soft">{modelLine(engineOf(snapshot?.registry.settings))}</Text>
+        </>
+      )}
       <FormField label="Maximum budget (USD)" help={BUDGET_HINT} error={form.errors.budget}>
         <Input inputMode="decimal" short="sm" autoComplete="off" value={form.budget} onChange={e => form.setBudget(e.currentTarget.value)} />
       </FormField>

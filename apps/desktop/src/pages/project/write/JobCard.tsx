@@ -73,7 +73,7 @@ export function JobCard({ projectId, inset = false }: JobCardProps) {
             <Cell grow>
               <Column gap="xs" role={said.error ? 'alert' : 'status'}>
                 <Cluster><Badge variant="secondary" tone={TONES[last.status]}>{ENDED[last.status] ?? last.status}</Badge></Cluster>
-                <Text as="p">{said.text}</Text>
+                <Text as="p" pre>{said.text}</Text>
                 {last.status !== 'completed' && last.log_path ? <Text as="p" variant="note">Log: <Text mono>{last.log_path}</Text></Text> : null}
               </Column>
             </Cell>
@@ -86,7 +86,7 @@ export function JobCard({ projectId, inset = false }: JobCardProps) {
   );
 }
 
-/** A run that goes: what it is, where it is, for how long, at most what it costs, when the runtime stops it, where it writes its log, and Cancel. The agent reports no fraction, so the bar
+/** A run that goes: what it is, where it is, for how long, on which model, at most what it costs, when the runtime stops it, where it writes its log, and Cancel. The agent reports no fraction, so the bar
  * says only that it is in progress, and the phase is the runtime's. A run asked to stop says so until the runtime ends it. In the phase where the project is built and saved the runtime
  * ignores a Cancel, so the card offers none and says why. `elsewhere` is a run that is not this page's own (another project's, an adaptation): the card says whose it is. */
 export function RunningCard({ job, cancelling, onCancel, elsewhere = false }: { job: Job; cancelling: boolean; onCancel(): void; elsewhere?: boolean | undefined }) {
@@ -115,6 +115,7 @@ export function RunningCard({ job, cancelling, onCancel, elsewhere = false }: { 
             items={[
               ofProject && { name: 'Agent', value: 'Claude Code' },
               whose !== '' && { name: ofProject ? 'Project' : 'Plugin', value: <Text pre>{whose}</Text> },
+              !!job.model && { name: 'Model', value: job.model },
               budget !== '' && { name: 'Budget', value: budget },
               began ? { name: 'Time', value: since(now / 1000 - began) } : null,
               { name: 'Limit', value: `Each step stops after ${runLimit(job)} min` },

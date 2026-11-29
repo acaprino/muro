@@ -7,11 +7,11 @@
 // (`ai.rs`): what answers a simulation (a coding agent on this computer, or an OpenAI-compatible API) and the agent that adapts a plugin and changes a project.
 import * as React from 'react';
 import { useGlass, useNotify, useWindow } from '@acaprino/imago';
-import { Icon, Input, Page, Section, Select, Switch, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
+import { Button, Cluster, Icon, Input, Page, Section, Select, Switch, Text, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
 import { SettingRow } from '@acaprino/sigrid/components';
 import { useCommands } from '@acaprino/sigrid/assemblies';
-import type { AiSettings, Settings as RegistrySettings, Snapshot } from '../types.ts';
-import { intervalOptions } from '../model.ts';
+import type { AgentModel, AiSettings, Settings as RegistrySettings, Snapshot } from '../types.ts';
+import { harnessNames, intervalOptions } from '../model.ts';
 import { message } from '../words.ts';
 import { useRegistry } from '../state/registry.tsx';
 import { atRevision } from './project/write/DeleteDialog.tsx';
@@ -97,7 +97,7 @@ function SyncSettings() {
 const ENGINES = [{ value: 'harness', label: 'A coding agent on this computer' }, { value: 'api', label: 'An OpenAI-compatible API' }];
 const AGENTS = [{ value: 'claude-code', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }];
 
-/** The AI engine: what answers a simulation, the coding agent that adapts a plugin and changes a project, and the budget of a simulation. The key is never a setting: only the name of the
+/** The AI engine: what answers a simulation, the coding agent that adapts a plugin and changes a project, the model it starts with, and the budget of a simulation. The key is never a setting: only the name of the
  * environment variable it is read from. A text is saved when it is left or confirmed with Enter; what the service refuses (`ai.rs`) is said and the field shows what is saved. */
 function AiEngineSettings() {
   const { snapshot, saving, saveAi } = useSaveSettings();
@@ -116,6 +116,7 @@ function AiEngineSettings() {
         description="Runs on this computer with its own credentials. Adapting a plugin and changing a project need Claude Code, the only agent Muro can hold to a budget."
         control={<Select aria-label="Coding agent" options={AGENTS} value={ai.harness} disabled={saving} onValueChange={value => void saveAi({ harness: value as AiSettings['harness'] })} />}
       />
+      <AgentModelSetting key={ai.harness} harness={ai.harness} value={ai.harness_model} disabled={saving} onSave={harness_model => saveAi({ harness_model })} />
       <SettingRow
         label="Simulation budget"
         description="At most this many US dollars for one simulation, above 0 and at most 100."
@@ -130,6 +131,52 @@ function AiEngineSettings() {
         </>
       ) : null}
     </Section>
+  );
+}
+
+/** The model the coding agent starts with, one of those the agent itself lists (`models`): it is asked each time the page opens or the agent changes, and nothing is kept. An agent that cannot
+ * list them says why here, in its own words, and a name can be typed meanwhile. */
+function AgentModelSetting({ harness, value, disabled, onSave }: { harness: string; value: string; disabled: boolean; onSave(model: string): Promise<boolean> }) {
+  const { request } = useRegistry();
+  const [models, setModels] = React.useState<AgentModel[] | null>(null);
+  const [error, setError] = React.useState('');
+  const [asked, askAgain] = React.useReducer((n: number) => n + 1, 0);
+  React.useEffect(() => {
+    let live = true;
+    setModels(null);
+    setError('');
+    request<{ models: AgentModel[] }>('models', { harness })
+      .then(answer => { if (live) setModels(answer.models); })
+      .catch(e => { if (live) setError(message(e)); });
+    return () => { live = false; };
+  }, [request, harness, asked]);
+
+  const agent = harnessNames[harness] ?? harness;
+  const use = 'What simulations, adaptations and project runs start with.';
+  if (error) return (
+    <SettingRow
+      label="Agent model"
+      description={<Text role="alert" pre>{`${agent} did not list its models. ${error}\nType the name of one, or leave it empty for ${agent}'s own.`}</Text>}
+      control={(
+        <Cluster wrap={false}>
+          <SavedText label="Agent model" value={value} disabled={disabled} mono onSave={text => onSave(text.trim())} />
+          <Button variant="outline" onClick={askAgain}>Ask again</Button>
+        </Cluster>
+      )}
+    />
+  );
+  const chosen = models?.find(m => m.value === value);
+  const state = !models ? `Asking ${agent} for its models…`
+    : chosen ? chosen.description
+    : value ? `${agent} does not list ${value}.`
+    : `None is chosen: ${agent} picks one by itself, and not always the same.`;
+  const options = [{ value: '', label: 'Not chosen' }, ...(value && !chosen ? [{ value, label: value }] : []), ...(models ?? []).map(m => ({ value: m.value, label: m.name }))];
+  return (
+    <SettingRow
+      label="Agent model"
+      description={`${use} ${state}`}
+      control={<Select aria-label="Agent model" options={options} value={value} disabled={disabled || !models} onValueChange={model => void onSave(model)} />}
+    />
   );
 }
 

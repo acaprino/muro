@@ -602,7 +602,8 @@ pub fn create(data: &Path, payload: &Value) -> Result<Value> {
         listed_inputs.join("\n")
     );
     let text = prompt(&factory.root().to_string_lossy(), factory.python(), &work.to_string_lossy(), &name, &slug, &task_text);
-    let agent_args = jobs::agent_args("claude-code", &text, budget)?;
+    let model = muro_registry::ai::harness_model(&current["settings"]);
+    let agent_args = jobs::agent_args("claude-code", &text, budget, model)?;
     // `--option=value`: a value a person typed that begins with a dash is still that option's value.
     let identity = vec![format!("--slug={slug}"), format!("--name={name}"), format!("--author={author}")];
     let mut create = identity.clone();
@@ -611,7 +612,7 @@ pub fn create(data: &Path, payload: &Value) -> Result<Value> {
     }
     let title = format!("New project {name}");
     let state = json!({"id":id,"kind":"project","project_id":slug,"operation":"create","title":title,"time":jobs::now(),
-        "status":"running","phase":"Starting the project","budget_usd":budget,"log_path":dir.join("output.log"),"file":file,
+        "status":"running","phase":"Starting the project","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"file":file,
         "message":"The AI makes the project; nothing is installed"});
     let run = Run { dir, work, file, settings: current["settings"].clone(), create: Some(create), identity, expect: None,
         edits: vec![], agent_args, title, step: "none".into(), budget };
@@ -649,9 +650,10 @@ pub fn change(data: &Path, payload: &Value) -> Result<Value> {
     let (job, dir) = new_job(data)?;
     let work = dir.join("work");
     let text = prompt(&factory.root().to_string_lossy(), factory.python(), &work.to_string_lossy(), &name, id, &task_text);
-    let agent_args = jobs::agent_args("claude-code", &text, budget)?;
+    let model = muro_registry::ai::harness_model(&current["settings"]);
+    let agent_args = jobs::agent_args("claude-code", &text, budget, model)?;
     let state = json!({"id":job,"kind":"project","project_id":id,"operation":operation,"title":title,"time":jobs::now(),
-        "status":"running","phase":"Opening the project","budget_usd":budget,"log_path":dir.join("output.log"),"file":file,
+        "status":"running","phase":"Opening the project","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"file":file,
         "message":"The AI changes the project; the file is replaced only when the build succeeds"});
     let run = Run { dir, work, file, settings: current["settings"].clone(), create: None, identity: vec![],
         expect: Some(digest.to_owned()), edits, agent_args, title, step, budget };

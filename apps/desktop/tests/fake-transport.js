@@ -171,7 +171,7 @@ function scenarioData(scenario) {
     case 'recorded-ok': return { ...base, plugins: [package1()], installed: { t1: [installedPlugin('p1', 'Package', '2')] }, sync: recorded(0) };
     case 'recorded-errors': return { ...base, plugins: [package1()], installed: { t1: [installedPlugin('p1', 'Package', '2')] }, sync: recorded(0, { errors: 1 }) };
     case 'recorded-unseen': return { ...base, targets: [harnessTarget('t1', 'codex', 'Codex isolated test', { exclusive: true })], plugins: [package1()], installed: { t1: [installedPlugin('p1', 'Package', '2'), installedPlugin('old-snippets', 'old-snippets', '0.2.0', false)] }, sync: recorded(1) };
-    case 'projects': return { ...base, targets: [harnessTarget('t1', 'claude-code', 'Claude Code'), harnessTarget('t2', 'codex', 'Codex')], plugins: [plugin('commit-helper', 'commit-helper', ['t1', 't2'], [build('claude-code', '2.1.0')], { upstream_version: 'v2.1.0' })], installed: { t1: [installedPlugin('commit-helper', 'commit-helper', '2.1.0')], t2: [] }, found: [], projects: [{ id: 'sample', path: 'D:/Muro/data/projects/sample.mp', adapters: ['claude-code', 'codex', 'opencode'], info: projectInfo('Sample', 'sample', { builtin: true }) }], settings: { ai: { engine: 'harness', harness: 'claude-code', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY' } } };
+    case 'projects': return { ...base, targets: [harnessTarget('t1', 'claude-code', 'Claude Code'), harnessTarget('t2', 'codex', 'Codex')], plugins: [plugin('commit-helper', 'commit-helper', ['t1', 't2'], [build('claude-code', '2.1.0')], { upstream_version: 'v2.1.0' })], installed: { t1: [installedPlugin('commit-helper', 'commit-helper', '2.1.0')], t2: [] }, found: [], projects: [{ id: 'sample', path: 'D:/Muro/data/projects/sample.mp', adapters: ['claude-code', 'codex', 'opencode'], info: projectInfo('Sample', 'sample', { builtin: true }) }], settings: { ai: { engine: 'harness', harness: 'claude-code', harness_model: '', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY' } } };
     case 'legacy-project': {
       const data = scenarioData('projects');
       data.plugins.push(plugin('sample', 'Sample', ['t2'], [build('codex', '0.5.0', 'muro')], {
@@ -209,9 +209,9 @@ function scenarioData(scenario) {
 export function createTransport(scenario = 'default') {
   const data = scenarioData(scenario), calls = [];
   const flags = { rejectSave: false, rejectSettings: false, blockPlan: false, unreadable: false, brokenMarketplace: false, checkErrors: false, checkDelay: 0, planDelay: 0, applyDelay: 0, rejectApply: false, autostartUnsupported: false, instructionFiles: [], instructionStale: false, staleSettings: 0, pickPath: 'D:/Projects/extra/Notes.mp', noShellActions: false, rejectInstall: false, installLeavesTargets: false, simulate: 'selected', simulateDelay: 0, simulateError: '', bigGraph: false, emptyGraph: false, noEntries: false, oddNames: false, objectFields: false, projectChanged: false };
-  const reg = { schema: 1, revision: 1, plugins: data.plugins, targets: data.targets, settings: { auto_sync: data.auto_sync, interval_minutes: 60, close_to_tray: true, agent: 'claude-code', python: 'python', factory_path: '', ai: { engine: 'harness', harness: 'claude-code', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY' } } };
+  const reg = { schema: 1, revision: 1, plugins: data.plugins, targets: data.targets, settings: { auto_sync: data.auto_sync, interval_minutes: 60, close_to_tray: true, agent: 'claude-code', python: 'python', factory_path: '', ai: { engine: 'harness', harness: 'claude-code', harness_model: '', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY' } } };
   Object.assign(reg.settings, data.settings);   // a scenario may store settings of its own
-  Object.assign(flags, { envSet: [], noEnvCheck: false });   // the knobs of the Settings AI section
+  Object.assign(flags, { envSet: [], noEnvCheck: false, modelsError: '' });   // the knobs of the Settings AI section
   Object.assign(flags, { mcpOther: false, mcpError: '' });   // the knobs of Muro's MCP server in a harness
   // Muro's MCP server in each harness: 'current' (installed, starts this Muro), '' (none); absent: what `mcpOther` says.
   const mcpEntries = {};
@@ -694,7 +694,7 @@ export function createTransport(scenario = 'default') {
     if (flags.simulateDelay) await new Promise((done, stop) => { const timer = setTimeout(done, flags.simulateDelay); running.set(run, () => { clearTimeout(timer); stop(new Error('The simulation was cancelled')); }); }).finally(() => running.delete(run));
     if (flags.simulateError) throw new Error(flags.simulateError);
     const ai = reg.settings.ai ?? { engine: 'harness', harness: reg.settings.agent }, api = ai.engine === 'api';
-    const who = { engine: api ? 'api' : 'harness', ...(api ? { model: ai.model } : { harness: ai.harness }), cost_usd: api ? null : 0.1234, duration_ms: 4200 };
+    const who = { engine: api ? 'api' : 'harness', ...(api ? { model: ai.model } : { harness: ai.harness, model: ai.harness_model || null }), cost_usd: api ? null : 0.1234, duration_ms: 4200 };
     const step = (step_id, capability, intent, reason, added_as_prerequisite = false) => ({ step_id, capability, intent, reason, added_as_prerequisite });
     switch (flags.simulate) {
       case 'no_match': return { valid: true, status: 'no_match', steps: [], reason: 'Nothing here is work for the plugin.', questions: [], ...who };
@@ -804,6 +804,12 @@ export function createTransport(scenario = 'default') {
       }
       case 'project_updates': return projectUpdates(payload);
       case 'remove_project': return removeProject(payload);
+      // The models a coding agent lists, as the runtime answers them; `modelsError` is the runtime's failure (the agent is missing, or printed no list).
+      case 'models': {
+        if (flags.modelsError) throw new Error(flags.modelsError);
+        const listed = { 'claude-code': [['default', 'Default (recommended)', 'Opus 5.5 · Best for everyday, complex tasks'], ['sonnet', 'Sonnet 5.5', 'Most efficient for simpler tasks']], codex: [['gpt-6.2-sol', 'GPT-6.2-Sol', 'Fast, go-to model for coding and everyday work.']] };
+        return { harness: payload.harness, models: listed[payload.harness].map(([value, name, description]) => ({ value, name, description })) };
+      }
       case 'simulate': return simulate(payload);
       case 'cancel_simulation': {
         const stop = running.get(payload.run);
@@ -854,7 +860,9 @@ export function createTransport(scenario = 'default') {
       case 'settings': {
         if (payload.revision !== reg.revision || flags.staleSettings > 0) { flags.staleSettings = Math.max(0, flags.staleSettings - 1); throw new Error(STALE); }
         if (flags.rejectSettings) throw new Error('Version conflict: settings not saved');
+        const before = reg.settings.ai;
         reg.settings = structuredClone(payload.settings);
+        if (reg.settings.ai && before && reg.settings.ai.harness !== before.harness && reg.settings.ai.harness_model === before.harness_model) reg.settings.ai.harness_model = '';   // as the registry does: a model belongs to its agent
         if (reg.settings.ai) reg.settings.agent = reg.settings.ai.harness;   // as the registry does: the old `agent` is always ai.harness
         return bump();
       }

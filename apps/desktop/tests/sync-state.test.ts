@@ -13,7 +13,7 @@ const plugin: Plugin = { id: 'pkg', name: 'Package', source: 'owner/pkg', policy
 const record = (over: Partial<Snapshot['sync']> = {}): Snapshot['sync'] => ({ last_check: null, last_sync: null, revision: null, pending: null, blockers: null, errors: null, targets: {}, ...over });
 /** What the service recorded for revision 4, the registry revision of the fixture: a full check that found nothing (the fields are overridden per case). */
 const recorded = (over: Partial<Snapshot['sync']> = {}): Snapshot['sync'] => record({ last_check: '1', last_sync: '1', revision: 4, pending: 0, blockers: 0, errors: 0, ...over });
-const AI = { engine: 'harness', harness: 'claude-code', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY' } as const;
+const AI = { engine: 'harness', harness: 'claude-code', harness_model: '', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY' } as const;
 /** A registry at revision 4 with one plugin on `t1`, which every harness reads completely and has installed at the version the build says. */
 function snapshot(sync: Snapshot['sync'] = record(), targets: Target[] = [target('t1', 'Codex')], auto = false): Snapshot {
   return {
