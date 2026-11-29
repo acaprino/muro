@@ -7,8 +7,8 @@ import { endedBetween, isRunning, outcomeOf, runningJob, upsertJob } from './job
 
 /** How often the runs are read while one is going: the runtime keeps them in files and sends no event. */
 export const POLL_MS = 2000;
-/** The two requests that start an AI run (`create_project`, `project_job`); an edit by hand and a deletion are not runs. */
-export type WriteAction = 'create_project' | 'project_job';
+/** The requests that start a run of a project: the AI runs (`create_project`, `project_job`) and a rebuild (`rebuild_project`, which runs no AI); an edit by hand and a deletion are not runs. */
+export type WriteAction = 'create_project' | 'project_job' | 'rebuild_project';
 
 /** The AI runs of the runtime, for every page of the window. The jobs are the runtime's: read on mount, after a start and a cancel, and every `POLL_MS` while one is running, so a reload of the
  * window, the tab and the project left and opened again all find a run going (ADR-0032 decision 7). A run that was seen running and is over says its outcome in the runtime's words, once. */

@@ -659,6 +659,13 @@ build refuses the old answer on a new commit (ADR-0033). Record the release, the
 summary, the commands and their results in `docs/verification/`. A release
 proves packaging; say what was not executed.
 
+Owner, 2026-11-29 ("fixa tutto", asked whether Muro may move a pin by itself when the selected files, LICENSE
+and NOTICE are identical): a move is mechanical, with no AI, when the new commit holds byte for byte every
+selected file, the license file and the NOTICE, and adds no file outside the selection except under
+`excluded_paths` (`muro repin`, ADR-0040). The desktop moves such a pin before any run of a project, refuses a
+run the build would refuse before it spends anything, lets Move pin take several inputs, and rebuilds a project
+with no AI (Rebuild). A difference, a new upstream file or a shipped MCP server stays the procedure above.
+
 ## Releasing
 
 Two products are released, each with its own tag: Muro from this repository, a package from its own public

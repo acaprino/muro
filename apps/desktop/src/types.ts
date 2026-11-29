@@ -24,7 +24,9 @@ export interface Inventory { target_id:string; complete:boolean; unscanned?:bool
 export interface Activity { id:string; time:string; action:string; status:string; message:string }
 /** An AI run of the runtime (`jobs`): an adaptation of a plugin (`plugin_id`, `harness`; no `kind`), or, with `kind` "project", a project made or changed (`project_id`, `operation`, `title`, `file`).
  * `status` is running, completed, failed, cancelled or interrupted. `time` is when it started, in epoch seconds (the runtime sends a number; a text of digits is read the same). `model` is the one the person chose, empty when the agent picks its own. */
-export interface Job { id:string; kind?:'project'; plugin_id?:string; harness?:string; project_id?:string; operation?:string; title?:string; file?:string; status:string; phase:string; budget_usd:number; model?:string; log_path:string; message:string; time:string|number }
+/** What a running AI run did last, from its log (`jobs::activity`): the last tool it used or line it said, and when the log last grew (Unix seconds). */
+export interface JobActivity { action:string|null; updated:number|null }
+export interface Job { id:string; kind?:'project'; plugin_id?:string; harness?:string; project_id?:string; operation?:string; title?:string; file?:string; status:string; phase:string; budget_usd:number|null; model?:string; log_path:string; message:string; time:string|number; activity?:JobActivity|null; cost_usd?:number }
 /** Epoch seconds as text, or null while it never happened; the overall fields are those of the last full plan, and `errors` is the sources the last check could not resolve (null before any check). */
 export interface SyncTimes { checked:string|null; synced:string|null }
 /** `installed_since`: the counts were dropped because a plugin was installed on its own since the last full check (the list did not change). */
@@ -64,7 +66,7 @@ export type DecisionForm = 'capability'|'always-on'|'hook'|'mcp-server'|'package
 export interface ProjectInput { id:string; url:string|null; pin:string; release:string|null; commit:string|null; license:string|null; paths:string[]; became:Record<DecisionForm,number> }
 export interface ProjectDecision { source:string; content:string; form:DecisionForm; targets:string[]; reason:string }
 export interface ProjectRecord { id:string; date:string; subjects:string[]; text:string; author:'muro'|'you'; binding:boolean }
-export interface ProjectRun { id:string; time:string; version:string; status:'completed'|'cancelled'|'failed'; budget_usd:number|null; engine:string|null; operation?:string; pins:Record<string,string>; changelog:string }
+export interface ProjectRun { id:string; time:string; version:string; status:'completed'|'cancelled'|'failed'; budget_usd:number|null; cost_usd:number|null; engine:string|null; operation?:string; pins:Record<string,string>; changelog:string }
 /** One capability and one documented example as the guide's data model carries them (`guide_data`): the keys the graph reads are its own to name. */
 export interface GraphCapability { id:string; title:string; [key:string]:unknown }
 export interface GraphExample { [key:string]:unknown }
@@ -76,7 +78,7 @@ export interface InstructionFile { path:string; text:string }
 export type ProjectRepository = { url:string; branch:string; tag_prefix:string };
 /** The changes of a project that an AI run makes (`project_job` `operation`), and the run that makes a new project. */
 export type ChangeOperation = 'harmonize'|'add_input'|'remove_input'|'move_pin'|'instructions';
-export type ProjectOperation = ChangeOperation|'create';
+export type ProjectOperation = ChangeOperation|'create'|'rebuild';
 /** How the version of a project moves after an AI run. */
 export type VersionStep = 'patch'|'minor'|'major';
 /** What a change of an instruction file says: the file written whole, or `text` null to remove it. */

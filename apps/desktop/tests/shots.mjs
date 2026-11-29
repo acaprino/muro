@@ -44,6 +44,8 @@ const SCREENS = [
   ['project-add-input', 'projects', addInput],
   ['project-harmonize', 'projects', async page => { await project(page); await button(page, 'Harmonize again…').click(); await page.locator('[data-slot="dialog-content"], [data-slot="sheet-content"][data-side="right"]').waitFor(); }],
   ['project-release', 'projects', async page => { await project(page); await button(page, 'More').click(); await page.getByRole('menuitem', { name: 'Release…', exact: true }).click(); await page.locator('[data-slot="dialog-content"]').waitFor(); }],
+  ['project-rebuild', 'projects', async page => { await project(page); await button(page, 'More').click(); await page.getByRole('menuitem', { name: 'Rebuild…', exact: true }).click(); await page.locator('[data-slot="confirm-dialog-action"]').waitFor(); }],
+  ['project-move-pin', 'projects', async page => { await project(page); await panel(page, 'Inputs'); await button(page, 'Move pin of taste-skill').click(); await page.getByText('v9.9.9 available', { exact: true }).waitFor(); }],
   ['project-extract', 'projects', async page => { await project(page); await button(page, 'More').click(); await page.getByRole('menuitem', { name: 'Export to folder…', exact: true }).click(); await page.locator('[data-slot="dialog-content"]').waitFor(); }],
   ['project-running', 'projects', async page => {
     await addInput(page);

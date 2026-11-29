@@ -40,6 +40,7 @@ export function RunsPanel({ data }: { data: ProjectData }) {
                   items={[
                     { name: 'When', value: at(r.time) },
                     { name: 'Result', value: <Badge variant="secondary" tone={result.tone}>{result.label}</Badge> },
+                    { name: 'Spent', value: typeof r.cost_usd === 'number' ? `$${r.cost_usd.toFixed(2)}` : r.engine ? 'Not reported' : 'No AI run' },
                     { name: 'Budget', value: typeof r.budget_usd === 'number' ? `$${r.budget_usd.toFixed(2)}` : '—' },
                     { name: 'Engine', value: who || '—' },
                   ]}

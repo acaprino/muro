@@ -141,6 +141,29 @@ source"); this command changes no manifest.
 muro baseline --manifest <package>/sources.json --json
 ```
 
+### `muro repin <source-id> [--manifest PATH] [--to REF] [--dry-run] [--json]`
+
+Moves one source's pin without an AI, only when the move is bookkeeping
+([ADR-0040](adr/ADR-0040-runs-that-spend-nothing.md)): the new commit (`--to`, else the upstream HEAD for
+`pin: head` or the newest same-prefix, non-prerelease tag for `pin: release`) holds byte for byte every
+selected file, the license file and the NOTICE beside it, and adds no file outside the selection except under
+`excluded_paths`. Git object ids are compared (trees only, no blob is downloaded). When it holds, `sources.json`
+gets the new commit (and tag), and the old commit, or a prefix of it of seven characters or more, becomes the new
+one at the same length in `capabilities/*.md`, `ROUTER.md` and `delivery.json`; a release tag, and a commit another
+source is pinned to as well, are replaced only right after a mention of the source, before the next source or the end
+of the line (an escaped newline in JSON). Nothing else is rewritten, and line endings stay as they were.
+
+Anything else is the AI's re-pin procedure (AGENTS.md, "Adding or re-pinning a source"), and the command says why:
+a selected file that changed, appeared or disappeared, a new file outside the selection (never read yet), a source
+that ships an MCP server (its tools were judged on its commit), or a frozen pin. `--dry-run` says whether the move
+is mechanical (`movable`) and writes nothing. `--json` prints `{id, status, pin, from, from_release, to, release, reasons,
+changed, appeared, vanished, added_elsewhere, files}` with `status` `current`, `moved`, `movable` or `needs-ai`.
+Exit `0` for `current`, `moved` and `movable`, `2` for `needs-ai`, `1` with the reason on stderr (`Repin failed: ...`).
+
+```sh
+muro repin open-paper-skills --manifest <package>/sources.json --json
+```
+
 ### `muro eval prepare [--manifest PATH]` / `muro eval score DECISIONS [--manifest PATH]`
 
 `prepare` stages the routing-eval prompt and per-case contexts (without the
@@ -528,7 +551,7 @@ package means is the host AI's, which writes it between `new` (or `unpack`) and 
 ```sh
 muro project new DIR --name N --slug S --author A [--version 0.1.0] [--repository URL [--branch B] [--tag-prefix P]]
 muro project edit FILE.mp --expect-digest SHA256 [--name N] [--author A] [--repository URL [--branch B] [--tag-prefix P] | --no-repository] [--records FILE.json] [--changelog FILE.md]
-muro project commit DIR --out FILE.mp (--expect-digest SHA256 | --create) --operation TEXT [--step patch|minor|major|none] [--summary FILE.md] [--engine E] [--budget USD]
+muro project commit DIR --out FILE.mp (--expect-digest SHA256 | --create) --operation TEXT [--step patch|minor|major|none] [--summary FILE.md] [--engine E] [--budget USD] [--cost USD]
 ```
 
 `new` writes a new project's work folder (new or empty): `project.json` (schema 1, `builtin` false, `created` and `changed`
@@ -551,10 +574,12 @@ rewrote them changes nothing. It refuses a folder whose `records.json` changes o
 adds a record that is `binding`: the AI writes its own records (`author: muro`), never the owner's rules. The version moves by `--step` from the file's (default `patch`; a new project
 keeps its own). It builds the package with `build_release` (identity, catalog, router, delivery, prompts, intake goals,
 entries, the license and coverage gates of every source, every adapter), then appends the run to `history.json` (`{id:
-<slug>-v<version>, time, version, status: completed, budget_usd, engine, operation, pins: {source id: commit}, changelog}`), sets
+<slug>-v<version>, time, version, status: completed, budget_usd, cost_usd, engine, operation, pins: {source id: commit}, changelog}`;
+`cost_usd` is what the agent said the run spent, `--cost`, null for a run without an AI), sets
 `project.json`'s version and `changed`, puts a new entry on top of `CHANGELOG.md` (`# <name> <version>`, the `--summary` text,
 then the mechanical differences as a list: inputs added, removed or moved, capabilities added or removed, instruction files
-added, changed or removed, and the catalog's size), packs the folder with that release and replaces the file under the same
+added, changed or removed, the harness builds the new release has that the file's did not ("Adds the build for antigravity.":
+what a factory that learned a host gives an old project when it is rebuilt) or lost, and the catalog's size), packs the folder with that release and replaces the file under the same
 digest guard. An input the old file already carried at the same pin and selection is taken from its copy, not fetched. Nothing
 is written to `--out` unless all of it succeeds. Prints `{path, digest, version, run}`.
 

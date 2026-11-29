@@ -174,6 +174,13 @@ export function versionOf(p:Plugin):{version:string;commit:string} {
  const commit=resolved==='HEAD'&&p.upstream_revision?`@${p.upstream_revision.slice(0,7)}`:'';
  return builds?{version:builds,commit}:{version:commit||resolved,commit:''};
 }
+/** The harnesses Muro builds a plugin for: every build of a project has one for each (a harness such as DeepSeek it can be pointed at has none). */
+export const MURO_HARNESSES = ['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity'] as const;
+/** A plugin from a Muro project whose file holds no build for `harness`, one Muro builds: an earlier Muro made the file, and a rebuild makes it. */
+export function notBuilt(plugin: Plugin, harness: string): boolean {
+  return !!plugin.resolved_project && !plugin.project_source_error && (MURO_HARNESSES as readonly string[]).includes(harness)
+    && !plugin.distributions.some(d => d.harness === harness && d.path);
+}
 export const harnessNames:Record<string,string>={'claude-code':'Claude Code',codex:'Codex',opencode:'OpenCode',pi:'Pi',hermes:'Hermes',antigravity:'Antigravity CLI',deepseek:'DeepSeek'};
 export const harnessInitials:Record<string,string>={'claude-code':'CC',codex:'CX',opencode:'OC',pi:'PI',hermes:'HM',antigravity:'AG',deepseek:'DS'};
 // Readers of data the page did not write (a project file from elsewhere, a service older than the window): a field of the wrong type is left out, never guessed.

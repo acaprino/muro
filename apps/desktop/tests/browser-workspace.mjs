@@ -399,7 +399,7 @@ await test('Records and Runs are the read-only views of the harmonization', 'pro
   assert.equal(await runs.count(), 2);
   const newest = await runs.first().textContent();
   for (const fact of ['0.5.0', 'current', 'sample-v0.5.0', 'Moved taste-skill to v1.2.0.', 'Built and validated', '$2.00', 'Claude Code']) assert.ok(newest.includes(fact), `the newest run says ${fact}`);
-  assert.match(await runs.nth(1).textContent(), /0\.4\.0.*First harmonization\..*Budget\s*—.*Engine\s*—/);
+  assert.match(await runs.nth(1).textContent(), /0\.4\.0.*First harmonization\..*Spent\s*No AI run.*Budget\s*—.*Engine\s*—/);
   await page.screenshot({ path: shots + '/workspace-runs.png' });
 });
 

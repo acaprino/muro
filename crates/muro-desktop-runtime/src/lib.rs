@@ -54,6 +54,7 @@ fn request_with_progress(
         "open_folder" => projects::open_folder(data, &payload),
         "create_project" => project_jobs::create(data, &payload),
         "project_job" => project_jobs::change(data, &payload),
+        "rebuild_project" => project_jobs::rebuild(data, &payload),
         "edit_project" => project_jobs::edit(data, &payload),
         "release_project" => project_jobs::release(data, &payload),
         "delete_project" => project_jobs::delete(data, &payload),

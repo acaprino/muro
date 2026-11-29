@@ -34,6 +34,10 @@ if "STUB:limit" in prompt:
     print("a warning beside it", file=sys.stderr)
     print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your Fable limit"}))
     sys.exit(1)
+if "STUB:talk" in prompt:
+    # what Claude Code prints with stream-json: an event per line, as it happens
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read",
+                     "input": {"file_path": str(work / "capabilities" / "x.md")}}]}}), flush=True)
 if "STUB:sleep" in prompt:
     time.sleep(60)
 if "STUB:wait" in prompt:
@@ -46,6 +50,9 @@ if "STUB:commit-waits" in prompt:
     (work / "commit-waits").write_text("wait", encoding="utf-8")
 (work / "sources.json").write_text("{}", encoding="utf-8")
 (work / ".muro-summary.md").write_text("What changed for a user.", encoding="utf-8")
+(job / "prompt-seen.txt").write_text(prompt, encoding="utf-8")
+if "STUB:cost" in prompt:
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done", "total_cost_usd": 0.42}))
 "#;
 
 struct Home {
@@ -254,7 +261,7 @@ fn the_agent_is_configured_by_nothing_in_its_work_folder() {
         "--setting-sources", "user",
         "--strict-mcp-config",
         "--max-budget-usd", "2",
-        "--output-format", "json",
+        "--output-format", "stream-json", "--verbose",
         "--no-session-persistence",
     ]);
     // the model the person chose is named, and nothing that could be read as an option
@@ -672,4 +679,171 @@ fn a_project_an_ai_run_is_changing_is_not_released_and_another_one_is() {
     // the run wrote the file: the release of it names the file as it is now
     let done = home.call("release_project", json!({"id":"demo","digest":digest(&file)})).unwrap();
     assert_eq!(done["file"], "demo.mp");
+}
+
+// --- what a run checks before it spends, and the runs that spend nothing (owner, 2026-11-29) ------------------------
+
+/// A project whose upstreams say `baseline` and whose mechanical moves answer `repin`.
+fn checked(home: &Home, baseline: Value, repin: Value) -> PathBuf {
+    let inputs = json!([{"id":"alpha","pin":"head"},{"id":"beta","pin":"head"},{"id":"gamma","pin":"release"}]);
+    home.listed("demo", json!({"plugin":plugin("Demo","demo"),"inputs":inputs,"baseline":baseline,"repin":repin}))
+}
+
+fn row(id: &str, pin: &str, status: &str) -> Value {
+    json!({"id":id,"pin":pin,"pinned":"x","upstream":"y","status":status,"note":""})
+}
+
+fn agent_ran(home: &Home, started: &Value) -> bool {
+    job_dir(home, started).join("agent.json").exists()
+}
+
+#[test]
+fn a_run_that_could_not_be_saved_stops_before_the_ai_and_says_which_pins_to_move() {
+    let home = Home::new().with_agent();
+    let file = checked(&home, json!([row("alpha","head","behind"), row("beta","head","behind"), row("gamma","release","behind")]),
+        json!({"alpha":{"status":"needs-ai","reasons":["selected files changed: SKILL.md"]},"beta":{"status":"moved"}}));
+    let before = fs::read(&file).unwrap();
+    let ended = finished(&home, &harmonize(&home, &file, ""));
+    assert_eq!(ended["status"], "failed", "{ended}");
+    let message = ended["message"].as_str().unwrap();
+    assert!(message.starts_with("alpha is behind its upstream, and the build refuses an old pin"), "{message}");
+    assert!(message.contains("selected files changed: SKILL.md") && message.contains("Nothing was spent"), "{message}");
+    assert!(message.contains("Move pin… on alpha"), "{message}");
+    assert!(!agent_ran(&home, &ended), "no AI was paid for");
+    assert!(commits(&home).is_empty());
+    assert_eq!(fs::read(&file).unwrap(), before);
+    // a release that is merely behind is no reason: the build takes it
+    assert!(!calls(&home.factory).iter().any(|args| args[0] == "repin" && args.contains(&"gamma".to_owned())));
+}
+
+#[test]
+fn a_pin_that_moves_mechanically_before_a_run_is_named_to_the_ai_and_counted_in_the_save() {
+    let home = Home::new().with_agent();
+    let file = checked(&home, json!([row("alpha","head","behind"), row("beta","head","current")]),
+        json!({"alpha":{"status":"moved","from":"a".repeat(40),"to":"c".repeat(40)}}));
+    let ended = finished(&home, &harmonize(&home, &file, "STUB:cost"));
+    assert_eq!(ended["status"], "completed", "{ended}");
+    let prompt = fs::read_to_string(job_dir(&home, &ended).join("prompt-seen.txt")).unwrap();
+    assert!(prompt.contains("Muro already moved these pins") && prompt.contains("- alpha from aaaaaaa to ccccccc"), "{prompt}");
+    assert_eq!(ended["cost_usd"], json!(0.42), "what the run spent, from its result event");
+    let commit = commits(&home).pop().unwrap();
+    assert!(commit.contains(&"--cost=0.42".to_owned()) && commit.contains(&"--engine=claude-code".to_owned()), "{commit:?}");
+}
+
+#[test]
+fn a_move_pin_whose_inputs_all_move_mechanically_runs_no_ai_and_moves_every_input_named() {
+    let home = Home::new().with_agent();
+    let file = checked(&home, json!([row("alpha","head","behind"), row("beta","head","behind")]),
+        json!({"alpha":{"status":"moved"},"beta":{"status":"moved"}}));
+    let started = home.call("project_job", json!({"id":"demo","operation":"move_pin","digest":digest(&file),"budget_usd":1.0,
+        "moves":[{"input":"alpha"},{"input":"beta","to":"v3"}]})).unwrap();
+    assert_eq!(started["title"], "Move alpha and beta");
+    let ended = finished(&home, &started);
+    assert_eq!(ended["status"], "completed", "{ended}");
+    assert!(!agent_ran(&home, &ended), "nothing for the AI to do");
+    let held: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let summary = held["committed"]["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Muro moved alpha and beta without an AI run"), "{summary}");
+    let commit = commits(&home).pop().unwrap();
+    assert!(!commit.iter().any(|arg| arg.starts_with("--engine") || arg.starts_with("--budget")), "{commit:?}");
+    let repins: Vec<Vec<String>> = calls(&home.factory).into_iter().filter(|args| args[0] == "repin").collect();
+    assert!(repins.iter().any(|args| args.contains(&"beta".to_owned()) && args.contains(&"--to=v3".to_owned())), "{repins:?}");
+}
+
+#[test]
+fn a_move_pin_leaves_the_ai_only_the_inputs_that_need_it() {
+    let home = Home::new().with_agent();
+    let file = checked(&home, json!([row("alpha","head","behind"), row("beta","head","behind")]),
+        json!({"alpha":{"status":"needs-ai","reasons":["selected files changed: x"]},"beta":{"status":"moved"}}));
+    let started = home.call("project_job", json!({"id":"demo","operation":"move_pin","digest":digest(&file),"budget_usd":1.0,
+        "moves":[{"input":"alpha"},{"input":"beta"}]})).unwrap();
+    let ended = finished(&home, &started);
+    assert_eq!(ended["status"], "completed", "{ended}");
+    let prompt = fs::read_to_string(job_dir(&home, &ended).join("prompt-seen.txt")).unwrap();
+    assert!(prompt.contains("Move the pin of the input \"alpha\""), "{prompt}");
+    assert!(!prompt.contains("Move the pin of the input \"beta\"") && prompt.contains("- beta from"), "{prompt}");
+}
+
+#[test]
+fn a_move_pin_refuses_a_frozen_input_and_one_named_twice() {
+    let home = Home::new().with_agent();
+    let inputs = json!([{"id":"alpha","pin":"static"},{"id":"beta","pin":"head"}]);
+    let file = home.listed("demo", json!({"plugin":plugin("Demo","demo"),"inputs":inputs}));
+    let ask = |moves: Value| home.call("project_job", json!({"id":"demo","operation":"move_pin","digest":digest(&file),"budget_usd":1.0,"moves":moves}));
+    assert!(error_of(ask(json!([{"input":"alpha"}]))).contains("frozen"));
+    assert!(error_of(ask(json!([{"input":"beta"},{"input":"beta"}]))).contains("named twice"));
+}
+
+#[test]
+fn a_rebuild_runs_no_ai_needs_no_agent_and_is_saved_with_its_own_words() {
+    let home = Home::new();                         // no stand-in agent, and the agent of Settings does not matter
+    home.settings(|all| all["ai"]["harness"] = json!("codex"));
+    let file = checked(&home, json!([row("alpha","head","behind")]), json!({"alpha":{"status":"moved"}}));
+    let started = home.call("rebuild_project", json!({"id":"demo","digest":digest(&file)})).unwrap();
+    assert_eq!(started["operation"], "rebuild");
+    assert!(started["budget_usd"].is_null());
+    let ended = finished(&home, &started);
+    assert_eq!(ended["status"], "completed", "{ended}");
+    assert_eq!(ended["message"], "The project was rebuilt with no AI run. Use Install via Sync… to bring it to your harnesses");
+    let held: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(held["committed"]["step"], "patch");
+    let summary = held["committed"]["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Rebuilt by Muro") && summary.contains("after moving alpha"), "{summary}");
+    assert!(!job_dir(&home, &ended).join("agent.json").exists());
+}
+
+#[test]
+fn a_rebuild_of_a_file_that_changed_or_while_a_run_goes_is_refused() {
+    let home = Home::new().with_agent();
+    let file = home.listed("demo", json!({"plugin":plugin("Demo","demo")}));
+    assert!(error_of(home.call("rebuild_project", json!({"id":"demo","digest":"0".repeat(64)}))).contains("changed since it was opened"));
+    let started = harmonize(&home, &file, "STUB:wait");
+    agent_started(&home, &started);
+    assert!(error_of(home.call("rebuild_project", json!({"id":"demo","digest":digest(&file)}))).contains("Another AI run is in progress"));
+    fs::write(job_dir(&home, &started).join("go"), "go").unwrap();
+    finished(&home, &started);
+}
+
+#[test]
+fn a_running_job_says_what_its_agent_did_last() {
+    let home = Home::new().with_agent();
+    let file = home.listed("demo", json!({"plugin":plugin("Demo","demo")}));
+    let started = harmonize(&home, &file, "STUB:talk STUB:wait");
+    agent_started(&home, &started);
+    let running = wait(&home, &started, |state| state["activity"]["action"].is_string());
+    assert_eq!(running["activity"]["action"], "Reading capabilities/x.md", "{running}");
+    assert!(running["activity"]["updated"].as_u64().is_some());
+    fs::write(job_dir(&home, &started).join("go"), "go").unwrap();
+    let ended = finished(&home, &started);
+    assert!(ended.get("activity").is_none(), "an ended run has no activity");
+}
+
+#[test]
+fn a_cancel_while_the_inputs_are_checked_ends_the_run_as_cancelled() {
+    let home = Home::new().with_agent();
+    let inputs = json!([{"id":"alpha","pin":"head"}]);
+    let file = home.listed("demo", json!({"plugin":plugin("Demo","demo"),"inputs":inputs,"baseline":[row("alpha","head","behind")],
+        "repin":{},"baseline_sleeps":true}));
+    let started = harmonize(&home, &file, "");
+    wait(&home, &started, |state| state["phase"] == project_jobs::CHECKING);
+    let asked = Instant::now();
+    home.call("cancel_job", json!({"id":started["id"]})).unwrap();
+    let ended = finished(&home, &started);
+    assert!(asked.elapsed() < Duration::from_secs(30), "the check sleeps a minute: the cancel ended it");
+    assert_eq!(ended["status"], "cancelled", "{ended}");
+    assert!(!agent_ran(&home, &ended));
+    assert!(commits(&home).is_empty());
+}
+
+#[test]
+fn a_move_pin_with_nothing_to_move_saves_nothing() {
+    let home = Home::new().with_agent();
+    let file = checked(&home, json!([row("alpha","head","current")]), json!({}));
+    let before = fs::read(&file).unwrap();
+    let started = home.call("project_job", json!({"id":"demo","operation":"move_pin","digest":digest(&file),"budget_usd":1.0,"input":"alpha"})).unwrap();
+    let ended = finished(&home, &started);
+    assert_eq!(ended["status"], "failed", "{ended}");
+    assert!(ended["message"].as_str().unwrap().starts_with("alpha is already at its newest pin: nothing to move, and nothing was spent"), "{ended}");
+    assert!(!agent_ran(&home, &ended) && commits(&home).is_empty());
+    assert_eq!(fs::read(&file).unwrap(), before);
 }

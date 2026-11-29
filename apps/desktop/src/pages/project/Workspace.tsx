@@ -1,10 +1,10 @@
 import * as React from 'react';
 import { Button, Cell, Cluster, Column, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Heading, Icon, ScrollArea, Separator, Sheet, SheetContent, SheetHeader, SheetTitle, Spacer, Text, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
-import { Dialog, Empty } from '@acaprino/sigrid/components';
+import { Dialog, Empty, Note } from '@acaprino/sigrid/components';
 import { ContentSplit, Inspector, useAppShell } from '@acaprino/sigrid/layout';
 import { GraphCanvas, type GraphCanvasHandle } from '@acaprino/sigrid/graph';
 import type { ProjectInfo } from '../../types.ts';
-import { text } from '../../model.ts';
+import { harnessNames, text } from '../../model.ts';
 import { PANELS, sameSelected } from '../../state/project.ts';
 import type { Panel } from '../../state/project.ts';
 import { useNotify } from '@acaprino/imago';
@@ -23,7 +23,7 @@ import { ExamplesPanel } from './ExamplesPanel.tsx';
 import { InputsPanel } from './InputsPanel.tsx';
 import { RecordsPanel } from './RecordsPanel.tsx';
 import { RunsPanel } from './RunsPanel.tsx';
-import { NO_RELEASE_REPOSITORY, busyReason, editBlockedReason, runningOn } from './write/jobs.ts';
+import { ACTIONS_NOTE, NO_RELEASE_REPOSITORY, REBUILD_HINT, busyReason, editBlockedReason, missingBuilds, runningOn } from './write/jobs.ts';
 import { useJobs } from './write/useJobs.tsx';
 import { GatedButton, JobCard } from './write/JobCard.tsx';
 import { AddInputDialog } from './write/AddInputDialog.tsx';
@@ -33,6 +33,7 @@ import { InstructionsDialog } from './write/InstructionsDialog.tsx';
 import { DetailsDialog } from './write/DetailsDialog.tsx';
 import { ReleaseDialog } from './write/ReleaseDialog.tsx';
 import { ExtractDialog } from './write/ExtractDialog.tsx';
+import { RebuildDialog } from './write/RebuildDialog.tsx';
 
 /** The workspace of an open project, in the frame of the window: the panel at the left (inputs, examples, records, runs), the decision graph at the centre, the details
  * of what is selected in the window's inspector (`ProjectInspector`), and the actions of the project in the window's action bar (`ProjectActions`). The frame decides the widths (Sigrid's `AppShell`): under 1000px the inspector
@@ -48,7 +49,9 @@ import { ExtractDialog } from './write/ExtractDialog.tsx';
  * project is the card at the top (JobCard). Install via Sync, the one solid button, opens the source and target choices in Sync; Export and Release are in More.
  * Release, at the foot too, changes nothing of the project: it puts the file into the repository the file names (ReleaseDialog). It is off, saying why, for a project
  * that names none, and while a run changes this project.
- * Export to folder writes a copy of one harness build (ExtractDialog). */
+ * Export to folder writes a copy of one harness build (ExtractDialog).
+ * Rebuild, in More, builds the project again with the installed Muro and no AI run (RebuildDialog); when the file lacks the build of a harness this Muro knows (an older Muro made it), a
+ * notice under the header says which and offers Rebuild there, where the missing build is seen (owner, 2026-11-29). */
 
 const PANEL_LABELS: Record<Panel, string> = { inputs: 'Inputs', examples: 'Examples', records: 'Records', runs: 'Runs' };
 /** Whether the shell said it cannot open a folder ("Unknown ... open_folder"): then "Open folder" is gone, for every project, until the window is loaded again. */
@@ -126,6 +129,9 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
   // An edit by hand waits only for a run of this project.
   const mine = runningOn(jobs.jobs, view.id);
   const editBusy = editBlockedReason(mine);
+  // One run of a project goes at a time, a rebuild included; the harnesses this Muro builds and the file lacks.
+  const busy = busyReason(jobs.running);
+  const missing = missingBuilds(info.export_harnesses).map(h => harnessNames[h] ?? h);
   /** A dialog opens over the workspace; a drawer that holds the panel closes first, so no two modal surfaces are open at once. */
   const show = (next: ProjectDialog) => { setDrawer(false); setDialog(next); };
   const showPin = (input: string, remove: boolean) => { setPin({ input, remove }); show('pin'); };
@@ -200,6 +206,18 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
         </Column>
       </header>
       <Separator decorative />
+      {missing.length ? (
+        <Column pad="md">
+          <Note
+            tone="warning"
+            announce={false}
+            title={<Text>{`No build for ${missing.join(', ')}`}</Text>}
+            actions={<GatedButton off={busy} variant="outline" size="sm" onClick={() => show('rebuild')}>Rebuild</GatedButton>}
+          >
+            <Text as="p">This file was built by an earlier Muro. Rebuild makes the missing builds with this Muro: no AI run, no cost.</Text>
+          </Note>
+        </Column>
+      ) : null}
       <JobCard projectId={view.id} inset />
       {narrow ? (
         <>
@@ -219,6 +237,7 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
       <DetailsDialog id={view.id} info={info} open={dialog === 'details'} onOpenChange={closed} />
       <ReleaseDialog id={view.id} info={info} open={dialog === 'release'} onOpenChange={closed} />
       <ExtractDialog id={view.id} name={projectName(info, view.id)} action="extract_project" harnesses={info.export_harnesses} open={dialog === 'extract'} onOpenChange={closed} />
+      <RebuildDialog id={view.id} info={info} open={dialog === 'rebuild'} onOpenChange={closed} />
       <Dialog
         drawer
         open={dialog === 'prompt'}
@@ -258,12 +277,14 @@ export function ProjectActions({ onInstall, checkingProject }: { onInstall(): vo
   const busy = busyReason(jobs.running);
   const noRelease = info && releaseOf(info) ? (view ? editBlockedReason(runningOn(jobs.jobs, view.id)) : null) : NO_RELEASE_REPOSITORY;
   const noExport = info?.export_harnesses?.length === 0 ? 'Use Harmonize again… to build its harness variants.' : null;
+  // Rebuild is no AI run, but it is a run of the project: one goes at a time.
+  const noRebuild = busy ?? (info?.export_harnesses?.length === 0 ? 'Use Harmonize again… to build its harness variants.' : null);
   // One solid button, the one that ends the work: the project on the harnesses. What changes it stays in sight; what takes it elsewhere (a folder, a release) is in More,
   // each item off with its reason in place.
   return (
     <Cell grow>
       <Cluster justify="end">
-        <Text variant="note" role="status">{busy ?? ''}</Text>
+        <Text variant="note" role="status">{busy ?? ACTIONS_NOTE}</Text>
         <Spacer />
         <GatedButton off={busy} variant="outline" onClick={() => setDialog('add')}>Add input…</GatedButton>
         <GatedButton off={busy} variant="outline" onClick={() => setDialog('harmonize')}>Harmonize again…</GatedButton>
@@ -273,6 +294,7 @@ export function ProjectActions({ onInstall, checkingProject }: { onInstall(): vo
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem disabled={noExport !== null} title={noExport ?? undefined} onSelect={() => setDialog('extract')}><Icon name="folderOpen" />Export to folder…</DropdownMenuItem>
+            <DropdownMenuItem disabled={noRebuild !== null} title={noRebuild ?? REBUILD_HINT} onSelect={() => setDialog('rebuild')}><Icon name="refresh" />Rebuild…</DropdownMenuItem>
             <DropdownMenuItem disabled={noRelease !== null} title={noRelease ?? undefined} onSelect={() => setDialog('release')}><Icon name="tag" />Release…</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

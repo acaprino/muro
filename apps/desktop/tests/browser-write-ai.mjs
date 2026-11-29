@@ -325,7 +325,7 @@ await test('A run that failed is said on the project page with its reason and it
 });
 
 // ---------- Move pin and Remove ----------
-await test('Inputs: Move pin checks for updates first and starts from the release it reports; a frozen pin has Move pin off, with the reason; Remove asks with the focus on Cancel, names its input, and goes on the file the first run left', 'projects', {}, async app => {
+await test('Inputs: Move pin checks for updates as it opens and starts from the release it reports, and takes along an input the build refuses at its old pin; a frozen pin has Move pin off, with the reason; Remove asks with the focus on Cancel, names its input, and goes on the file the first run left', 'projects', {}, async app => {
   const { page } = app;
   await openSample(page);
   const read = await digest(page);
@@ -334,24 +334,28 @@ await test('Inputs: Move pin checks for updates first and starts from the releas
   assert.equal(await frozen.count(), 1, 'a frozen commit has its Move pin too');
   assert.equal(await frozen.isDisabled(), true, 'but off');
   assert.equal(await frozen.getAttribute('title'), FROZEN_PIN, 'and it says why');
+  await app.flags({ updatesError: 'The upstream could not be reached' });
   await button(page, 'Move pin of taste-skill').click();
   const dlg = dialog(page);
   await dlg.getByRole('heading', { name: 'Move the pin of taste-skill' }).waitFor();
   const to = dlg.getByRole('textbox', { name: 'Move to', exact: true });
-  assert.equal(await to.inputValue(), '');
   await until(async () => (await focused(page))?.placeholder === 'v2.0.0', 'the focus starts on the release to move to');
-  await app.flags({ updatesError: 'The upstream could not be reached' });
-  await button(dlg, 'Check for updates').click();
   await dlg.getByRole('alert').getByText('The upstream could not be reached', { exact: true }).waitFor();
-  assert.equal(await to.inputValue(), '', 'a check that failed fills nothing');
-  await app.flags({ updatesError: '' });
+  assert.equal(await to.inputValue(), '', 'the check that goes as the dialog opens failed: it fills nothing');
+  await app.flags({ updatesError: '', updatesBehind: ['genoffice'] });
   await button(dlg, 'Check for updates').click();
   await dlg.getByText('v9.9.9 available', { exact: true }).waitFor();
   assert.equal(await to.inputValue(), 'v9.9.9', 'the release the check reports fills the field');
   assert.deepEqual(await callsOf(app, 'project_updates'), [{ id: 'sample' }, { id: 'sample' }]);
+  // genoffice follows its upstream's latest commit, which moved: the build refuses its old pin, so it goes with this run and cannot be left out
+  const along = dlg.getByRole('checkbox', { name: /^genoffice: c0ffee1 available\. The build refuses its old pin/ });
+  assert.equal(await along.isChecked(), true);
+  assert.equal(await along.isDisabled(), true);
   await button(dlg, 'Move pin').click();
   await dlg.waitFor({ state: 'detached' });
-  assert.deepEqual(await callsOf(app, 'project_job'), [{ id: 'sample', digest: read, operation: 'move_pin', budget_usd: 5, step: 'patch', request: '', input: 'taste-skill', to: 'v9.9.9' }]);
+  assert.deepEqual(await callsOf(app, 'project_job'), [{ id: 'sample', digest: read, operation: 'move_pin', budget_usd: 5, step: 'patch', request: '', input: 'taste-skill', to: 'v9.9.9',
+    moves: [{ input: 'taste-skill', to: 'v9.9.9' }, { input: 'genoffice', to: '' }] }]);
+  await app.flags({ updatesBehind: [] });
   await finish(page);
   await versionShown(page, '0.5.1');
   assert.match(await row(page, 'taste-skill').textContent(), /v9\.9\.9 · published release/);
