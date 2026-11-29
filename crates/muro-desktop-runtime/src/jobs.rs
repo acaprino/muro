@@ -334,7 +334,7 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
         .as_str()
         .context("Target harness is required")?;
     ensure!(
-        ["claude-code", "codex", "opencode", "pi", "hermes"].contains(&harness),
+        muro_registry::HARNESSES.contains(&harness),
         "No Muro adapter for this harness"
     );
     let root = repository_root(&plugin)?;
@@ -451,7 +451,7 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
             validate_custom_binding(&data, &plugin, &package, &custom)?;
             // The build wrote the adapter of every host: the registry gets each one it holds, and
             // decides which of them replace what the plugin already has.
-            let adapters: Vec<Value> = ["claude-code", "codex", "opencode", "pi", "hermes"]
+            let adapters: Vec<Value> = muro_registry::HARNESSES
                 .into_iter()
                 .filter(|name| built.join(*name).is_dir())
                 .map(|name| json!({"harness":name,"path":built.join(name).to_string_lossy()}))

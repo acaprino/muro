@@ -12,8 +12,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// The harness kinds the factory builds an adapter for.
-pub const HARNESSES: [&str; 5] = ["claude-code", "codex", "opencode", "pi", "hermes"];
+/// The harness kinds the factory builds an adapter for: the registry's list.
+pub use muro_registry::HARNESSES;
 
 /// Where the factory unpacks each project file once, named by the file's digest. Inside the data
 /// directory, so a portable Muro keeps it with its data.

@@ -290,7 +290,6 @@ fn checkout_in(
     let selected = plugin_source(&source, str_field(plugin, "source")?).context(ProjectSource)?;
     Ok((selected, revision, reference))
 }
-const HARNESSES: [&str; 5] = ["claude-code", "codex", "opencode", "pi", "hermes"];
 /// What a source holds for one harness.
 enum Found {
     /// The plugin's folder, and the marketplace entry that lists it.
@@ -349,10 +348,19 @@ fn at_the_root(h: &str, source: &Path) -> Result<Found> {
             Err(_) => Found::None,
         });
     }
-    if native::identity(h, source).is_ok()
-        && (!matches!(h, "opencode" | "pi") || read(&source.join("package.json"))?.get(h).is_some())
-    {
-        return Ok(Found::One(source.to_path_buf(), None));
+    if let Ok((_, version)) = native::identity(h, source) {
+        let declared = match h {
+            "opencode" | "pi" => read(&source.join("package.json"))?.get(h).is_some(),
+            // `plugin.json` is a name many tools use: it is agy's only with a version and something agy loads beside it.
+            "antigravity" => {
+                !version.is_empty()
+                    && ["skills", "rules", "hooks.json", "mcp_config.json"].iter().any(|part| source.join(part).exists())
+            }
+            _ => true,
+        };
+        if declared {
+            return Ok(Found::One(source.to_path_buf(), None));
+        }
     }
     let Some(file) = native::marketplace(h).map(|m| source.join(m)) else {
         return Ok(Found::None);
@@ -622,7 +630,7 @@ pub fn resolve_with_projects(
     }
     let mut offered = vec![];
     let project_digest = archive.as_ref().map(|built| built.digest.as_str());
-    for h in HARNESSES {
+    for h in native::HARNESSES {
         // Each harness is independent: a missing or invalid variant leaves the others available.
         let Ok(Some(build)) = native_distribution(h, source, &revision, project_digest) else { continue };
         offered.push(h);
