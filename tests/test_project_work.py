@@ -218,11 +218,70 @@ def test_a_rebuild_without_ai_says_which_harness_builds_it_adds_and_records_what
     old = tmp_path / "old.mp"
     project.pack(work, old, release_dir=work / "release")
     work, digest = project.unpack(old, tmp_path / "work2"), project.digest(old)
-    done = project_work.commit(work, old, expect_digest=digest, operation="Rebuild", cost_usd=0.0)
+    done = project_work.commit(work, old, expect_digest=digest, operation="Rebuild", cost_usd=0.0, packaged_inputs=True)
     entry = project.info(old, tmp_path / "cache2")["changelog"].split("\n\n# ")[0]
     assert "- Adds the build for antigravity." in entry
     assert done["run"]["cost_usd"] == 0.0 and done["run"]["budget_usd"] is None
     assert (project.cached(old, tmp_path / "cache3") / "release" / slug / "adapters" / "antigravity" / "INSTALL.md").is_file()
+
+
+def test_packaged_inputs_rebuilds_offline_when_head_upstream_moved_or_is_gone(tmp_path, capsys):
+    """Rebuild uses the project file's own `inputs/<id>/` copies: an upstream `head` pin that moved (even with
+    new unread files outside the selection) or a vanished upstream repo never blocks rebuilding the same package."""
+    import subprocess
+    from muro.release import build_release
+    from test_project_file import make_upstream
+    repo, pinned = make_upstream(tmp_path / "head-repo")
+    pkg = make_package(tmp_path / "pkg-head", repo, pinned)
+    build_release(pkg / "sources.json", pkg, tmp_path / "stage-head")
+    old = tmp_path / "files" / "head.mp"
+    project.pack(pkg, old, release_dir=tmp_path / "stage-head")
+    work, _ = project.unpack(old, tmp_path / "work-old"), project.digest(old)
+    slug = json.loads((work / "sources.json").read_text(encoding="utf-8"))["plugin"]["slug"]
+    shutil.rmtree(work / "release" / slug / "adapters" / "antigravity")
+    project.pack(work, old, release_dir=work / "release")
+    # Advance upstream HEAD with a new unread file outside the selection (like charles-skills adding a new skill).
+    extra = repo / "skills" / "new-drop" / "SKILL.md"
+    extra.parent.mkdir(parents=True, exist_ok=True)
+    extra.write_text("# New unread skill\n", encoding="utf-8")
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "add unread drop"], check=True, env=env)
+    work2, digest2 = project.unpack(old, tmp_path / "work-offline"), project.digest(old)
+    # Without --packaged-inputs, the live build refuses the moved head pin.
+    with pytest.raises(ValueError, match="does not match local HEAD"):
+        project_work.commit(work2, old, expect_digest=digest2, operation="Rebuild")
+    # Even if the upstream repo is completely unreachable, --packaged-inputs rebuilds offline from inputs/.
+    repo.rename(tmp_path / "head-repo-gone")
+    assert main(["project", "commit", str(work2), "--out", str(old), "--expect-digest", digest2,
+                 "--operation", "Rebuild", "--packaged-inputs"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["version"] == "0.1.1"
+    unpacked = project.cached(old, tmp_path / "cache-offline")
+    assert (unpacked / "release" / slug / "adapters" / "antigravity" / "INSTALL.md").is_file()
+    assert (unpacked / "release" / slug / "NOTICE.md").is_file()
+    project.verify(old, tmp_path / "cache-verify")
+
+
+def test_packaged_inputs_refuses_new_projects_and_changed_sources(tmp_path, mp):
+    work, digest = checkout(mp, tmp_path)
+    with pytest.raises(ValueError, match="existing project"):
+        project_work.commit(work, tmp_path / "new.mp", create=True, operation="New",
+                            slug=SLUG, name="Tester", author="me", packaged_inputs=True)
+    manifest = json.loads((work / "sources.json").read_text(encoding="utf-8"))
+    manifest["sources"][0]["commit"] = "0" * 40
+    (work / "sources.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="changed its pin, selection, license or omissions"):
+        project_work.commit(work, mp, expect_digest=digest, operation="Rebuild", packaged_inputs=True)
+    manifest = json.loads((work / "sources.json").read_text(encoding="utf-8"))
+    manifest["sources"][0]["commit"] = json.loads(
+        (project.cached(mp, tmp_path / "c") / "sources.json").read_text(encoding="utf-8")
+    )["sources"][0]["commit"]
+    manifest["sources"][0]["omissions"] = [{"paths": ["other.md"], "reason": "not needed"}]
+    (work / "sources.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="changed its pin, selection, license or omissions"):
+        project_work.commit(work, mp, expect_digest=digest, operation="Rebuild", packaged_inputs=True)
 
 
 def test_commit_refuses_a_file_that_changed_since_the_checkout(tmp_path, mp):

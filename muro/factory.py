@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from .coverage import source_coverage
-from .sources import _covers, file_sizes, inspect_source, read_blobs, source_repository, tree_entries
+from .sources import (_covers, file_sizes, inspect_source, packaged_files, read_blobs, source_repository,
+                      tree_entries)
 from .custom_instructions import collect as collect_custom, context as custom_context, snapshot as snapshot_custom
 
 
@@ -173,16 +174,30 @@ def unpackaged_reference_errors(capabilities: list, source_id: str, unpackaged: 
             for cap in capabilities for relative in unpackaged if f"scripts/{source_id}/{relative}" in cap.body]
 
 
-def copy_source_helpers(src: dict[str, Any], project_root: Path, dist: Path) -> list[str]:
+def _selected_packaged(input_dir: Path, patterns: list[str]) -> dict[str, bytes]:
+    """Selected regular files from a packaged `inputs/<id>/` copy, without Git or the network."""
+    entries = packaged_files(input_dir)
+    names: dict[str, None] = {}
+    for pattern in patterns:
+        names.update(dict.fromkeys(name for name in entries if _covers(name, pattern)))
+    return {name: entries[name].read_bytes() for name in names}
+
+
+def copy_source_helpers(src: dict[str, Any], project_root: Path, dist: Path,
+                        *, packaged_dir: Path | None = None) -> list[str]:
     """Preserve helper imports and resource layout under the source namespace.
 
     Files matched by the source's `intake_only_paths` are evidence the intake AI read and that the
     generated plugin does not need at run time: they stay out of the package. Returns their packaged-style names.
+    When `packaged_dir` is given (`inputs/<id>/` from an existing `.mp`), files are read from it offline.
     """
     import posixpath
     import re
-    with source_repository(src, project_root) as repo:
-        selected = _selected(repo, src["commit"], src["selected_paths"])
+    if packaged_dir is not None:
+        selected = _selected_packaged(packaged_dir, src["selected_paths"])
+    else:
+        with source_repository(src, project_root) as repo:
+            selected = _selected(repo, src["commit"], src["selected_paths"])
     intake_only = src.get("intake_only_paths", [])
     evidence = [name for name in selected
                 if any(_covers(name, pattern) for pattern in intake_only)]

@@ -324,7 +324,7 @@ def _run_project_write(args: argparse.Namespace) -> int:
                                         step=args.step, operation=args.operation, summary=summary,
                                         engine=args.engine, budget_usd=args.budget, cost_usd=args.cost,
                                         slug=args.slug, name=args.name,
-                                        author=args.author))
+                                        author=args.author, packaged_inputs=args.packaged_inputs))
     except (KeyError, TypeError, AttributeError) as e:      # a package the AI wrote in a shape the build cannot read
         raise ValueError(f"the package cannot be built: {type(e).__name__}: {e}") from None
     return 0
@@ -720,6 +720,8 @@ def _modern_main(argv: list[str]) -> int:
     p.add_argument("--engine", help="The agent that ran it, for the history")
     p.add_argument("--budget", type=float, help="Its budget in USD, for the history")
     p.add_argument("--cost", type=float, help="What the run spent in USD, as the agent reported it, for the history")
+    p.add_argument("--packaged-inputs", action="store_true",
+                   help="Rebuild unchanged inputs offline from the existing project file's own inputs/ copies")
     for option, what in (("--slug", "plugin id"), ("--name", "name"), ("--author", "author")):
         p.add_argument(option, help=f"With --create: the {what} the project was started with, which it must still have")
     p = project_sub.add_parser("release", help="Put a project's file into its repository with your own Git, as "

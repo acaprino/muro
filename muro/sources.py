@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .core import BINARY_EXTS, COMMIT_PATTERN, SLUG_PATTERN, parse_capability
 from .coverage import source_coverage
@@ -422,16 +422,10 @@ def license_files(src: dict[str, Any]) -> tuple[str, str]:
     return license_path, "NOTICE" if str(scope) == "." else str(scope / "NOTICE")
 
 
-def inspect_source(src: dict[str, Any], base_dir: Path, *, coverage: bool = False) -> tuple[bytes, bytes | None]:
-    """Validate the pinned snapshot and return its actual LICENSE and optional NOTICE.
-
-    With `coverage`, also refuse a selection that leaves out, unexplained, a file its own
-    files name (ADR-0026). The source check and the build ask for it; preparing an intake
-    does not, because the workbench is where the intake AI learns what is missing.
-    """
+def _check_source_paths(src: dict[str, Any]) -> tuple[list[str], list[str], list[str], list[str], str, str, PurePosixPath, bool, str]:
+    """Validate path and pattern fields of `src` before opening a repository or packaged copy."""
     if not isinstance(src.get("id"), str) or not SLUG_PATTERN.fullmatch(src["id"]):
         raise ValueError("source id must be kebab-case")
-    commit = src.get("commit", "")
     selected = src.get("selected_paths")
     excluded = src.get("excluded_paths", [])
     if not isinstance(selected, list) or not selected or not isinstance(excluded, list):
@@ -449,71 +443,139 @@ def inspect_source(src: dict[str, Any], base_dir: Path, *, coverage: bool = Fals
     scope = PurePosixPath(license_path).parent
     rooted = str(scope) == "."
     license_label = "root LICENSE" if license_path == "LICENSE" else f"license_path {license_path}"
+    return selected, excluded, intake_only, media, license_path, notice_path, scope, rooted, license_label
+
+
+def _inspect_tree(src: dict[str, Any], entries: dict[str, str],
+                  read_one: Callable[[str], bytes],
+                  read_many: Callable[[list[str]], dict[str, bytes]],
+                  *, sizes: dict[str, int] | None = None, coverage: bool = False) -> tuple[bytes, bytes | None]:
+    """Validate a source's tree (from Git or from a packaged `inputs/<id>/` copy) and return `(LICENSE, NOTICE)`."""
+    selected, excluded, intake_only, media, license_path, notice_path, scope, rooted, license_label = _check_source_paths(src)
+    if license_path not in entries:
+        raise ValueError(f"{license_label} missing at pinned commit")
+    if entries[license_path] != "100644" and entries[license_path] != "100755":
+        raise ValueError(f"{license_label} is not a regular file")
+    license_bytes = read_one(license_path)
+    section = license_section(src)
+    checked_bytes = _extract_license_section(license_bytes, section) if section else license_bytes
+    if not _license_matches(checked_bytes, src.get("license", "")):
+        raise ValueError("LICENSE does not match the complete approved MIT/Apache-2.0 template"
+                         + ("" if rooted else f" (license_path {license_path})"))
+    declared_media: dict[str, bool] = {}
+    for pattern in selected:
+        matches = [name for name in entries if _covers(name, pattern)]
+        if not matches:
+            raise ValueError(f"selected path/glob matched no files: {pattern}")
+        for name in matches:
+            if name in declared_media:
+                continue
+            if entries[name] not in ("100644", "100755"):
+                raise ValueError(f"selected path is not a regular file: {name}")
+            declared_media[name] = any(_covers(name, pattern) for pattern in media)
+            if PurePosixPath(name).suffix.lower() in BINARY_EXTS and not declared_media[name]:
+                raise ValueError(f"selected path is binary media not declared in media_paths: {name}")
+            if any(_matches(name, pattern) for pattern in excluded):
+                raise ValueError(f"selected path matches excluded_paths: {name}")
+            parents = PurePosixPath(name).parents
+            if not rooted and scope not in parents:
+                raise ValueError(f"selected path is outside the folder covered by license_path: {name}")
+            # A license deeper than the verified one needs separate rights
+            # review; no silent inheritance. Declaring it is that review.
+            deeper = [parent for parent in parents if parent != scope and (rooted or scope in parent.parents)]
+            if any(str(parent / licence) in entries for parent in deeper for licence in _LICENSE_NAMES):
+                raise ValueError(f"nested LICENSE requires review for selected path: {name}")
+    blobs = read_many(list(declared_media))
+    for name, data in blobs.items():
+        try:
+            content = data.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            if declared_media[name]:
+                blobs[name] = b""      # no text in it: no SPDX header to read, no path it could name
+                continue
+            raise ValueError(f"selected path is not UTF-8 text (binary media is declared in media_paths): {name}") from exc
+        headers = re.findall(r"SPDX-License-Identifier:\s*([^\r\n*<>]+)", content, re.I)
+        # An HTML comment closes with "-->": the "--" is not part of the identifier.
+        if any(header.strip().rstrip("-").strip() != src["license"] for header in headers):
+            raise ValueError(f"selected path has a conflicting SPDX license: {name}")
+    for pattern in intake_only:
+        if not any(_covers(name, pattern) for name in blobs):
+            raise ValueError(f"intake_only_paths matched no selected file: {pattern}")
+    for pattern in media:
+        if not any(_covers(name, pattern) for name in blobs):
+            raise ValueError(f"media_paths matched no selected file: {pattern}")
+    for declared in notice_paths(src):
+        if declared not in blobs:
+            raise ValueError(f"notice_paths entry is not a selected file: {declared}")
+        if any(_covers(declared, pattern) for pattern in intake_only):
+            raise ValueError(f"notice_paths entry is read at intake only and would not ship: {declared}")
+    problem = _coverage_errors(src, blobs, sizes or {}) if coverage else None
+    if problem:
+        raise ValueError(problem)
+    notice = read_one(notice_path) if notice_path in entries else None
+    return license_bytes, notice
+
+
+def inspect_source(src: dict[str, Any], base_dir: Path, *, coverage: bool = False) -> tuple[bytes, bytes | None]:
+    """Validate the pinned snapshot and return its actual LICENSE and optional NOTICE.
+
+    With `coverage`, also refuse a selection that leaves out, unexplained, a file its own
+    files name (ADR-0026). The source check and the build ask for it; preparing an intake
+    does not, because the workbench is where the intake AI learns what is missing.
+    """
+    _check_source_paths(src)
+    commit = src.get("commit", "")
     with source_repository(src, base_dir) as repo:
         tree = tree_entries(repo, commit)
         entries = {name: mode for name, (mode, _size) in tree.items()}
-        if license_path not in entries:
-            raise ValueError(f"{license_label} missing at pinned commit")
-        if entries[license_path] != "100644" and entries[license_path] != "100755":
-            raise ValueError(f"{license_label} is not a regular file")
-        license_bytes = _blob(repo, commit, license_path)
-        section = license_section(src)
-        checked_bytes = _extract_license_section(license_bytes, section) if section else license_bytes
-        if not _license_matches(checked_bytes, src.get("license", "")):
-            raise ValueError("LICENSE does not match the complete approved MIT/Apache-2.0 template"
-                             + ("" if rooted else f" (license_path {license_path})"))
-        declared_media: dict[str, bool] = {}
-        for pattern in selected:
-            matches = [name for name in entries if _covers(name, pattern)]
-            if not matches:
-                raise ValueError(f"selected path/glob matched no files: {pattern}")
-            for name in matches:
-                if name in declared_media:
-                    continue
-                if entries[name] not in ("100644", "100755"):
-                    raise ValueError(f"selected path is not a regular file: {name}")
-                declared_media[name] = any(_covers(name, pattern) for pattern in media)
-                if PurePosixPath(name).suffix.lower() in BINARY_EXTS and not declared_media[name]:
-                    raise ValueError(f"selected path is binary media not declared in media_paths: {name}")
-                if any(_matches(name, pattern) for pattern in excluded):
-                    raise ValueError(f"selected path matches excluded_paths: {name}")
-                parents = PurePosixPath(name).parents
-                if not rooted and scope not in parents:
-                    raise ValueError(f"selected path is outside the folder covered by license_path: {name}")
-                # A license deeper than the verified one needs separate rights
-                # review; no silent inheritance. Declaring it is that review.
-                deeper = [parent for parent in parents if parent != scope and (rooted or scope in parent.parents)]
-                if any(str(parent / licence) in entries for parent in deeper for licence in _LICENSE_NAMES):
-                    raise ValueError(f"nested LICENSE requires review for selected path: {name}")
-        blobs = read_blobs(repo, commit, list(declared_media))
-        for name, data in blobs.items():
-            try:
-                content = data.decode("utf-8-sig")
-            except UnicodeDecodeError as exc:
-                if declared_media[name]:
-                    blobs[name] = b""      # no text in it: no SPDX header to read, no path it could name
-                    continue
-                raise ValueError(f"selected path is not UTF-8 text (binary media is declared in media_paths): {name}") from exc
-            headers = re.findall(r"SPDX-License-Identifier:\s*([^\r\n*<>]+)", content, re.I)
-            # An HTML comment closes with "-->": the "--" is not part of the identifier.
-            if any(header.strip().rstrip("-").strip() != src["license"] for header in headers):
-                raise ValueError(f"selected path has a conflicting SPDX license: {name}")
-        for pattern in intake_only:
-            if not any(_covers(name, pattern) for name in blobs):
-                raise ValueError(f"intake_only_paths matched no selected file: {pattern}")
-        for pattern in media:
-            if not any(_covers(name, pattern) for name in blobs):
-                raise ValueError(f"media_paths matched no selected file: {pattern}")
-        for declared in notice_paths(src):
-            if declared not in blobs:
-                raise ValueError(f"notice_paths entry is not a selected file: {declared}")
-            if any(_covers(declared, pattern) for pattern in intake_only):
-                raise ValueError(f"notice_paths entry is read at intake only and would not ship: {declared}")
-        problem = _coverage_errors(src, blobs, file_sizes(tree)) if coverage else None
-        if problem:
-            raise ValueError(problem)
-        notice = _blob(repo, commit, notice_path) if notice_path in entries else None
-        return license_bytes, notice
+        return _inspect_tree(
+            src,
+            entries,
+            lambda path: _blob(repo, commit, path),
+            lambda names: read_blobs(repo, commit, names),
+            sizes=file_sizes(tree),
+            coverage=coverage,
+        )
+
+
+def packaged_files(input_dir: Path) -> dict[str, Path]:
+    """Every regular file under a packaged `inputs/<id>/` directory, refusing symlinks."""
+    input_dir = Path(input_dir)
+    if not input_dir.is_dir() or input_dir.is_symlink():
+        raise ValueError(f"packaged input directory is missing: {input_dir}")
+    files: dict[str, Path] = {}
+    for current, dirs, names in os.walk(input_dir, followlinks=False):
+        root = Path(current)
+        for name in sorted(dirs):
+            if (root / name).is_symlink():
+                raise ValueError(f"packaged input contains a symlink: {(root / name).relative_to(input_dir).as_posix()}")
+        dirs.sort()
+        for name in sorted(names):
+            path = root / name
+            rel = path.relative_to(input_dir).as_posix()
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"packaged input is not a regular file: {rel}")
+            files[rel] = path
+    return files
+
+
+def inspect_packaged_source(src: dict[str, Any], input_dir: Path) -> tuple[bytes, bytes | None]:
+    """Validate a source's packaged `inputs/<id>/` copy offline and return its LICENSE and optional NOTICE.
+
+    Used when rebuilding an unchanged project from its own `.mp` copies: every license, SPDX,
+    media, excluded, intake-only and notice check still runs on the packaged files, without
+    contacting the upstream repository or re-checking unselected upstream files (ADR-0040).
+    """
+    _validate_source_shape(src)
+    files = packaged_files(input_dir)
+    entries = {name: "100644" for name in files}
+    return _inspect_tree(
+        src,
+        entries,
+        lambda path: files[path].read_bytes(),
+        lambda names: {name: files[name].read_bytes() for name in names},
+        coverage=False,
+    )
 
 
 def _validate_source_shape(src: dict[str, Any]) -> None:

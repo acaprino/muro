@@ -778,7 +778,12 @@ fn a_move_pin_refuses_a_frozen_input_and_one_named_twice() {
 fn a_rebuild_runs_no_ai_needs_no_agent_and_is_saved_with_its_own_words() {
     let home = Home::new();                         // no stand-in agent, and the agent of Settings does not matter
     home.settings(|all| all["ai"]["harness"] = json!("codex"));
-    let file = checked(&home, json!([row("alpha","head","behind")]), json!({"alpha":{"status":"moved"}}));
+    // Even when a head-pinned input is behind upstream with new unread files, Rebuild builds offline from packaged inputs.
+    let file = checked(
+        &home,
+        json!([row("alpha","head","behind")]),
+        json!({"alpha":{"status":"needs-ai","reasons":["new files outside the selection, not read yet: skills/new/SKILL.md"]}}),
+    );
     let started = home.call("rebuild_project", json!({"id":"demo","digest":digest(&file)})).unwrap();
     assert_eq!(started["operation"], "rebuild");
     assert!(started["budget_usd"].is_null());
@@ -788,8 +793,12 @@ fn a_rebuild_runs_no_ai_needs_no_agent_and_is_saved_with_its_own_words() {
     let held: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(held["committed"]["step"], "patch");
     let summary = held["committed"]["summary"].as_str().unwrap();
-    assert!(summary.starts_with("Rebuilt by Muro") && summary.contains("after moving alpha"), "{summary}");
+    assert!(summary.starts_with("Rebuilt by Muro") && summary.ends_with("without an AI run: the package is the same, built again."), "{summary}");
     assert!(!job_dir(&home, &ended).join("agent.json").exists());
+    assert!(!calls(&home.factory).iter().any(|args| matches!(args.first().map(String::as_str), Some("baseline" | "repin"))),
+        "rebuild builds from the file's packaged inputs without checking upstreams");
+    let commit = commits(&home).pop().unwrap();
+    assert!(commit.contains(&"--packaged-inputs".to_owned()), "{commit:?}");
 }
 
 #[test]
