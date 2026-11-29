@@ -49,9 +49,14 @@ their folder.
 | `node apps/desktop/tests/browser-*.mjs`, each of the nine files | all passed, on Chromium (`executablePath` of the session's browser, a local change not committed): CI runs them on Edge |
 | `node apps/desktop/tests/shots.mjs` | PASS: 168 photographs, none overflowing, with two new screens (`project-rebuild`, `project-move-pin`); looked at in both schemes at 1440, 860 and 620 px: the run card's "Now" line, the notice of missing builds with Rebuild, the Rebuild question, the line at the foot that says which actions cost nothing |
 
+## CI
+
+The `Tests` workflow on the push of 4e89bfe to develop, run 46290123225 (Windows runner, every Python test, the
+Rust tests, the desktop job with `sigrid-check`, `imago-check`, the browser tests on Edge and the screenshots):
+success, 2026-11-29 17:32 to 17:51 UTC.
+
 ## Not executed
 
-- The Tests workflow on GitHub (it runs on the push of this branch).
 - A real Claude Code run with `--output-format stream-json --verbose` driven by the desktop (the stand-in agent prints
   the same events; the simulator already runs Claude Code that way).
 - A rebuild of the real package through the desktop: it still needs its changed `head` input moved by an AI run.
