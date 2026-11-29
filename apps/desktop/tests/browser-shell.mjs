@@ -222,8 +222,13 @@ await test('Settings lists the models the coding agent itself says it has, saves
   const model = content(page).getByRole('combobox', { name: 'Agent model' });
   await content(page).getByText('None is chosen: Claude Code picks one by itself, and not always the same.').waitFor();
   assert.deepEqual((await app.calls()).filter(c => c.action === 'models').map(c => c.payload), [{ harness: 'claude-code' }], 'asked once');
-  await model.click();
-  assert.deepEqual(await texts(page.getByRole('option')), ['Not chosen', 'Default (recommended)', 'Sonnet 5.5']);
+  /** The list of models, opened: its last option is drawn before the list is read. */
+  const listed = async last => {
+    await model.click();
+    await page.getByRole('option', { name: last }).waitFor();
+    return texts(page.locator('[data-slot="select-content"]').filter({ hasText: 'Not chosen' }).getByRole('option'));
+  };
+  assert.deepEqual(await listed('Sonnet 5.5'), ['Not chosen', 'Default (recommended)', 'Sonnet 5.5']);
   await page.getByRole('option', { name: 'Sonnet 5.5' }).click();
   await content(page).getByText('Most efficient for simpler tasks').waitFor();
   const saved = async () => (await app.calls()).filter(c => c.action === 'settings').map(c => c.payload.settings.ai);
@@ -231,8 +236,7 @@ await test('Settings lists the models the coding agent itself says it has, saves
   await content(page).getByRole('combobox', { name: 'Coding agent' }).click();
   await page.getByRole('option', { name: 'Codex' }).click();
   await content(page).getByText('None is chosen: Codex picks one by itself, and not always the same.').waitFor();
-  await model.click();
-  assert.deepEqual(await texts(page.getByRole('option')), ['Not chosen', 'GPT-6.2-Sol']);
+  assert.deepEqual(await listed('GPT-6.2-Sol'), ['Not chosen', 'GPT-6.2-Sol']);
 });
 
 await test('an agent that does not list its models says why, can be asked again, and a name can be typed meanwhile', 'default', {}, async app => {

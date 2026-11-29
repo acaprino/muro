@@ -59,8 +59,30 @@ No session folder of these runs was left under `~/.claude/projects/`.
 - `node --experimental-strip-types --test apps/desktop/tests/*.test.ts`: 210 passed.
 - `npx --no sigrid-check apps/desktop/src`: 0 errors. `npx --no imago-check`: no findings.
 
+## Tests run 46257906004 (a0874aa, develop)
+
+`tests` and `program` passed; in `desktop` the Rust tests, the unit tests, `tsc`, the build, Sigrid's and Imago's rules
+and the photographs passed. One browser test failed, the new "Settings lists the models…" of `browser-shell.mjs`: it read
+the list without waiting for it to open, as the other tests do. The test was changed; the page was not. The photographs
+of Settings (both schemes, 620 to 1440) and of the list that cannot be read were looked at.
+
+## The changed runtime, run
+
+`muroctl.exe` of that run's `muro-desktop` artifact, on a scratch data folder with a copy of this machine's registry
+(saved by 0.11.10, with no `harness_model`: it reads as empty), one request at a time:
+
+| Request | Result |
+|---|---|
+| `models claude-code` | 14 models, 2.5 s |
+| `models codex` | 10 models, 1.8 s |
+| `models hermes` | "The AI harness must be claude-code or codex" |
+| `simulate`, the owner's request, `harness_model` `not-a-model` | "Claude Code stopped on not-a-model: There's an issue with the selected model (not-a-model)…", then `exit code: 1` and the stderr |
+| the same, `sonnet` | `valid: true`, four steps, on `claude-sonnet-5-5`, 0.162 USD, 17.8 s |
+| the same, `opus` | `valid: true`, eight steps, on `claude-opus-5-5`, 0.319 USD, 18.0 s |
+| `settings` with `harness` `codex` alone | `harness_model` empty again |
+
 ## Not executed
 
-- The Rust of this change (compiled, linted and tested on GitHub Actions only), `tsc`, the browser tests and the
-  photographs: they wait for the Tests run of the pushed branch.
-- No simulation through the changed runtime, no Codex simulation, and no real intake, update or harmonization.
+- No Codex simulation, and no real intake, update or harmonization with a chosen model: their arguments are checked by
+  the Rust tests with a stand-in agent.
+- The browser test as changed waits for the Tests run of its own commit.
