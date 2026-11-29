@@ -2562,3 +2562,49 @@ fn an_antigravity_plugin_named_like_a_folder_is_not_uninstalled() {
     assert!(error.contains("Invalid native plugin selector"), "{error}");
     assert!(folder.join("plugin.json").is_file());
 }
+
+// agy makes a plugin's name a folder, and Windows compares folder names without case: installing `demo` replaced a
+// hand-installed `Demo` (probed, agy 1.5.20).
+#[test]
+fn antigravity_never_replaces_a_copy_whose_name_differs_only_in_case() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    let theirs = config.join("plugins").join("Demo");
+    adapter_at(&theirs, "Demo", "9.0.0");
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "{plan}");
+    assert!(plan["blockers"][0].as_str().unwrap().contains("already belongs to another plugin"), "{plan}");
+    assert!(fs::read_to_string(theirs.join("plugin.json")).unwrap().contains("9.0.0"));
+}
+
+// The old name is the same folder as the new one: uninstalling it would remove what was just installed.
+#[test]
+fn an_antigravity_name_that_changes_only_in_case_is_not_uninstalled_after_the_update() {
+    let (_t, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    apply_planned(&root, &["install"]);
+    adapter_at(&adapter, "Demo", "2.0.0");
+    antigravity_plugin(&root, &adapter, "2.0.0");
+    apply_planned(&root, &["update"]);
+    let manifest = fs::read_to_string(config.join("plugins").join("Demo").join("plugin.json")).unwrap();
+    assert!(manifest.contains("2.0.0"), "{manifest}");
+    nothing_planned(&root);
+}
+
+#[test]
+fn listed_plugins_whose_antigravity_names_differ_only_in_case_are_both_held_back() {
+    let (temp, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    let other = temp.path().join("other");
+    adapter_at(&other, "DEMO", "1.0.0");
+    request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{"id":"other","name":"Other","source":other,
+        "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+        "distributions":[{"harness":"antigravity","path":other,"version":"1.0.0"}]}}))
+    .unwrap();
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "{plan}");
+    assert_eq!(plan["blocked"].as_array().unwrap().len(), 2, "{plan}");
+}

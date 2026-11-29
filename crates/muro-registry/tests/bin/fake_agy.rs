@@ -9,6 +9,10 @@
 //! another install; uninstall succeeds whether or not the plugin is there; a folder that is no plugin is
 //! refused with exit code 1; and an `import_manifest.json` that is not JSON makes the list fail. The names
 //! turned off are the lines of `config/disabled.txt`.
+//!
+//! One difference: agy names a plugin by its folder (a hand-made folder lists under the folder's name, agy
+//! 1.5.20), while this stand-in lists the manifest's name, so that a name that is no folder name can be tried.
+//! The two agree for every plugin agy installs itself.
 use serde_json::{Value, json};
 use std::{
     env, fs,
