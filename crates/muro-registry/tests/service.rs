@@ -2335,3 +2335,103 @@ fn a_reinstall_of_one_plugin_with_no_harness_named_plans_that_plugin_alone() {
     assert_eq!((&ops[0]["plugin_id"], &ops[0]["kind"]), (&json!("example"), &json!("reinstall")));
     assert!(request(&root, "plan", json!({"plugin_id":"example"})).is_err(), "an install still names its harness");
 }
+
+// Antigravity (ADR-0039): the target is the `.gemini/config` folder of a user folder, and agy itself lists, installs
+// and uninstalls. The executable is the stand-in of tests/bin/fake_agy.rs, which behaves as agy 1.5.19 was seen to.
+fn antigravity_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("registry");
+    let config = temp.path().join("home").join(".gemini").join("config");
+    let adapter = temp.path().join("adapter");
+    fs::create_dir_all(&config).unwrap();
+    adapter_at(&adapter, "demo", "1.0.0");
+    (temp, root, config, adapter)
+}
+
+fn adapter_at(folder: &Path, name: &str, version: &str) {
+    fs::create_dir_all(folder.join("skills").join("demo")).unwrap();
+    fs::write(folder.join("plugin.json"), json!({"name":name,"version":version}).to_string()).unwrap();
+    fs::write(
+        folder.join("skills").join("demo").join("SKILL.md"),
+        format!("---
+name: demo
+description: demo
+---
+{name} {version}
+"),
+    )
+    .unwrap();
+}
+
+fn revision_of(root: &Path) -> Value {
+    request(root, "registry", json!({})).unwrap()["revision"].clone()
+}
+
+fn antigravity_target(root: &Path, config: &Path, exclusive: bool) {
+    request(root, "save_target", json!({"revision":revision_of(root),"target":{"id":"agy","harness":"antigravity",
+        "name":"Antigravity CLI","root":config,"executable":env!("CARGO_BIN_EXE_fake-agy"),"exclusive":exclusive,"enabled":true}})).unwrap();
+}
+
+#[test]
+fn an_antigravity_target_is_the_config_folder_of_a_user_folder() {
+    let (temp, root, config, _) = antigravity_fixture();
+    let words = "For Antigravity, choose the .gemini/config folder of a user folder: agy keeps its plugins there";
+    let elsewhere = temp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let gemini = config.parent().unwrap();
+    for wrong in [gemini.parent().unwrap(), gemini, elsewhere.as_path()] {
+        let error = request(&root, "save_target", json!({"revision":revision_of(&root),"target":{"id":"agy",
+            "harness":"antigravity","name":"Antigravity CLI","root":wrong,"executable":env!("CARGO_BIN_EXE_fake-agy"),
+            "exclusive":false,"enabled":true}}))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains(words), "{}: {error}", wrong.display());
+    }
+    antigravity_target(&root, &config, false);
+    assert_eq!(request(&root, "registry", json!({})).unwrap()["targets"][0]["harness"], "antigravity");
+}
+
+#[test]
+fn antigravity_lists_what_agy_lists_and_a_snapshot_does_not_run_it() {
+    let (_t, root, config, _) = antigravity_fixture();
+    for (name, manifest) in [("theirs", json!({"name":"theirs"})), ("off", json!({"name":"off","version":"2.0.0"}))] {
+        let folder = config.join("plugins").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("plugin.json"), manifest.to_string()).unwrap();
+    }
+    fs::write(config.join("disabled.txt"), "off
+").unwrap();
+    antigravity_target(&root, &config, false);
+    let unread = snapshot(&root);
+    assert_eq!((&unread["inventory"][0]["complete"], &unread["inventory"][0]["unscanned"]), (&json!(false), &json!(true)), "{unread}");
+    let read = request(&root, "scan", json!({})).unwrap();
+    let inventory = &read["inventory"][0];
+    assert_eq!(inventory["complete"], true, "{read}");
+    let entry = |name: &str| {
+        inventory["plugins"].as_array().unwrap().iter().find(|p| p["id"] == name).unwrap_or_else(|| panic!("{name}: {read}")).clone()
+    };
+    let (theirs, off) = (entry("theirs"), entry("off"));
+    assert_eq!((&theirs["version"], &theirs["enabled"], &theirs["plugin_name"]), (&json!(""), &json!(true), &json!("theirs")));
+    assert_eq!((&off["version"], &off["enabled"]), (&json!("2.0.0"), &json!(false)));
+    for (found, name) in [(&theirs, "theirs"), (&off, "off")] {
+        assert_eq!(found["managed"], false);
+        assert_eq!(
+            Path::new(found["path"].as_str().unwrap()).canonicalize().unwrap(),
+            config.join("plugins").join(name).canonicalize().unwrap()
+        );
+    }
+}
+
+#[test]
+fn antigravity_that_cannot_read_its_manifest_is_not_an_empty_harness() {
+    let (_t, root, config, _) = antigravity_fixture();
+    let theirs = config.join("plugins").join("theirs");
+    fs::create_dir_all(&theirs).unwrap();
+    fs::write(theirs.join("plugin.json"), r#"{"name":"theirs"}"#).unwrap();
+    fs::write(config.join("import_manifest.json"), "{broken").unwrap();
+    antigravity_target(&root, &config, true);
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "{plan}");
+    assert!(plan["blockers"][0].as_str().unwrap().contains("error reading manifest"), "{plan}");
+    assert!(theirs.join("plugin.json").is_file());
+}
