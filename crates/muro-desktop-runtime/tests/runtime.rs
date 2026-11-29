@@ -17,7 +17,7 @@ use std::{
 #[test]
 fn discovery_uses_all_mukade_entries_without_inventing_plugin_roots() {
     let entries = discovery::catalog();
-    assert_eq!(entries.len(), 6);
+    assert_eq!(entries.len(), 7);
     assert!(entries.iter().any(|e| e["harness"] == "claude-code"));
     assert!(
         entries
@@ -36,6 +36,11 @@ fn discovery_uses_all_mukade_entries_without_inventing_plugin_roots() {
     }
     let deepseek = entries.iter().find(|e| e["harness"] == "deepseek").unwrap();
     assert!(deepseek["config_root"].is_null());
+    // Antigravity is a harness Muro manages, and its folder is the one a target must be (`.gemini/config`).
+    let antigravity = entries.iter().find(|e| e["harness"] == "antigravity").unwrap();
+    assert_eq!(antigravity["supported"], true);
+    let folder = antigravity["config_root"].as_str().unwrap().replace('\\', "/");
+    assert!(folder.ends_with("/.gemini/config"), "{folder}");
 }
 
 #[test]
