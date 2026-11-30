@@ -7,8 +7,10 @@ import shutil
 
 from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, agent_plugins_mcp, antigravity_hooks, antigravity_mcp,
                        claude_code_hooks,
-                       claude_code_mcp, codex_hooks, install_note, mcp_servers, placeholder_launches, session_text)
+                       claude_code_mcp, codex_hooks, install_note, mcp_servers, placeholder_launches, session_text,
+                       vscode_copilot_mcp)
 from .antigravity_adapter import write_antigravity_adapter
+from .vscode_copilot_adapter import write_vscode_copilot_adapter
 from .custom_instructions import DIRECTORY as CUSTOM_DIRECTORY, RECEIPT as CUSTOM_RECEIPT
 from .entries import ENTRIES_FILE, entry_description
 from .claude_adapter import write_claude_policy
@@ -20,7 +22,7 @@ from .native_policy import write_opencode_adapter, write_pi_adapter
 _LAUNCHER = '''from pathlib import Path
 import sys
 package = Path(__file__).resolve().parent
-if not (package / "ROUTER.md").is_file() and package.name in {"claude-code", "codex", "pi", "opencode", "hermes", "antigravity"} and (package.parent.parent / "ROUTER.md").is_file():
+if not (package / "ROUTER.md").is_file() and package.name in {"claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot"} and (package.parent.parent / "ROUTER.md").is_file():
     package = package.parent.parent
 sys.path.insert(0, str(package))
 from muro.runtime import runtime_main
@@ -283,7 +285,15 @@ def _install_steps(host: str, plugin: dict, reviews_hooks: bool) -> str:
                  f"{active} from the next run: there is no further step.")
     elif host == "antigravity":
         steps = (f"```sh\nagy plugin install {here}\n```\n\n"
-                 f"{active} from the next session: there is no further step.")
+                 "Antigravity IDE shares `~/.gemini/config` with `agy`, so plugins installed here are available to "
+                 f"both. {active} from the next session: there is no further step.")
+    elif host == "vscode-copilot":
+        steps = (f"Copy the skill folders from `{here}/skills/` into `~/.copilot/skills/` (user-wide) or "
+                 "`.github/skills/` (workspace). Copy `instructions/*.instructions.md` into VS Code's user `prompts/` "
+                 "folder (`%APPDATA%/Code/User/prompts` on Windows, `~/Library/Application Support/Code/User/prompts` "
+                 "on macOS, `~/.config/Code/User/prompts` on Linux) or `.github/instructions/`. If `mcp.json` is "
+                 "present, merge its `servers` entries into VS Code's user `mcp.json` (replacing `<path of this "
+                 f"folder>` with the adapter path). {active} from the next Copilot Chat session.")
     elif host == "opencode":
         steps = ("Add this folder to `plugins` in `opencode.json` (`~/.config/opencode/opencode.json`, or the "
                  f"project's own), as a `file:///` URL:\n\n```json\n{{\"plugins\": [\"file:///{here}\"]}}\n```\n\n"
@@ -320,7 +330,7 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
         capabilities = [parse_capability(p) for p in sorted((dist / "capabilities").glob("*.md"))]
     classify_file = dist / "prompts" / "classify.md"
     classify_prompt = classify_file.read_text(encoding="utf-8") if classify_file.is_file() else None
-    for host in ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity"):
+    for host in ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot"):
         root = dist / "adapters" / host
         skill_dir = root / "skills" / plugin["command"]
         skill_dir.mkdir(parents=True)
@@ -450,6 +460,8 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
         elif host == "antigravity":
             write_antigravity_adapter(root, plugin, policy, antigravity_mcp(delivery, plugin["command"]),
                                       antigravity_hooks(delivery, plugin["command"]))
+        elif host == "vscode-copilot":
+            write_vscode_copilot_adapter(root, plugin, policy, vscode_copilot_mcp(delivery, plugin["command"]))
 
 
 def _repository_source(source, adapter: PurePosixPath):

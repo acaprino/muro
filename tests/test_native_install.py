@@ -11,7 +11,7 @@ import json
 
 from muro import build_release
 
-HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity")
+HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot")
 TEXT = "Demo facts: this package verifies the requested test artifact."
 
 
@@ -65,8 +65,9 @@ def test_install_notes_name_the_host_command_and_what_is_active_after_it(portabl
     with_policy(portable_project)
     release = build_release(portable_project / "sources.json", portable_project, tmp_path / "out")
     notes = {host: (release / "adapters" / host / "INSTALL.md").read_text(encoding="utf-8") for host in HOSTS}
-    for host in ("claude-code", "codex", "pi", "opencode", "antigravity"):
+    for host in ("claude-code", "codex", "pi", "opencode", "antigravity", "vscode-copilot"):
         assert "## Install" in notes[host], host
+    assert "~/.copilot/skills/" in notes["vscode-copilot"]
     assert "agy plugin install <path of this folder>" in notes["antigravity"]
     assert "no further step" in notes["antigravity"]
     # The permission advice is the form that was run, and only where the package has a server to allow.

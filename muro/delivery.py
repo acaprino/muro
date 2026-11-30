@@ -25,7 +25,7 @@ HOOK_HOSTS = ("claude-code", "codex", "antigravity")
 # Antigravity's hook events; only the tool events take a matcher (the agy customizations guide, 1.5.19).
 ANTIGRAVITY_EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop")
 ANTIGRAVITY_MATCHED = ("PreToolUse", "PostToolUse")
-KNOWN_HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity")
+KNOWN_HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot")
 SESSION_MATCHER = "startup|resume|clear|compact|fork"
 
 
@@ -140,6 +140,16 @@ def antigravity_mcp(document: dict[str, Any] | None, command: str) -> dict[str, 
     root = f"${{PLUGIN_ROOT}}/skills/{command}"
     servers = {server["name"]: server_launch(server, root) for server in registered_servers(document, "antigravity")}
     return {"mcpServers": servers} if servers else None
+
+
+def vscode_copilot_mcp(document: dict[str, Any] | None, command: str) -> dict[str, Any] | None:
+    """The `mcp.json` of a VS Code Copilot adapter (`servers` key, matching VS Code's User `mcp.json`)."""
+    root = f"<path of this folder>/skills/{command}"
+    servers = {
+        server["name"]: {"type": "stdio", **server_launch(server, root)}
+        for server in registered_servers(document, "vscode-copilot")
+    }
+    return {"servers": servers} if servers else None
 
 
 def _path_errors(label: str, source: str, values: list[str], package_dir: Path) -> list[str]:
@@ -638,6 +648,7 @@ _SERVER_CHANNELS = {
     "pi": "`pi.registerMcpServer` in the package's `extensions/mcp.js`, at every load",
     "opencode": "the package plugin's `mcp.transform`",
     "antigravity": "the plugin's root `mcp_config.json`, with `${PLUGIN_ROOT}` expanded by the host",
+    "vscode-copilot": "`mcp.json` (`servers` key), merged into VS Code's user `mcp.json` or `.vscode/mcp.json`",
     "hermes": ("the portable package in `../hermes-mcp`, a second plugin to install and enable beside this one "
                "(Hermes reads a plugin's servers only from a package whose one manifest is `plugin.json`; accepted by "
                "Hermes's own validator and loader, not run in a live Hermes session)"),
@@ -724,6 +735,7 @@ def install_note(document: dict[str, Any] | None, host: str, command: str, polic
             "antigravity": ("the plugin's `rules/AGENTS.md`, which Antigravity merges into its rules while the plugin is enabled (run live on agy 1.5.19). Its own guide says always-on rules share a 20,000-token budget and a rule over it reaches the model as a path to read instead of its text: with large rules of your own or of other plugins, this policy may arrive that way (not run live)"
                             if len(policy.encode("utf-8")) <= RULES_LIMIT else
                             "a `SessionStart` hook in the plugin's `hooks.json`, whose system message carries the whole text once per conversation; it stayed on the next turn of `agy -c` (run live on agy 1.5.19; subagents and compaction not run). A rule file is cut past 24,000 bytes, so this policy does not go to `rules/AGENTS.md`"),
+            "vscode-copilot": "`instructions/<slug>.instructions.md` (`applyTo: \"**\"`), copied into VS Code's user `prompts/` folder or the workspace's `.github/instructions/` folder",
             "hermes": ("`register_system_prompt_section`, preserving the host's core prompt, when the policy is at most 4,000 characters. Hermes accepts no more in one section (8,000 in all of them) and skips what is over, so a longer policy is never cut: it registers a `pre_llm_call` hook instead, and Hermes appends the whole text to the user message of the first turn and again after a compression removed it. That is the turn's context, not the system prompt. Hermes writes a hook return over `hooks.output_spill.max_chars` (default 10,000) to disk and shows a preview; the policy is sent in pieces of at most 8,000 characters, so keep that setting at 8,000 or more. " if len(policy) > 4000 else "`register_system_prompt_section`, preserving the host's core prompt. ") + "Requires a Hermes version exposing that API; an older host reports an explicit warning instead of claiming activation. After updating a policy, start a new session: a resumed session may retain its persisted system prompt. Not run in a live Hermes conversation",
         }
         declared = session_text(document)

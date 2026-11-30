@@ -7,7 +7,12 @@ use serde_json::{Value, json};
 /// The form of `mukade harnesses --json` read here; `scripts/desktop_tools.py` refuses a Mukade with another.
 const SCHEMA: &str = "mukade.harnesses/1";
 /// Mukade's name and Muro's, where they differ.
-const NAMES: [(&str, &str); 2] = [("claude_code", "claude-code"), ("deepseek_harness", "deepseek")];
+const NAMES: [(&str, &str); 4] = [
+    ("claude_code", "claude-code"),
+    ("deepseek_harness", "deepseek"),
+    ("antigravity_ide", "antigravity-ide"),
+    ("vscode_copilot", "vscode-copilot"),
+];
 
 /// Mukade's name of a harness Muro names.
 pub fn mukade_id(harness: &str) -> &str {
