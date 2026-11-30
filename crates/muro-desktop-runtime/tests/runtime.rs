@@ -61,6 +61,8 @@ fn what_mukade_prints_becomes_muros_records() {
     assert_eq!((&records[3]["harness"], &records[3]["supported"]), (&json!("new_one"), &json!(false)));
     assert_eq!(discovery::mukade_id("claude-code"), "claude_code");
     assert_eq!(discovery::mukade_id("deepseek"), "deepseek_harness");
+    assert_eq!(discovery::mukade_id("antigravity-ide"), "antigravity_ide");
+    assert_eq!(discovery::mukade_id("vscode-copilot"), "vscode_copilot");
     assert_eq!(discovery::mukade_id("pi"), "pi");
 }
 

@@ -181,8 +181,8 @@ export function notBuilt(plugin: Plugin, harness: string): boolean {
   return !!plugin.resolved_project && !plugin.project_source_error && (MURO_HARNESSES as readonly string[]).includes(harness)
     && !plugin.distributions.some(d => d.harness === harness && d.path);
 }
-export const harnessNames:Record<string,string>={'claude-code':'Claude Code',codex:'Codex',opencode:'OpenCode',pi:'Pi',hermes:'Hermes',antigravity:'Antigravity CLI',deepseek:'DeepSeek'};
-export const harnessInitials:Record<string,string>={'claude-code':'CC',codex:'CX',opencode:'OC',pi:'PI',hermes:'HM',antigravity:'AG',deepseek:'DS'};
+export const harnessNames:Record<string,string>={'claude-code':'Claude Code',codex:'Codex',opencode:'OpenCode',pi:'Pi',hermes:'Hermes',antigravity:'Antigravity CLI','antigravity-ide':'Antigravity IDE','vscode-copilot':'VS Code Copilot',deepseek:'DeepSeek'};
+export const harnessInitials:Record<string,string>={'claude-code':'CC',codex:'CX',opencode:'OC',pi:'PI',hermes:'HM',antigravity:'AG','antigravity-ide':'AI','vscode-copilot':'VC',deepseek:'DS'};
 // Readers of data the page did not write (a project file from elsewhere, a service older than the window): a field of the wrong type is left out, never guessed.
 export const obj=(v:unknown):Record<string,unknown>|null=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
 export const text=(v:unknown,fallback=''):string=>typeof v==='string'?v:fallback;
