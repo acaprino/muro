@@ -63,6 +63,8 @@ export interface SyncApi {
   syncPlugin(pluginId: string, targetId: string, shown: CellStatus): Promise<void>;
   resolvingSources: readonly string[];
   resolveAdded(saved: Snapshot, pluginId: string): Promise<Snapshot>;
+  /** Refreshes a single plugin's source (remote release or local .mp file) inline from its table row. */
+  resolveOne(pluginId: string): Promise<void>;
   /** Closes the sheet. Does nothing while it applies: an apply is not left half-way. */
   closeReview(): void;
   /** Applies the plan of the open sheet (`review`). On success the sheet closes, the plan is made again and a notice says what was applied and what was left out. On a failure the sheet stays, with `error`. Never rejects. */
@@ -186,6 +188,30 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
       setResolvingSources(ids => ids.filter(id => id !== pluginId));
     }
   }, [adopt, make]);
+
+  const resolveOne = React.useCallback(async (pluginId: string): Promise<void> => {
+    await attempt(async () => {
+      const plugin = snapshotRef.current?.registry.plugins.find(p => p.id === pluginId);
+      const before = plugin?.upstream_revision;
+      const beforeDigest = plugin?.resolved_project?.digest;
+      const beforeBuilds = JSON.stringify(plugin?.distributions ?? []);
+      setResolvingSources(ids => (ids.includes(pluginId) ? ids : [...ids, pluginId]));
+      try {
+        const showSnapshot = (next: Snapshot) => adopt(next, { replan: false });
+        const resolved = await resolvePlugin(send.current, pluginId, showSnapshot);
+        showSnapshot(resolved);
+        await make(false);
+        const after = resolved.registry.plugins.find(p => p.id === pluginId);
+        const name = after?.name ?? plugin?.name ?? pluginId;
+        const changed = (!!after?.upstream_revision && after.upstream_revision !== before)
+          || (!!after?.resolved_project?.digest && after.resolved_project.digest !== beforeDigest)
+          || JSON.stringify(after?.distributions ?? []) !== beforeBuilds;
+        say.current(changed ? `${name}: updated source detected.` : `${name}: up to date.`);
+      } finally {
+        setResolvingSources(ids => ids.filter(id => id !== pluginId));
+      }
+    });
+  }, [attempt, adopt, make]);
 
   const check = React.useCallback(async (): Promise<void> => {
     await attempt(async () => {
@@ -331,8 +357,8 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
 
   const api = React.useMemo<SyncApi>(() => ({
     plan, planFor: plan?.revision ?? null, review, checking, busy, applying: progress?.plan_id ?? null, progress, errors, error,
-    check, replan, openReview, selectTarget, syncPlugin, resolvingSources, resolveAdded, closeReview, apply, applyAll, adopt,
-  }), [plan, review, checking, busy, progress, errors, error, check, replan, openReview, selectTarget, syncPlugin, resolvingSources, resolveAdded, closeReview, apply, applyAll, adopt]);
+    check, replan, openReview, selectTarget, syncPlugin, resolvingSources, resolveAdded, resolveOne, closeReview, apply, applyAll, adopt,
+  }), [plan, review, checking, busy, progress, errors, error, check, replan, openReview, selectTarget, syncPlugin, resolvingSources, resolveAdded, resolveOne, closeReview, apply, applyAll, adopt]);
   return <SyncContext.Provider value={api}><CheckProgressContext.Provider value={checkProgress}>{children}</CheckProgressContext.Provider></SyncContext.Provider>;
 }
 

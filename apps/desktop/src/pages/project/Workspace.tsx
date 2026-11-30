@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { Button, Cell, Cluster, Column, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Heading, Icon, ScrollArea, Separator, Sheet, SheetContent, SheetHeader, SheetTitle, Spacer, Text, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
 import { Dialog, Empty, Note } from '@acaprino/sigrid/components';
-import { ContentSplit, Inspector, useAppShell } from '@acaprino/sigrid/layout';
+import { ContentSplit, useAppShell } from '@acaprino/sigrid/layout';
 import { GraphCanvas, type GraphCanvasHandle } from '@acaprino/sigrid/graph';
+import { OverlayInspector } from '../../OverlayInspector.tsx';
 import type { ProjectInfo } from '../../types.ts';
 import { harnessNames, text } from '../../model.ts';
 import { PANELS, sameSelected } from '../../state/project.ts';
@@ -19,11 +20,11 @@ import { projectData, releaseOf, targetsOf } from './data.ts';
 import type { ProjectData } from './data.ts';
 import { aboutLine } from './lines.ts';
 import { Details, TITLES, resolve } from './Details.tsx';
-import { ExamplesPanel } from './ExamplesPanel.tsx';
+import { ExamplesPanel, PromptSimulatorBar } from './ExamplesPanel.tsx';
 import { InputsPanel } from './InputsPanel.tsx';
 import { RecordsPanel } from './RecordsPanel.tsx';
 import { RunsPanel } from './RunsPanel.tsx';
-import { ACTIONS_NOTE, NO_RELEASE_REPOSITORY, REBUILD_HINT, busyReason, editBlockedReason, missingBuilds, runningOn } from './write/jobs.ts';
+import { ACTIONS_NOTE, NO_RELEASE_REPOSITORY, REBUILD_HINT, busyReason, editBlockedReason, exporterUpgrade, runningOn } from './write/jobs.ts';
 import { useJobs } from './write/useJobs.tsx';
 import { GatedButton, JobCard } from './write/JobCard.tsx';
 import { AddInputDialog } from './write/AddInputDialog.tsx';
@@ -129,9 +130,10 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
   // An edit by hand waits only for a run of this project.
   const mine = runningOn(jobs.jobs, view.id);
   const editBusy = editBlockedReason(mine);
-  // One run of a project goes at a time, a rebuild included; the harnesses this Muro builds and the file lacks.
+  // One run of a project goes at a time, a rebuild included; detect both missing harness builds and older Muro exporter versions.
   const busy = busyReason(jobs.running);
-  const missing = missingBuilds(info.export_harnesses).map(h => harnessNames[h] ?? h);
+  const upgrade = exporterUpgrade(info);
+  const missing = upgrade.missing.map(h => harnessNames[h] ?? h);
   /** A dialog opens over the workspace; a drawer that holds the panel closes first, so no two modal surfaces are open at once. */
   const show = (next: ProjectDialog) => { setDrawer(false); setDialog(next); };
   const showPin = (input: string, remove: boolean) => { setPin({ input, remove }); show('pin'); };
@@ -161,6 +163,7 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
       </Cluster>
       {data.caps.length ? (
         <>
+          <PromptSimulatorBar data={data} />
           {data.entries.length ? null : <Text as="p" variant="note">No entry groups these capabilities: each stands on its own.</Text>}
           {/* The first view, a change of size and the fit button keep names readable (Sigrid's `minFitZoom`, 0.8 by default: a 14px name at about 11px);
               a graph too large for that starts at its first entry, and the rest is a pan, the map or the find field away. */}
@@ -193,6 +196,7 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
             <Button variant="ghost" size="sm" onClick={() => project.close()}><Icon name="moveLeft" />All projects</Button>
             <Heading size="small" level={1} truncate>{name}</Heading>
             {version ? <Text variant="note">{version}</Text> : null}
+            {upgrade.builtWith ? <Text variant="note">· Muro {upgrade.builtWith}</Text> : null}
             <Text variant="note" truncate>{summary}</Text>
             <Spacer />
             <GatedButton off={editBusy} variant="outline" size="sm" onClick={() => show('details')}>Edit details…</GatedButton>
@@ -206,15 +210,15 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
         </Column>
       </header>
       <Separator decorative />
-      {missing.length ? (
+      {upgrade.needed ? (
         <Column pad="md">
           <Note
             tone="warning"
             announce={false}
-            title={<Text>{`No build for ${missing.join(', ')}`}</Text>}
-            actions={<GatedButton off={busy} variant="outline" size="sm" onClick={() => show('rebuild')}>Rebuild</GatedButton>}
+            title={<Text>{missing.length ? `No build for ${missing.join(', ')}` : `Built with ${upgrade.builtWith ? `Muro ${upgrade.builtWith}` : 'an earlier Muro'}${upgrade.current ? ` (installed: Muro ${upgrade.current})` : ''}`}</Text>}
+            actions={<GatedButton off={busy} variant="outline" size="sm" onClick={() => show('rebuild')}><Icon name="refresh" />Rebuild (no AI)</GatedButton>}
           >
-            <Text as="p">This file was built by an earlier Muro. Rebuild makes the missing builds with this Muro: no AI run, no cost.</Text>
+            <Text as="p">Re-export this project with the installed Muro exporter: no AI run, no cost, and no changes to your harmonized package.</Text>
           </Note>
         </Column>
       ) : null}
@@ -288,13 +292,13 @@ export function ProjectActions({ onInstall, checkingProject }: { onInstall(): vo
         <Spacer />
         <GatedButton off={busy} variant="outline" onClick={() => setDialog('add')}>Add input…</GatedButton>
         <GatedButton off={busy} variant="outline" onClick={() => setDialog('harmonize')}>Harmonize again…</GatedButton>
+        <GatedButton off={noRebuild} variant="outline" title={noRebuild ?? REBUILD_HINT} onClick={() => setDialog('rebuild')}><Icon name="refresh" />Rebuild (no AI)…</GatedButton>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline"><Icon name="more" />More</Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem disabled={noExport !== null} title={noExport ?? undefined} onSelect={() => setDialog('extract')}><Icon name="folderOpen" />Export to folder…</DropdownMenuItem>
-            <DropdownMenuItem disabled={noRebuild !== null} title={noRebuild ?? REBUILD_HINT} onSelect={() => setDialog('rebuild')}><Icon name="refresh" />Rebuild…</DropdownMenuItem>
             <DropdownMenuItem disabled={noRelease !== null} title={noRelease ?? undefined} onSelect={() => setDialog('release')}><Icon name="tag" />Release…</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -304,20 +308,20 @@ export function ProjectActions({ onInstall, checkingProject }: { onInstall(): vo
   );
 }
 
-/** The details of what is selected in the open project, in the window's inspector: docked beside the content from 1000px, a panel over its end under it. */
+/** The details of what is selected in the open project, always floating over the right edge so opening it never shifts or shrinks the decision graph. */
 export function ProjectInspector() {
   const { view, info, select } = useProject();
   const data = React.useMemo(() => (info ? projectData(info) : null), [info]);
   if (!view || !data) return null;
   const selected = view.selected, detail = resolve(selected, data);
   return (
-    <Inspector
+    <OverlayInspector
       title={detail ? TITLES[detail.kind] : 'Details'}
       open={detail !== null}
       // It was closed: what it showed is no longer selected. A press outside it that also chose another thing keeps the new choice.
       onOpenChange={open => { if (!open) select(now => sameSelected(now, selected) ? null : now); }}
     >
       {detail ? <Details shown={detail} data={data} onSelect={select} /> : null}
-    </Inspector>
+    </OverlayInspector>
   );
 }

@@ -1,8 +1,9 @@
 import * as React from 'react';
+import { NARROW, useMedia } from '@acaprino/sigrid';
 import { Badge, Button, Cluster, Column, Count, Icon, RadioGroup, RadioGroupItem, Section, Text } from '@acaprino/sigrid/primitives';
 import { SettingRow } from '@acaprino/sigrid/components';
 import type { InstalledPlugin, Snapshot, Target } from '../../types.ts';
-import { exclusiveMode, filesMissing, listing, removalOf, unlisted } from '../../model.ts';
+import { autoSyncPolicy, exclusiveMode, filesMissing, listing, removalOf, unlisted } from '../../model.ts';
 import { useNotify } from '@acaprino/imago';
 import { useRegistry } from '../../state/registry.tsx';
 import { message, plural } from '../../words.ts';
@@ -61,6 +62,7 @@ export function Unlisted() {
   const { adopt, plan } = useSync();
   const notify = useNotify();
   const { add, adding } = useAddToList();
+  const narrow = useMedia(NARROW);
   const [failure, setFailure] = React.useState<string | null>(null);
   const working = React.useRef(false);
   const latest = React.useRef(snapshot);
@@ -69,24 +71,45 @@ export function Unlisted() {
   const items = snapshot ? unlisted(snapshot) : [];
   if (!snapshot || !items.length) return null;
   const mode = exclusiveMode(snapshot.registry.targets);
+  const policy = autoSyncPolicy(snapshot.registry.settings);
+  const immediate = snapshot.registry.settings.auto_sync && policy.removeUnlisted;
+  const selectedRule = mode === 'mixed' ? '' : mode === 'keep' ? 'keep' : immediate ? 'immediate' : 'remove';
 
-  /** The one rule for plugins outside the list, for every harness: one `save_target` after the other, each on the revision the one before returned; a harness that has it already is not saved again.
-   * It stops at the first that fails, says how many were saved, and the ones saved stay saved. The snapshot of the last save is adopted once, so the plan is asked for once. */
-  async function setRule(wanted: boolean): Promise<void> {
+  /** The one rule for plugins outside the list, for every harness (`keep`, `remove` asking first, or `immediate` realtime delete):
+   * saves each target's `exclusive` flag, then updates `auto_remove_unlisted` (and turns `auto_sync` on for `immediate`) so Settings and Sync stay in sync. */
+  async function setRule(choice: 'keep' | 'remove' | 'immediate'): Promise<void> {
     const held = latest.current;
     if (working.current || !held) return;
-    const targets = held.registry.targets.filter(t => t.exclusive !== wanted);
-    if (!targets.length) return;
+    const wantedExclusive = choice !== 'keep';
+    const wantedImmediate = choice === 'immediate';
+    const targets = held.registry.targets.filter(t => t.exclusive !== wantedExclusive);
+    const currentSettings = held.registry.settings;
+    const needsSettings = (wantedImmediate && (!currentSettings.auto_sync || !autoSyncPolicy(currentSettings).removeUnlisted))
+      || (!wantedImmediate && autoSyncPolicy(currentSettings).removeUnlisted);
+    if (!targets.length && !needsSettings) return;
     working.current = true;
     setFailure(null);
     let revision = held.registry.revision, last: Snapshot | undefined, saved = 0;
     try {
       for (const t of targets) {
-        try { last = await registryWrite(request, revision, 'save_target', { target: { ...t, exclusive: wanted } }); revision = last.registry.revision; saved++; }
+        try { last = await registryWrite(request, revision, 'save_target', { target: { ...t, exclusive: wantedExclusive } }); revision = last.registry.revision; saved++; }
         catch (e) { throw new Error(`${saved ? `${plural(saved, 'harness', 'harnesses')} saved. ` : ''}${t.name} was not saved: ${message(e)}`); }
       }
+      if (needsSettings) {
+        const baseSettings = (last ?? held).registry.settings;
+        const nextSettings = {
+          ...baseSettings,
+          auto_remove_unlisted: wantedImmediate,
+          ...(wantedImmediate ? { auto_sync: true } : {}),
+        };
+        last = await registryWrite(request, revision, 'settings', { settings: nextSettings });
+      }
       if (last) adopt(last);
-      notify(wanted ? 'Saved. Muro will ask before it uninstalls plugins outside your list.' : 'Saved. Plugins outside your list are left alone.');
+      notify(choice === 'immediate'
+        ? 'Saved. Continuous scan will remove unlisted plugins immediately.'
+        : choice === 'remove'
+          ? 'Saved. Muro will ask before it uninstalls plugins outside your list.'
+          : 'Saved. Plugins outside your list are left alone.');
     } catch (e) {
       if (last) adopt(last);
       setFailure(message(e));
@@ -108,11 +131,18 @@ export function Unlisted() {
       {/* The rule on lines of its own, so it wraps at narrow widths instead of running into its description. */}
       <Column gap="xs">
         <Text variant="strong">What Muro does with them</Text>
-        <Text as="p" variant="note" id={note}>Muro never uninstalls without asking, and the background sync never uninstalls. One harness can differ, in its own panel.</Text>
+        <Text as="p" variant="note" id={note}>
+          {immediate
+            ? 'Continuous scan removes unlisted plugins immediately on harnesses set for removal. Also configurable in Settings → Realtime sync.'
+            : 'Choose whether to leave them alone, ask before uninstalling, or remove them immediately during continuous scan. One harness can differ, in its own panel.'}
+        </Text>
         <Cluster gap="lg">
-          <RadioGroup aria-label="Plugins that are not in my list" aria-describedby={note} orientation="horizontal" value={mode === 'mixed' ? '' : mode} onValueChange={value => void setRule(value === 'remove')}>
+          <RadioGroup aria-label="Plugins that are not in my list" aria-describedby={note} orientation={narrow ? 'vertical' : 'horizontal'} value={selectedRule} onValueChange={value => {
+            if (value === 'keep' || value === 'remove' || value === 'immediate') void setRule(value);
+          }}>
             <RadioGroupItem value="keep">Leave alone</RadioGroupItem>
             <RadioGroupItem value="remove">Uninstall, asking first</RadioGroupItem>
+            <RadioGroupItem value="immediate">Remove immediately in realtime</RadioGroupItem>
           </RadioGroup>
           {mode === 'mixed' ? <Text variant="note">Differs per harness</Text> : null}
         </Cluster>
@@ -124,6 +154,7 @@ export function Unlisted() {
           const removal = target.exclusive ? removalOf(snapshot, plan, target, plugin) : null;
           // What happens to it is said under its name, so the row holds one control and nothing overlaps at narrow widths.
           const fate = removal === null ? <Text variant="note">Left alone</Text>
+            : immediate && removal !== 'held' ? <Badge tone="danger">Removed automatically in realtime</Badge>
             : removal === 'planned' ? <Badge tone="warning" title="Muro asks before it uninstalls">Removal waits for your confirmation</Badge>
             : removal === 'held' ? <Badge variant="outline" title={`A harness with something not ready gets no removal: ${target.name} keeps it until the plan is clear`}>Kept until the harness is ready</Badge>
             : <Text variant="note">Uninstalled after a check, when you confirm</Text>;

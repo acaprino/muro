@@ -123,13 +123,14 @@ export function chipOf(h: SyncHeadline): Chip {
   return { text, tone: h.kind === 'ok' ? 'ok' : 'warn' };
 }
 
-/** The status row's line: when the registry was last checked and when it is next (the record the service keeps, so a window opened after the worker checked says what the worker found). */
+/** The status row's line: when the registry was last checked and whether continuous realtime scan is active. */
 export function checkedLine(snapshot: Snapshot): string {
-  const next = nextCheck(snapshot);
-  return `Last check ${stamp(snapshot.sync.last_check)}${next ? ` · next check ${next}` : ''}`;
+  const mode = nextCheck(snapshot);
+  return `Last check ${stamp(snapshot.sync.last_check)}${mode ? ` · continuous scan ${mode === 'continuous' ? 'on' : 'on (auto-delete)'}` : ''}`;
 }
-/** The note's line: the last check, the last sync, and the next check or that the automatic sync is off. */
+/** The note's line: the last check, the last sync, and whether continuous realtime scan is on or off. */
 export function timesLine(snapshot: Snapshot): string {
-  const next = nextCheck(snapshot);
-  return `Last check ${stamp(snapshot.sync.last_check)} · Last sync ${stamp(snapshot.sync.last_sync)} · ${next ? `Next check ${next}` : 'Automatic sync off'}`;
+  const mode = nextCheck(snapshot);
+  const scan = !mode ? 'Continuous scan off' : mode === 'continuous' ? 'Continuous scan on' : 'Continuous scan on · auto-delete on';
+  return `Last check ${stamp(snapshot.sync.last_check)} · Last sync ${stamp(snapshot.sync.last_sync)} · ${scan}`;
 }

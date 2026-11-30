@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Collection, Iterator
 
-from . import project
+from . import __version__, project
 from .core import SLUG_PATTERN, is_device_name
 from .custom_instructions import DIRECTORY as CUSTOM_INSTRUCTIONS
 from .sources import parse_capabilities
@@ -647,7 +647,7 @@ def commit(work: Path, out: Path, *, expect_digest: str | None = None, create: b
             run["changelog"] = text or " ".join(lines)
         runs.append(run)
         _write_json(work / "history.json", {**history, "runs": runs})
-        meta.update({"version": version, "changed": now})
+        meta.update({"version": version, "changed": now, "muro_version": __version__})
         _write_json(work / "project.json", meta)
         entry = f"# {plugin['name']} {version}\n\n" + (f"{text}\n\n" if text else "") + "".join(f"- {line}\n" for line in lines)
         (work / "CHANGELOG.md").write_text(entry + ("\n" + old_log if old_log.strip() else ""), encoding="utf-8", newline="\n")

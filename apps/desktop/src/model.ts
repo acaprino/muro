@@ -153,9 +153,6 @@ export function removalOf(snapshot:Snapshot,plan:Plan|null,target:Target,install
  return current.blockers.some(b=>b.startsWith(`${target.name}:`)||b.startsWith(`${target.name} / `))||current.blocked?.some(b=>b.target_id===target.id)?'held':'unchecked';
 }
 export const exclusiveMode=(targets:Target[]):'keep'|'remove'|'mixed'=>targets.length&&targets.every(t=>t.exclusive)?'remove':targets.some(t=>t.exclusive)?'mixed':'keep';
-const INTERVALS:[number,string][]=[[15,'Every 15 minutes'],[30,'Every 30 minutes'],[60,'Every hour'],[180,'Every 3 hours'],[720,'Every 12 hours'],[1440,'Once a day']];
-/** The options of the check interval; a stored interval none of them names stays an option, so saving another setting does not change it. */
-export const intervalOptions=(current:number):[number,string][]=>INTERVALS.some(([minutes])=>minutes===current)?[...INTERVALS]:[...INTERVALS,[current,current===1?'Every minute':`Every ${current} minutes`] as [number,string]].sort((a,b)=>a[0]-b[0]);
 /** A time the service recorded (epoch seconds as text) in the words of the interface. */
 export function stamp(value:string|null,now=new Date()):string {
   if(!value) return 'never';
@@ -204,5 +201,31 @@ export const listing=(installed:InstalledPlugin,target:Target,revision:number)=>
 export const inList=(snapshot:Snapshot,target:Target,installed:InstalledPlugin):boolean=>installed.managed||(!!installed.path&&snapshot.registry.plugins.some(p=>p.targets.includes(target.id)&&p.distributions.some(d=>d.harness===target.harness&&d.path===installed.path)));
 /** What a line of an inventory adds for an entry whose files are gone (`present === false`): its record is still there, its folder is not. */
 export const filesMissing=(installed:InstalledPlugin):string=>installed.present===false?' · files missing':'';
-/** When the automatic sync checks next: its interval after the last check, "soon" when there is no last check to count from, and nothing when the automatic sync is off. */
-export const nextCheck=(snapshot:Snapshot):string|null=>{const settings=snapshot.registry.settings,last=snapshot.sync.last_check;return !settings.auto_sync?null:last&&/^\d+$/.test(last)?stamp(String(Number(last)+settings.interval_minutes*60)):'soon';};
+/** The granular automatic-sync categories, with backward-compatible defaults for older registries. */
+export interface AutoSyncPolicy { installUpdate:boolean; restore:boolean; removeUnlisted:boolean }
+export function autoSyncPolicy(settings:Partial<Snapshot['registry']['settings']>|null|undefined):AutoSyncPolicy {
+ return { installUpdate: settings?.auto_install_update !== false, restore: settings?.auto_restore !== false, removeUnlisted: settings?.auto_remove_unlisted === true };
+}
+/** Coding agents the runtime can run as an AI engine today. */
+export const AI_HARNESSES = ['claude-code', 'codex'] as const;
+export const isAiHarness = (harness:string):boolean => (AI_HARNESSES as readonly string[]).includes(harness);
+/** Dynamic coding-agent options built from the user's configured harnesses: AI-capable harnesses are selectable (always keeping Claude Code and the saved agent reachable so project runs remain possible), and sync-only harnesses appear in a labeled secondary group. */
+export function configuredAiAgents(targets:readonly Target[], current:string):{ options:{value:string;label:string}[]; syncOnly:{value:string;label:string;name:string}[] } {
+ const seen = new Set<string>(), options:{value:string;label:string}[] = [], syncOnly:{value:string;label:string;name:string}[] = [];
+ for (const t of targets) {
+  if (seen.has(t.harness)) continue;
+  seen.add(t.harness);
+  const label = harnessNames[t.harness] ?? t.name ?? t.harness;
+  if (isAiHarness(t.harness)) options.push({ value: t.harness, label });
+  else syncOnly.push({ value: `unsupported:${t.harness}`, label: `${label} — sync only`, name: label });
+ }
+ for (const required of [current, 'claude-code']) {
+  if (required && isAiHarness(required) && !seen.has(required)) {
+   seen.add(required);
+   options.unshift({ value: required, label: harnessNames[required] ?? required });
+  }
+ }
+ return { options, syncOnly };
+}
+/** Whether a continuous realtime scan is active, or null when off. */
+export const nextCheck=(snapshot:Snapshot):string|null=>{const settings=snapshot.registry.settings;return !settings.auto_sync?null:autoSyncPolicy(settings).removeUnlisted?'continuous (auto-delete on)':'continuous';};

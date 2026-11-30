@@ -104,12 +104,13 @@ await test('the list says what each project is, what is installed as published, 
   assert.deepEqual((await callsOf(app, 'project')).map(c => c.payload), [{ id: 'sample' }]);
   await canvas(page).waitFor();
   assert.equal(await inspector(page).count(), 0, 'nothing selected: the inspector is closed and the graph takes its room');
+  const beforeCentre = await graphPane(page).boundingBox();
   await row(page, 'A landing page').click();
   await inspector(page).getByRole('heading', { name: 'Documented example', level: 2 }).waitFor();
-  assert.equal(await inspector(page).getAttribute('data-inspector-form'), 'docked', 'at 1512px the inspector is docked');
+  assert.equal(await inspector(page).getAttribute('data-inspector-form'), 'drawer', 'the inspector always floats as a right overlay');
   const [left, centre, right] = await Promise.all([panelOf(page).boundingBox(), graphPane(page).boundingBox(), inspector(page).boundingBox()]);
   assert.ok(left && centre && right && left.width > 0 && centre.width > 0 && right.width > 0, 'three regions in sight');
-  assert.ok(left.x + left.width <= centre.x + 1 && centre.x + centre.width <= right.x + 1, 'the panel, the graph and the details side by side, none over another');
+  assert.ok(left.x + left.width <= centre.x + 1 && Math.abs(centre.width - beforeCentre.width) <= 1, 'opening the overlay inspector never shifts or shrinks the decision graph');
   assert.ok(await sideways(page) <= 0);
   await page.screenshot({ path: shots + '/workspace-1512.png' });
 });
@@ -663,7 +664,7 @@ await test('every control has a name; the bar has one solid action, Install via 
     await segment(page, name).click();
     assert.deepEqual(await unnamed(page), [], name);
   }
-  const actions = ['Add input…', 'Harmonize again…', 'More', 'Install via Sync…'];
+  const actions = ['Add input…', 'Harmonize again…', 'Rebuild (no AI)…', 'More', 'Install via Sync…'];
   const buttons = actionBar(page).getByRole('button');
   assert.equal(await buttons.count(), actions.length);
   for (const [index, name] of actions.entries()) {
@@ -671,7 +672,7 @@ await test('every control has a name; the bar has one solid action, Install via 
     assert.equal(await buttons.nth(index).and(button).count(), 1, `${name} is action ${index + 1}`);
     assert.equal(await button.isDisabled(), false, `${name} is live`);
   }
-  assert.deepEqual(await buttons.evaluateAll(elements => elements.map(b => b.getAttribute('data-variant'))), ['outline', 'outline', 'outline', 'default'], 'Install via Sync… is the one solid action');
+  assert.deepEqual(await buttons.evaluateAll(elements => elements.map(b => b.getAttribute('data-variant'))), ['outline', 'outline', 'outline', 'outline', 'default'], 'Install via Sync… is the one solid action');
   await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Release…', exact: true }).waitFor();
   for (const name of ['Export to folder…', 'Release…']) assert.equal(await page.getByRole('menuitem', { name, exact: true }).isDisabled(), false, `${name} is live, in More`);

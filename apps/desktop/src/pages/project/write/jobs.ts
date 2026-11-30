@@ -332,6 +332,17 @@ export function missingBuilds(held: readonly string[] | undefined): string[] {
   if (!Array.isArray(held) || held.length === 0) return [];
   return EXTRACT_HARNESSES.filter(h => !held.includes(h));
 }
+export interface ExporterUpgrade { needed: boolean; builtWith: string | null; current: string | null; missing: string[] }
+/** Whether a `.mp` project can be re-exported with the currently installed Muro without AI or cost:
+ * true when its build lacks any harness this Muro knows OR when the installed Muro version differs from the version that built the `.mp`. */
+export function exporterUpgrade(info: { built_with_muro?: string | null; muro_version?: string | null; export_harnesses?: readonly string[] } | null | undefined): ExporterUpgrade {
+  const missing = missingBuilds(info?.export_harnesses);
+  const builtWith = typeof info?.built_with_muro === 'string' && info.built_with_muro.trim() ? info.built_with_muro.trim() : null;
+  const current = typeof info?.muro_version === 'string' && info.muro_version.trim() ? info.muro_version.trim() : null;
+  const unbuilt = Array.isArray(info?.export_harnesses) && info.export_harnesses.length === 0;
+  const needed = !unbuilt && (missing.length > 0 || (current !== null && builtWith !== current));
+  return { needed, builtWith, current, missing };
+}
 /** What the page says of the actions of a project, in one line: which are AI runs that spend the budget, and which cost nothing. */
 export const ACTIONS_NOTE = 'No AI and no cost: Rebuild, Release, Export. AI runs on your budget: Add input, Harmonize again.';
 /** What Rebuild does, as its tooltip. */

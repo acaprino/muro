@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { harnessWarnings, listedPlugin, listing, inList, pluginState, filterPlugins, cellState, harnessState, syncSummary, syncHeadline, sameOperations, unlisted, exclusiveMode, intervalOptions, stamp, versionOf, removals, removalLabel, applyPayload, appliedNotice, mustReview, harnessNames, harnessInitials, notBuilt } from '../src/model.ts';
+import { autoSyncPolicy, configuredAiAgents, harnessWarnings, listedPlugin, listing, inList, pluginState, filterPlugins, cellState, harnessState, syncSummary, syncHeadline, sameOperations, unlisted, exclusiveMode, stamp, versionOf, removals, removalLabel, applyPayload, appliedNotice, mustReview, harnessNames, harnessInitials, notBuilt } from '../src/model.ts';
 import type { Snapshot, Plugin, Plan, Operation, Target, InstalledPlugin } from '../src/types.ts';
 
 // The rules of the window's model (src/model.ts): what a snapshot and a plan say of each plugin, harness and sync. Plan R0, Task 6 took out of this file what tested the
@@ -228,12 +228,6 @@ test('adding an installed plugin to the list sends the installation it takes ove
  assert.equal(body.revision,7);assert.deepEqual(body.adopt,{target_id:'target',native_id:'native-pkg'});
  assert.deepEqual({...body.plugin,id:''},{...listedPlugin(installed,t),id:''});assert.equal(body.plugin.source,'/plugin');
 });
-test('intervalOptions lists the six intervals with the mockup labels',()=>assert.deepEqual(intervalOptions(60),[[15,'Every 15 minutes'],[30,'Every 30 minutes'],[60,'Every hour'],[180,'Every 3 hours'],[720,'Every 12 hours'],[1440,'Once a day']]));
-test('intervalOptions(45) keeps 45 between 30 and 60',()=>{const o=intervalOptions(45);assert.deepEqual(o[2],[45,'Every 45 minutes']);assert.deepEqual(o.map(([m])=>m),[15,30,45,60,180,720,1440]);});
-test('intervalOptions places any stored interval in order and reads one minute as singular',()=>{
- assert.deepEqual(intervalOptions(1)[0],[1,'Every minute']);assert.deepEqual(intervalOptions(5).slice(0,2),[[5,'Every 5 minutes'],[15,'Every 15 minutes']]);
- assert.deepEqual(intervalOptions(2000).at(-1),[2000,'Every 2000 minutes']);assert.equal(intervalOptions(2000).length,7);
-});
 
 test('stamp reads never, today, yesterday, tomorrow, or the day and month with the time',()=>{
  const now=new Date(2026,10,19,14,5);
@@ -438,4 +432,22 @@ test('a project plugin is "not built" for a harness Muro builds and its file lac
   assert.equal(notBuilt(plugin, 'deepseek'), false, 'Muro builds nothing for DeepSeek: a rebuild would not help');
   assert.equal(notBuilt({ ...plugin, resolved_project: undefined }, 'antigravity'), false, 'only a project file says what Muro built');
   assert.equal(notBuilt({ ...plugin, project_source_error: 'unreadable' }, 'antigravity'), false);
+});
+
+test('autoSyncPolicy defaults install/update and restore to true and unlisted removal to false', () => {
+  assert.deepEqual(autoSyncPolicy(undefined), { installUpdate: true, restore: true, removeUnlisted: false });
+  assert.deepEqual(autoSyncPolicy({ auto_install_update: false, auto_restore: false, auto_remove_unlisted: true }), { installUpdate: false, restore: false, removeUnlisted: true });
+});
+
+test('configuredAiAgents populates AI-capable and sync-only options from configured harnesses', () => {
+  const targets: Target[] = [
+    { id: 't1', harness: 'codex', name: 'Codex', root: '/codex', executable: 'codex', exclusive: false, enabled: true },
+    { id: 't2', harness: 'opencode', name: 'OpenCode', root: '/oc', executable: 'opencode', exclusive: false, enabled: true },
+    { id: 't3', harness: 'hermes', name: 'Hermes', root: '/h', executable: 'hermes', exclusive: false, enabled: true },
+  ];
+  const result = configuredAiAgents(targets, 'claude-code');
+  assert.deepEqual(result.options, [{ value: 'claude-code', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }]);
+  assert.deepEqual(result.syncOnly.map(o => o.value), ['unsupported:opencode', 'unsupported:hermes']);
+  const codexOnly = configuredAiAgents(targets, 'codex');
+  assert.deepEqual(codexOnly.options, [{ value: 'claude-code', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }], 'Claude Code stays reachable for budgeted project runs');
 });

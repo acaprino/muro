@@ -84,7 +84,7 @@ await test('the note before and after a check: opening the page checks nothing, 
   await titled(page, 'Not checked yet');
   assert.equal(await kind(page), 'not-checked');
   assert.equal(await noteText(page).textContent(), 'Check now to compare your list with what is installed and to look for new versions. Nothing changes until you apply.');
-  assert.match(await status(page).textContent(), /Last check never · Last sync never · Automatic sync off/, 'the times are in the status row, said once');
+  assert.match(await status(page).textContent(), /Last check never · Last sync never · Continuous scan off/, 'the times are in the status row, said once');
   assert.doesNotMatch(await note(page).textContent(), /Last check/, 'the note does not repeat them');
   assert.deepEqual(await barLabels(page), ['Check now'], 'only Check now before a check');
   assert.deepEqual(await solid(page).allTextContents(), ['Check now'], 'and it is what to do next');
@@ -94,7 +94,7 @@ await test('the note before and after a check: opening the page checks nothing, 
   assert.equal(await noteTitle(page).textContent(), '1 change ready to apply');
   assert.equal(await noteText(page).textContent(), '1 update. Nothing changes until you apply.');
   assert.doesNotMatch(await status(page).textContent(), /waiting/, 'on Sync the status row does not repeat the note');
-  assert.match(await status(page).textContent(), /Last check\s*today.*Automatic sync off/);
+  assert.match(await status(page).textContent(), /Last check\s*today.*Continuous scan off/);
   assert.deepEqual(await barLabels(page), ['Check now', 'Review', 'Apply all 1 change']);
   assert.deepEqual(await solid(page).allTextContents(), ['Apply all 1 change'], 'one solid button');
   const c = cells(page, 'Package');

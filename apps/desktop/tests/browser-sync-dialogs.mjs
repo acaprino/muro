@@ -483,7 +483,7 @@ await test('the registry moves while the drawer is open: what was typed stays, a
   await field(s, 'name').fill('Renamed');
   await page.evaluate(() => window.behind.settings({ auto_sync: true }));
   await page.evaluate(() => window.shown());
-  await status(page).getByText(/Next check/).waitFor();
+  await status(page).getByText(/Continuous scan on/).waitFor();
   assert.equal(await field(s, 'name').inputValue(), 'Renamed', 'the window read the registry again and the form kept what was typed');
   const before = (await callsOf(app, 'snapshot')).length;
   await save(s).click();
@@ -656,7 +656,7 @@ await test('Adapt with AI with Codex as the coding agent says what is needed bef
   await ready(page);
   await page.evaluate(ai => window.behind.settings({ auto_sync: true, agent: ai.harness, ai }), CODEX);
   await page.evaluate(() => window.shown());
-  await status(page).getByText(/Next check/).waitFor();
+  await status(page).getByText(/Continuous scan on/).waitFor();
   let s = await openPlugin(page, 'Package');
   await fold(s, 'More').click();
   await fold(s, 'Adapt with AI').click();
@@ -672,7 +672,7 @@ await test('Adapt with AI with Codex as the coding agent says what is needed bef
   // The API answers the simulator; the agent of Settings still runs the adaptation, and the dialog says so.
   await page.evaluate(ai => window.behind.settings({ auto_sync: false, agent: ai.harness, ai }), { ...CODEX, engine: 'api', harness: 'claude-code' });
   await page.evaluate(() => window.shown());
-  await status(page).getByText(/Automatic sync off/).waitFor();
+  await status(page).getByText(/Continuous scan off/).waitFor();
   s = await openPlugin(page, 'Package');
   await fold(s, 'More').click();
   await fold(s, 'Adapt with AI').click();

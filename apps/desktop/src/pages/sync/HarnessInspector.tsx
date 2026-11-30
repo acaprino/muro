@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Button, Cell, Checkbox, Cluster, Column, Heading, Icon, Input, Select, Split, Text } from '@acaprino/sigrid/primitives';
 import { Dialog, FormField, Note, SettingRow } from '@acaprino/sigrid/components';
-import { Inspector } from '@acaprino/sigrid/layout';
+import { OverlayInspector } from '../../OverlayInspector.tsx';
 import type { InstalledPlugin, Snapshot, Target } from '../../types.ts';
 import { filesMissing, harnessNames, harnessState, inList, stamp } from '../../model.ts';
 import { useNotify } from '@acaprino/imago';
@@ -288,11 +288,11 @@ export function HarnessInspector({ targetId, open, onOpenChange }: HarnessInspec
   }
   return (
     <>
-      <Inspector
+      <OverlayInspector
         title={target?.name ?? 'Harness'}
         open={open && !!target}
-        // Sigrid's docked inspector answers Escape in React's handler and asks here. The question it opens would hear that same Escape (Base UI's dialog listens on the document, which
-        // the key has not reached yet) and close at once: so the question waits until the key is dispatched.
+        closesOnEscape={() => false}
+        // HarnessInspector handles Escape itself (dirty-form confirmation). Close button calls onOpenChange(false), deferred so a confirm dialog does not inherit the triggering event.
         onOpenChange={next => { if (!next) setTimeout(() => closing.current(), 0); }}
         footer={target ? (
           <Cell grow><Split gap="sm">
@@ -314,13 +314,13 @@ export function HarnessInspector({ targetId, open, onOpenChange }: HarnessInspec
             ) : null}
             <HarnessFields values={form} problems={shown} refs={refs} onChange={values => edit(values)} />
             <CheckRow id={`${formId}-enabled`} label="Keep this harness in sync" help="Switch off to pause: Muro leaves it alone." checked={form.enabled} onChange={enabled => edit({ enabled })} />
-            <CheckRow id={`${formId}-exclusive`} label="Uninstall plugins that are not in my list" help="Muro asks before it uninstalls. Only on this harness." checked={form.exclusive} onChange={exclusive => edit({ exclusive })} />
+            <CheckRow id={`${formId}-exclusive`} label="Uninstall plugins that are not in my list" help="Muro asks before it uninstalls (unless immediate removal is enabled in Settings → Realtime sync). Only on this harness." checked={form.exclusive} onChange={exclusive => edit({ exclusive })} />
             <McpServer target={target} dirty={dirty} />
             <InstalledHere snapshot={snapshot} target={target} adding={adding} error={session.listError} note={session.listNote} noteRef={note} onAdd={installed => void addToList(installed)} />
             {session.saveError ? <NotSaved text={session.saveError} /> : null}
           </Column></form>
         ) : null}
-      </Inspector>
+      </OverlayInspector>
       <Dialog
         open={discarding}
         onOpenChange={next => { if (!next) keepEditing(); }}

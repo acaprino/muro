@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from muro import project, project_work
+from muro import __version__, project, project_work
 from muro.cli import main
 from muro.core import validate_plugin_identity
 from test_project_file import PROJECT_JSON, SLUG, make_package, upstream  # noqa: F401  (the fixture)
@@ -335,7 +335,13 @@ def test_commit_takes_what_the_desktop_owns_from_the_file_not_from_the_work_fold
     (work / "records.json").write_text(json.dumps({"records": [revised, RECORD, added]}), encoding="utf-8")
     done = project_work.commit(work, mp, expect_digest=digest, operation="Harmonize again", summary="Same package.")
     info = project.info(mp, tmp_path / "cache")
-    assert info["project"] == {**meta, "version": done["version"], "changed": info["project"]["changed"]}
+    assert info["project"] == {**meta, "version": done["version"], "changed": info["project"]["changed"], "muro_version": __version__}
+    assert info["built_with_muro"] == __version__
+    assert info["muro_version"] == __version__
+    summary = project.summary(mp, tmp_path / "cache")
+    assert summary["built_with_muro"] == __version__
+    assert summary["muro_version"] == __version__
+    assert isinstance(summary["export_harnesses"], list)
     assert [run["id"] for run in info["history"]] == [f"{SLUG}-v0.1.1"]
     assert info["changelog"].startswith("# Tester 0.1.1\n\nSame package.\n\n")
     assert info["changelog"].rstrip().endswith("# Changelog") and "Rewritten by the AI" not in info["changelog"]

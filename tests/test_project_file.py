@@ -837,7 +837,7 @@ def test_the_default_cache_root_is_per_user(monkeypatch, tmp_path):
 # --- info: everything the project page shows ---------------------------------------------------------
 
 INFO_KEYS = {"project", "plugin", "inputs", "decisions", "records", "history", "changelog", "prompts", "instructions",
-             "system_prompt", "graph", "files", "digest", "export_harnesses"}
+             "system_prompt", "graph", "files", "digest", "export_harnesses", "built_with_muro", "muro_version"}
 FILE_PARTS = ["Identity", "Author and dates", "Repository", "Inputs", "Choices", "Result", "Your instructions", "History",
               "Changelog", "Decision records", "Input copies", "Built plugin"]
 RUN = {"id": "run-1", "time": "2026-11-12T10:00:00Z", "version": "0.1.0", "status": "completed", "budget_usd": None,
@@ -1065,6 +1065,16 @@ def test_info_refuses_a_project_file_that_does_not_describe_itself_right(tmp_pat
         project.info(stranger(**{"sources.json": json.dumps(manifest)}), tmp_path / "k5")
 
 
+@pytest.mark.parametrize(
+    "bad_version",
+    [123, True, "x" * 41, "1.0.0\n2.0.0", "1.0.0\x7f"],
+    ids=["int", "bool", "too-long", "newline", "del-char"],
+)
+def test_project_json_rejects_invalid_muro_version(bad_version):
+    problem = project._project_json_errors({**PROJECT_JSON, "muro_version": bad_version}, SLUG)
+    assert problem == "muro_version must be null or a short version string"
+
+
 MIB = 1024 ** 2
 
 
@@ -1171,7 +1181,7 @@ def test_project_subcommands_report_failures_on_stderr_with_exit_1(tmp_path, pac
 # --- info --summary: what the projects list shows, without the capability bodies ----------------------
 
 COUNTS = ("inputs", "capabilities", "entries", "examples", "records", "runs")
-SUMMARY_KEYS = {"project", "plugin", "digest", *COUNTS}
+SUMMARY_KEYS = {"project", "plugin", "digest", "export_harnesses", "built_with_muro", "muro_version", *COUNTS}
 
 
 def test_summary_is_the_identity_and_the_counts_and_none_of_the_content(tmp_path, described, cache):

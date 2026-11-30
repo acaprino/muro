@@ -191,14 +191,17 @@ test('the chip of the status row says each state in a few words, and is ok only 
   assert.deepEqual(chipOf(headline('ok')), { text: 'In sync', tone: 'ok' });
 });
 
-test('the lines of times: the last check, the last sync, and the next check or that the automatic sync is off', () => {
+test('the lines of times: the last check, the last sync, and whether continuous scan is on or off', () => {
   const never = snapshot();
   assert.equal(checkedLine(never), 'Last check never');
-  assert.equal(timesLine(never), 'Last check never · Last sync never · Automatic sync off');
+  assert.equal(timesLine(never), 'Last check never · Last sync never · Continuous scan off');
   const automatic = snapshot(record({ last_check: 'May 5', last_sync: 'May 4' }), [target('t1', 'Codex')], true);
-  assert.equal(checkedLine(automatic), 'Last check May 5 · next check soon', 'a time the service wrote in words stays as it is, and the next one is soon');
-  assert.equal(timesLine(automatic), 'Last check May 5 · Last sync May 4 · Next check soon');
-  assert.equal(checkedLine(snapshot(record(), [target('t1', 'Codex')], true)), 'Last check never · next check soon');
+  assert.equal(checkedLine(automatic), 'Last check May 5 · continuous scan on');
+  assert.equal(timesLine(automatic), 'Last check May 5 · Last sync May 4 · Continuous scan on');
+  assert.equal(checkedLine(snapshot(record(), [target('t1', 'Codex')], true)), 'Last check never · continuous scan on');
+  automatic.registry.settings.auto_remove_unlisted = true;
+  assert.equal(checkedLine(automatic), 'Last check May 5 · continuous scan on (auto-delete)');
+  assert.equal(timesLine(automatic), 'Last check May 5 · Last sync May 4 · Continuous scan on · auto-delete on');
 });
 
 test('the review sheet says why in plain words: the service\'s own terms become the change they stand for, any other reason stays', () => {

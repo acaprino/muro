@@ -198,11 +198,11 @@ await test('Settings has the glass of the window, off at first; a press makes it
   assert.equal(await options(page).filter({ hasText: 'Glass' }).getAttribute('aria-checked'), 'true', 'the command of the look is checked');
 });
 
-await test('Settings switches the automatic sync and saves it at once on the registry as it is; the status row says when the next check is', 'default', {}, async app => {
+await test('Settings switches continuous scan and granular auto-apply toggles at once on the registry as it is; the status row says it is on', 'default', {}, async app => {
   const { page } = app;
   await ready(page);
   await tab(page, 'Settings').click();
-  const automatic = content(page).getByRole('switch', { name: 'Automatic sync' });
+  const automatic = content(page).getByRole('switch', { name: 'Continuous scan' });
   assert.equal(await automatic.isChecked(), false);
   await automatic.focus();
   await page.keyboard.press('Space');
@@ -211,8 +211,13 @@ await test('Settings switches the automatic sync and saves it at once on the reg
   assert.equal(saved.length, 1);
   assert.equal(saved[0].auto_sync, true);
   assert.equal(saved[0].interval_minutes, 60, 'the other settings are sent as they were');
-  await status(page).getByText(/next check soon/).waitFor();
+  await status(page).getByText(/continuous scan on/).waitFor();
   assert.equal(await automatic.isChecked(), true);
+  const autoDelete = content(page).getByRole('switch', { name: 'Remove unlisted plugins immediately' });
+  assert.equal(await autoDelete.isChecked(), false);
+  await autoDelete.click();
+  await page.waitForFunction(() => window.calls.filter(c => c.action === 'settings').length === 2);
+  await status(page).getByText(/auto-delete/).waitFor();
 });
 
 await test('Settings lists the models the coding agent itself says it has, saves the one chosen, and another agent starts without it', 'default', {}, async app => {
@@ -279,13 +284,12 @@ await test('Settings chooses the theme with the shell\'s own commands: dark at f
 await test('the window reads the registry again when the crate says it is shown (window-shown) and when it gets the focus, and asks for no plan', 'changes', {}, async app => {
   const { page } = app;
   await ready(page);
-  await status(page).getByText(/Automatic sync off/).waitFor();
+  await status(page).getByText(/Continuous scan off/).waitFor();
   await page.locator('#sync-state-title').getByText('Not checked yet').waitFor();
   const before = await count(app, 'snapshot');
   await behind(page, () => window.behind.settings({ auto_sync: true }));
   await page.evaluate(() => window.shown());
-  await status(page).getByText(/Next check/).waitFor();
-  await status(page).getByText(/Next check soon/).waitFor();
+  await status(page).getByText(/Continuous scan on/).waitFor();
   assert.equal(await count(app, 'snapshot'), before + 1);
   await behind(page, () => window.behind.check());
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));

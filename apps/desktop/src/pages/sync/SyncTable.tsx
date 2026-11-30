@@ -137,8 +137,12 @@ function HarnessHead({ target, snapshot, plan, onOpen }: HarnessHeadProps) {
   return (
     <TableHead>
       <Column gap="xs" align="start">
-        <Button variant="ghost" size="sm" onClick={event => onOpen(target.id, event.currentTarget)}><Text truncate>{target.name}</Text></Button>
+        <Button variant="outline" size="sm" onClick={event => onOpen(target.id, event.currentTarget)} title={`Configure ${target.name} (${target.root})`}>
+          <Text truncate>{target.name}</Text>
+          <Icon name="sliders" />
+        </Button>
         {line}
+        <Text variant="note" mono truncate title={target.root}>{target.root}</Text>
         {/* What else is on this harness, in one quiet line under its state: one badge per head, so the names stay on one line. */}
         {extra ? <Text variant="note">{extra}</Text> : null}
       </Column>
@@ -157,30 +161,47 @@ interface PluginRowProps {
   onOpen(pluginId: string, opener: HTMLElement | null): void;
 }
 
-/** One plugin: its name (which opens it) and source, its latest version with the update policy, and one cell per harness. */
+/** One plugin: its name (which opens it) and full source path, its latest version with inline refresh and update policy, and one cell per harness. */
 function PluginRow({ plugin, targets, snapshot, plan, resolving, tabStop, onFocusRow, onOpen }: PluginRowProps) {
+  const sync = useSync();
   const v = versionOf(plugin);
   return (
     <TableRow>
       <TableCell grow>
         <Column gap="xs">
-          <Button
-            variant="link"
-            size="inline"
-            data-row-button=""
-            tabIndex={tabStop ? 0 : -1}
-            onFocus={() => onFocusRow(plugin.id)}
-            onClick={event => onOpen(plugin.id, event.currentTarget)}
-          >
-            <Text truncate>{plugin.name}</Text>
-          </Button>
-          <Text variant="note" truncate>{plugin.source}</Text>
+          <Cluster gap="xs" wrap={false}>
+            <Button
+              variant="link"
+              size="inline"
+              data-row-button=""
+              tabIndex={tabStop ? 0 : -1}
+              onFocus={() => onFocusRow(plugin.id)}
+              onClick={event => onOpen(plugin.id, event.currentTarget)}
+            >
+              <Text truncate>{plugin.name}</Text>
+            </Button>
+            {plugin.resolved_project || plugin.project || /\.mp$/i.test(plugin.source) ? <Badge variant="outline">.mp</Badge> : null}
+          </Cluster>
+          <Text variant="note" mono truncate title={plugin.source}>{plugin.source}</Text>
           {plugin.targets.length ? null : <Text variant="note">No harness chosen: open it to choose</Text>}
         </Column>
       </TableCell>
       <TableCell>
         <Column gap="xs">
-          <Text variant="strong" role={resolving ? 'status' : undefined}>{resolving ? 'Checking source…' : v.version || 'Not checked'}</Text>
+          <Cluster gap="xs" wrap={false}>
+            <Text variant="strong" role={resolving ? 'status' : undefined}>{resolving ? 'Checking source…' : v.version || 'Not checked'}</Text>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`Check ${plugin.name} for updates`}
+              title="Check this source for updates"
+              loading={resolving}
+              disabled={sync.busy && !resolving}
+              onClick={() => void sync.resolveOne(plugin.id)}
+            >
+              <Icon name="refresh" />
+            </Button>
+          </Cluster>
           {/* The policy only when it is not the default (the latest release), so the column holds one line. */}
           {plugin.policy !== 'stable' || v.commit ? <Text variant="note">{plugin.policy !== 'stable' ? POLICY[plugin.policy] ?? '' : ''}{plugin.policy !== 'stable' && v.commit ? ' · ' : ''}{v.commit}</Text> : null}
         </Column>
@@ -229,7 +250,7 @@ function Cell({ state, plugin, target, checked }: { state: CellStatus; plugin: P
 function notBuiltWhy(plugin: Plugin, target: Target): string {
   const file = plugin.source.split(/[\\/]/).pop() || plugin.name;
   const fix = isFullPath(plugin.source)
-    ? 'Open it in Projects and choose Rebuild (More): no AI run, no cost.'
+    ? 'Open it in Projects and choose Rebuild (no AI): no AI run, no cost.'
     : 'Its project is rebuilt (Rebuild, no AI run) and released again where it is kept; a copy of the .mp file can also be opened in Projects and rebuilt.';
   return `${file} holds no build for ${target.name}: an earlier Muro made it. ${fix}`;
 }
@@ -304,13 +325,19 @@ interface SyncListProps {
 /** The table as two lists, for a narrow window: each harness with its state (it opens its inspector), then each plugin with its version and one fact per harness it is on (it opens its dialog,
  * where its changes are applied; Apply all is in the bar). Nothing scrolls sideways and no column is cut. */
 function SyncList({ snapshot, plan, resolving, onOpenPlugin, onOpenHarness }: SyncListProps) {
+  const sync = useSync();
   const { plugins, targets } = snapshot.registry;
   return (
     <Column gap="lg">
       <ItemList aria-label="Your harnesses">
         {targets.map(t => (
-          <ItemRow key={t.id} title={t.name} facts={harnessWords(t, snapshot, plan).map((text, i) => ({ text, ...(i === 0 ? { tone: 'strong' as const } : {}) }))}
-            onClick={(event: React.MouseEvent<HTMLElement>) => onOpenHarness(t.id, event.currentTarget)} />
+          <ItemRow
+            key={t.id}
+            title={t.name}
+            description={<Text variant="note" mono truncate title={t.root}>{t.root}</Text>}
+            facts={harnessWords(t, snapshot, plan).map((text, i) => ({ text, ...(i === 0 ? { tone: 'strong' as const } : {}) }))}
+            onClick={(event: React.MouseEvent<HTMLElement>) => onOpenHarness(t.id, event.currentTarget)}
+          />
         ))}
       </ItemList>
       <ItemList aria-label="Your plugins on your harnesses">
@@ -321,10 +348,32 @@ function SyncList({ snapshot, plan, resolving, onOpenPlugin, onOpenHarness }: Sy
             const words = cellWords(cellState(p, t, snapshot, plan), p, t, harnessState(t, snapshot, plan).kind !== 'not-checked');
             return words ? { text: `${t.name}: ${words}` } : null;
           }).filter((f): f is { text: string } => f !== null);
+          const isMp = !!(p.resolved_project || p.project || /\.mp$/i.test(p.source));
           return (
             // The version is the row's first fact, not a meta at its end: at narrow widths a meta takes the room of the name.
-            <ItemRow key={p.id} wrapTitle title={p.name} description={p.targets.length ? p.source : `${p.source} · No harness chosen`}
-              facts={[{ text: version, tone: 'strong' as const }, ...facts]} onClick={(event: React.MouseEvent<HTMLElement>) => onOpenPlugin(p.id, event.currentTarget)} />
+            <ItemRow
+              key={p.id}
+              wrapTitle
+              title={p.name}
+              description={<Text variant="note" mono truncate title={p.source}>{p.targets.length ? p.source : `${p.source} · No harness chosen`}</Text>}
+              end={isMp ? <Badge variant="outline">.mp</Badge> : undefined}
+              controlSide="end"
+              control={(
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Check ${p.name} for updates`}
+                  title="Check this source for updates"
+                  loading={checking}
+                  disabled={sync.busy && !checking}
+                  onClick={() => void sync.resolveOne(p.id)}
+                >
+                  <Icon name="refresh" />
+                </Button>
+              )}
+              facts={[{ text: version, tone: 'strong' as const }, ...facts]}
+              onClick={(event: React.MouseEvent<HTMLElement>) => onOpenPlugin(p.id, event.currentTarget)}
+            />
           );
         })}
       </ItemList>

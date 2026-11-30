@@ -385,3 +385,23 @@ change, on both harnesses) were not run on a real Claude Code or Codex, and no
 adaptation was run. The record `docs/verification/2026-11-21-sync-safety.md`
 lists what was reviewed, what was changed and what was not executed; it is
 written after the packages report.
+
+## Amendment (2026-11-30 — opt-in immediate unlisted removal during continuous scan)
+
+Owner decision of 2026-11-30 ("io voglio che applica anche il delete! se mi si
+reinstalla qualcosa che è fuori lista, lo deve togliere subito", "quindi magari
+aggiungi sublist di cosa riapplicare automaticamente con selettori o toggle"):
+
+- `registry.settings` adds three granular boolean toggles under continuous
+  realtime sync (`auto_sync`): `auto_install_update` (default `true`),
+  `auto_restore` (default `true`), and `auto_remove_unlisted` (default `false`,
+  explicit opt-in).
+- When `auto_remove_unlisted` is `false` (the default), item 3 above holds
+  unchanged: the background worker passes `skip_removals: true` and leaves
+  removals for manual confirmation in the review sheet.
+- When the owner explicitly switches `auto_remove_unlisted` on (from Settings →
+  Realtime sync or Sync → Installed, not in your list → "Remove immediately in
+  realtime"), `check_and_apply` passes `confirm_removals` equal to the planned
+  removal count so unlisted plugins on `exclusive` harnesses are removed
+  immediately upon continuous scan. The `apply` count guard and the
+  no-removals-on-blocked-harness guard remain unchanged.

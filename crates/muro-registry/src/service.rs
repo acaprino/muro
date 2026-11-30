@@ -228,7 +228,7 @@ pub fn request_with_progress(
                     removed_target = Some(key);
                 }
                 "settings" => {
-                    let s = payload["settings"].clone();
+                    let mut s = payload["settings"].clone();
                     ensure!(s["auto_sync"].is_boolean(), "auto_sync must be boolean");
                     ensure!(
                         s["close_to_tray"].is_boolean(),
@@ -241,7 +241,19 @@ pub fn request_with_progress(
                     for k in ["agent", "python", "factory_path"] {
                         str_field(&s, k)?;
                     }
-                    let mut s = s;
+                    for (k, default) in [
+                        ("auto_install_update", true),
+                        ("auto_restore", true),
+                        ("auto_remove_unlisted", false),
+                    ] {
+                        match s.get(k) {
+                            None | Some(Value::Null) => {
+                                let kept = registry["settings"][k].as_bool().unwrap_or(default);
+                                s[k] = json!(kept);
+                            }
+                            Some(v) => ensure!(v.is_boolean(), "{k} must be boolean"),
+                        }
+                    }
                     ai::apply(&mut s, &registry["settings"])?;
                     registry["settings"] = s;
                 }
@@ -548,8 +560,15 @@ fn load_registry(root: &Path) -> Result<Value> {
         json!({"schema":1,"revision":0,"plugins":[],"targets":[],"projects":[],"settings":{"auto_sync":false,"interval_minutes":60,"agent":"claude-code","python":"python","factory_path":""}})
     };
     // A setting added after registries were first written starts at its default.
-    if v["settings"].get("close_to_tray").is_none() {
-        v["settings"]["close_to_tray"] = json!(true);
+    for (key, default) in [
+        ("close_to_tray", true),
+        ("auto_install_update", true),
+        ("auto_restore", true),
+        ("auto_remove_unlisted", false),
+    ] {
+        if v["settings"].get(key).is_none() {
+            v["settings"][key] = json!(default);
+        }
     }
     // The AI engine: an older registry has only `agent`, which becomes its harness. The list of
     // projects starts empty. Neither is written until the next save.
@@ -1421,7 +1440,12 @@ fn install_operation(target: &Value, plugin: &Value, inv: &Value, artifact: &Val
         && !receipt.is_null()
         && receipt["adopted"] != true
     {
-        Some(if h == "hermes" { "update" } else { "activate" })
+        if h == "hermes" {
+            reason = "Installed but switched off";
+            Some("update")
+        } else {
+            Some("activate")
+        }
     } else if files_missing {
         reason = "Files missing";
         Some("update")
@@ -1489,10 +1513,40 @@ fn applied_snapshot(
     result["skipped_removals"] = json!(skipped_removals);
     Ok(result)
 }
+/// Which automatic-sync toggle governs a planned operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoCategory {
+    /// Installing a newly selected plugin, updating to a newer version/build, or reinstalling.
+    InstallUpdate,
+    /// Re-enabling a switched-off plugin, restoring missing files, or repairing a broken marketplace.
+    Restore,
+    /// Removing an unlisted plugin or a broken marketplace that uninstalls plugins.
+    Remove,
+}
+
+/// Classifies a planned operation for granular automatic-sync filtering.
+pub fn auto_category(op: &Value) -> AutoCategory {
+    if uninstalls(op) {
+        AutoCategory::Remove
+    } else if op["kind"] == "activate"
+        || op["kind"] == "remove-marketplace"
+        || (op["kind"] == "update"
+            && matches!(
+                op["reason"].as_str(),
+                Some("Files missing" | "Installed but switched off")
+            ))
+        || (op["kind"] == "reinstall" && op["reason"] == "Its marketplace cannot be loaded")
+    {
+        AutoCategory::Restore
+    } else {
+        AutoCategory::InstallUpdate
+    }
+}
+
 /// Whether an operation uninstalls plugins: a `remove`, or a `remove-marketplace` that takes plugins
-/// with it (`codex plugin remove` for each). Such an operation runs only on a person's confirmation,
-/// and `skip_removals` leaves it out, as Muro promises. A broken marketplace with no plugin takes
-/// nothing away and goes with the other changes.
+/// with it (`codex plugin remove` for each). Such an operation runs only on a person's confirmation
+/// (or when the owner explicitly enables `auto_remove_unlisted`), and `skip_removals` leaves it out.
+/// A broken marketplace with no plugin takes nothing away and goes with the other changes.
 pub fn uninstalls(op: &Value) -> bool {
     op["kind"] == "remove"
         || (op["kind"] == "remove-marketplace"
@@ -1511,6 +1565,14 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
     let skip_removals = match &payload["skip_removals"] {
         Value::Null => false,
         v => v.as_bool().context("skip_removals must be a boolean")?,
+    };
+    let skip_install_update = match &payload["skip_install_update"] {
+        Value::Null => false,
+        v => v.as_bool().context("skip_install_update must be a boolean")?,
+    };
+    let skip_restore = match &payload["skip_restore"] {
+        Value::Null => false,
+        v => v.as_bool().context("skip_restore must be a boolean")?,
     };
     let path = root.join("plans").join(format!("{pid}.json"));
     let plan = read(&path)?;
@@ -1543,7 +1605,11 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
     let skipped = if skip_removals { removals } else { 0 };
     let executed: Vec<&Value> = ops
         .iter()
-        .filter(|o| !skip_removals || !uninstalls(o))
+        .filter(|o| match auto_category(o) {
+            AutoCategory::InstallUpdate => !skip_install_update,
+            AutoCategory::Restore => !skip_restore,
+            AutoCategory::Remove => !skip_removals,
+        })
         .collect();
     if executed.is_empty() {
         return applied_snapshot(
@@ -2078,5 +2144,77 @@ mod tests {
         let retained = retained_artifact(&data, &receipt, "claude-code").unwrap();
         assert_eq!(retained["name"], "ay");
         assert_eq!(retained["version"], "0123456789ab");
+    }
+
+    #[test]
+    fn auto_category_maps_install_restore_and_removal_operations() {
+        assert_eq!(
+            auto_category(&json!({"kind":"install","reason":"Missing desired distribution"})),
+            AutoCategory::InstallUpdate
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"update","reason":"Reconcile desired artifact"})),
+            AutoCategory::InstallUpdate
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"activate","reason":"Reconcile desired artifact"})),
+            AutoCategory::Restore
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"update","reason":"Files missing"})),
+            AutoCategory::Restore
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"update","reason":"Installed but switched off"})),
+            AutoCategory::Restore
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"reinstall","reason":"Its marketplace cannot be loaded"})),
+            AutoCategory::Restore
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"remove","reason":"Not in desired registry for this target"})),
+            AutoCategory::Remove
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"remove-marketplace","plugins":["a@m"]})),
+            AutoCategory::Remove
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"remove-marketplace","plugins":[]})),
+            AutoCategory::Restore
+        );
+    }
+
+    #[test]
+    fn granular_auto_apply_settings_default_and_validate() {
+        let data = tempfile::tempdir().unwrap();
+        let initial = request(data.path(), "registry", json!({})).unwrap();
+        assert_eq!(initial["settings"]["auto_install_update"], true);
+        assert_eq!(initial["settings"]["auto_restore"], true);
+        assert_eq!(initial["settings"]["auto_remove_unlisted"], false);
+
+        let mut next = initial["settings"].clone();
+        next["auto_install_update"] = json!(false);
+        next["auto_remove_unlisted"] = json!(true);
+        let saved = request(
+            data.path(),
+            "settings",
+            json!({"revision":initial["revision"],"settings":next}),
+        )
+        .unwrap();
+        assert_eq!(saved["registry"]["settings"]["auto_install_update"], false);
+        assert_eq!(saved["registry"]["settings"]["auto_restore"], true);
+        assert_eq!(saved["registry"]["settings"]["auto_remove_unlisted"], true);
+
+        let mut bad = saved["registry"]["settings"].clone();
+        bad["auto_remove_unlisted"] = json!("yes");
+        let err = request(
+            data.path(),
+            "settings",
+            json!({"revision":saved["registry"]["revision"],"settings":bad}),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("auto_remove_unlisted must be boolean"));
     }
 }

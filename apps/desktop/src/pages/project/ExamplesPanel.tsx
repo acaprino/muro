@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Badge, Button, Card, Cluster, Column, Count, Icon, Section, Text, Textarea } from '@acaprino/sigrid/primitives';
+import { Badge, Button, Card, Cell, Cluster, Column, Count, Icon, Input, Section, Text, Textarea } from '@acaprino/sigrid/primitives';
 import { Empty, FormField, ItemList, ItemRow } from '@acaprino/sigrid/components';
 import { engineOf } from '../../model.ts';
 import { useRegistry } from '../../state/registry.tsx';
@@ -13,7 +13,7 @@ import { GroupHeading, Sentences, StepList } from './Details.tsx';
 import type { ProjectData } from './data.ts';
 import { asking, noteText, whoLine } from './lines.ts';
 
-/** The examples panel: a request to simulate, and the project's documented examples. What lights the graph is one of three things, and the page decides none of them:
+/** The examples panel and the always-visible prompt simulator bar: a request to simulate, and the project's documented examples. What lights the graph is one of three things, and the page decides none of them:
  * a documented example (its own decision, resolved by the factory: no call), the AI's decision for a free-text request (`simulate {id, task, run}`, validated by the
  * factory with the runtime's rules, stopped with `cancel_simulation {run}`), or the reason there is none. Nothing is matched by words. */
 
@@ -21,36 +21,25 @@ import { asking, noteText, whoLine } from './lines.ts';
 /** A name for a run, as the runtime lets one be named (letters, digits, `-` and `_`, 64 at most): unique, so a run left over from an earlier page is never taken for this one. */
 const newRun = (): string => globalThis.crypto?.randomUUID?.() ?? `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
-export interface ExamplesPanelProps {
-  data: ProjectData;
-  /** Called when an example was chosen: a drawer that holds the panel closes, so the graph and the details are in sight. */
-  onChosen(): void;
-}
-
-export function ExamplesPanel({ data, onChosen }: ExamplesPanelProps) {
+/** Shared simulation logic used by both the always-visible bar above the decision graph and the Examples panel. */
+export function usePromptSimulation(focusBox: () => void, focusGo: () => void) {
   const { request, snapshot } = useRegistry();
   const project = useProject();
   const notify = useNotify();
-  const ids = React.useId(), boxId = `${ids}-request`, goId = `${ids}-simulate`, noteId = `${ids}-note`;
-  const known = React.useMemo(() => new Set(data.caps.map(c => c.id)), [data]);
   const view = project.view;
-  if (!view) return null;
-  const sim = view.sim, engine = engineOf(snapshot?.registry.settings), running = sim.run !== null, explain = !noteTold();
-  const focusBox = () => document.getElementById(boxId)?.focus();
-  const toCapability = (id: string) => project.select({ kind: 'capability', id });
+  const sim = view?.sim ?? null;
+  const engine = engineOf(snapshot?.registry.settings);
+  const running = sim?.run !== null;
 
-  /** The end of waiting for the answer to a free-text request, which is also the end of the request: the runtime is told to stop the AI's process. A runtime that
-   * cannot say so (an older one, a run that has just ended) is not an error of the page, which has stopped waiting either way. */
-  const stopWaiting = (): boolean => {
+  const stopWaiting = React.useCallback((): boolean => {
     const run = project.current()?.sim.run ?? null;
     if (run === null) return false;
     project.patchSim(s => s.run === run ? { run: null } : null);
     request('cancel_simulation', { run }).catch(() => { /* nothing is waiting for it */ });
     return true;
-  };
-  /** A free-text request. It waits by itself, outside the queue of the other requests (`simulate` is one of `ALONE`), so Cancel and the rest of the window keep working.
-   * The answer is shown only while it is still the one waited for: cancelled, replaced by another request, or left with the project, it is dropped. */
-  async function simulate(): Promise<void> {
+  }, [project, request]);
+
+  const simulate = React.useCallback(async (): Promise<void> => {
     const now = project.current();
     if (!now || now.sim.run !== null) return;
     const task = now.sim.task.trim();
@@ -63,12 +52,92 @@ export function ExamplesPanel({ data, onChosen }: ExamplesPanelProps) {
     try { outcome = readAnswer(await request<unknown>('simulate', { id: now.id, task, run: mine }), task); }
     catch (e) { outcome = { kind: 'failed', asked: task, message: message(e) }; }
     project.patchSim(s => s.run === mine ? { run: null, result: outcome } : null);
-  }
-  function cancel(): void {
+  }, [project, request, focusBox]);
+
+  const cancel = React.useCallback((): void => {
     if (!stopWaiting()) return;
-    document.getElementById(goId)?.focus();
+    focusGo();
     notify('Stopped waiting for the answer.');
-  }
+  }, [stopWaiting, focusGo, notify]);
+
+  const clear = React.useCallback((): void => {
+    project.patchSim({ example: null, result: null });
+    focusBox();
+  }, [project, focusBox]);
+
+  return { project, view, sim, engine, running, stopWaiting, simulate, cancel, clear };
+}
+
+/** Always-visible prompt activation bar right above the decision graph: lets the owner test any prompt immediately without switching left-panel tabs, lighting and numbering activated capabilities on the graph. */
+export function PromptSimulatorBar({ data }: { data: ProjectData }) {
+  const ids = React.useId(), boxId = `${ids}-prompt`, goId = `${ids}-run`;
+  const known = React.useMemo(() => new Set(data.caps.map(c => c.id)), [data]);
+  const focusBox = React.useCallback(() => document.getElementById(boxId)?.focus(), [boxId]);
+  const focusGo = React.useCallback(() => document.getElementById(goId)?.focus(), [goId]);
+  const { project, view, sim, engine, running, simulate, cancel, clear } = usePromptSimulation(focusBox, focusGo);
+  if (!view || !sim || !data.caps.length) return null;
+
+  const outcome = sim.example === null ? sim.result : null;
+  const hasLit = sim.example !== null || (outcome?.kind === 'decision' && outcome.steps.length > 0);
+  return (
+    <Card variant="quiet" pad="sm">
+      <Column gap="xs">
+        <Cluster gap="sm">
+          <Cell grow>
+            <Input
+              id={boxId}
+              aria-label="Test a prompt"
+              placeholder="Test a prompt to light activated capabilities on the graph (press Enter)…"
+              value={sim.task}
+              onChange={e => project.patchSim({ task: e.currentTarget.value, error: '' })}
+              onKeyDown={e => { if (e.key === 'Enter' && !running) { e.preventDefault(); void simulate(); } }}
+            />
+          </Cell>
+          <Button id={goId} variant="outline" size="sm" loading={running} loadingText={`Asking ${asking(engine)}…`} onClick={() => void simulate()}>
+            <Icon name="play" />Test activation
+          </Button>
+          {running ? <Button variant="ghost" size="sm" aria-label="Cancel prompt test" onClick={cancel}>Cancel</Button> : null}
+          {!running && (hasLit || outcome) ? <Button variant="ghost" size="sm" aria-label="Clear prompt test" onClick={clear}>Clear</Button> : null}
+        </Cluster>
+        {sim.error ? <Text variant="note" tone="danger" role="alert">{sim.error}</Text> : null}
+        {outcome?.kind === 'decision' ? (
+          <Cluster gap="xs">
+            <Badge tone={outcome.status === 'selected' ? 'success' : 'warning'}>
+              {outcome.status === 'selected' ? plural(outcome.steps.length, 'step') : outcome.status === 'no_match' ? 'No match' : 'Needs clarification'}
+            </Badge>
+            {outcome.steps.map((s, idx) => (
+              known.has(s.capability)
+                ? <Button key={`${s.capability}-${idx}`} variant="ghost" size="xs" onClick={() => project.select({ kind: 'capability', id: s.capability })}>{idx + 1}. {s.capability}</Button>
+                : <Text key={`${s.capability}-${idx}`} variant="note">{idx + 1}. {s.capability}</Text>
+            ))}
+            {outcome.reason ? <Text variant="note" truncate title={outcome.reason}>{outcome.reason}</Text> : null}
+          </Cluster>
+        ) : outcome?.kind === 'failed' ? (
+          <Text variant="note" tone="danger" role="alert">{outcome.message}</Text>
+        ) : outcome?.kind === 'invalid' ? (
+          <Text variant="note" tone="danger" role="status">Invalid AI answer: {outcome.errors[0] ?? 'check Settings → AI.'}</Text>
+        ) : null}
+      </Column>
+    </Card>
+  );
+}
+
+export interface ExamplesPanelProps {
+  data: ProjectData;
+  /** Called when an example was chosen: a drawer that holds the panel closes, so the graph and the details are in sight. */
+  onChosen(): void;
+}
+
+export function ExamplesPanel({ data, onChosen }: ExamplesPanelProps) {
+  const ids = React.useId(), boxId = `${ids}-request`, goId = `${ids}-simulate`, noteId = `${ids}-note`;
+  const known = React.useMemo(() => new Set(data.caps.map(c => c.id)), [data]);
+  const focusBox = React.useCallback(() => document.getElementById(boxId)?.focus(), [boxId]);
+  const focusGo = React.useCallback(() => document.getElementById(goId)?.focus(), [goId]);
+  const { project, view, sim, engine, running, stopWaiting, simulate, cancel, clear } = usePromptSimulation(focusBox, focusGo);
+  if (!view || !sim) return null;
+  const explain = !noteTold();
+  const toCapability = (id: string) => project.select({ kind: 'capability', id });
+
   /** A documented example lights its branch; the same one again, while it is shown, puts it out. Looking at an example is the end of waiting for the AI. */
   function choose(i: number): void {
     const now = project.current();
@@ -78,10 +147,6 @@ export function ExamplesPanel({ data, onChosen }: ExamplesPanelProps) {
     project.patchSim({ example: on ? null : i, result: null });
     project.select(on ? null : { kind: 'example', id: String(i) });
     if (!on) onChosen();
-  }
-  function clear(): void {
-    project.patchSim({ example: null, result: null });
-    focusBox();
   }
 
   if (!data.caps.length) return <Empty title="No decision graph" description="This project's plugin has no capabilities to choose between, so there is nothing to simulate." />;

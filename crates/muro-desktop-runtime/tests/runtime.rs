@@ -1158,3 +1158,80 @@ fn a_request_during_a_held_registry_lock_succeeds_once_the_lock_is_released() {
     assert_eq!(snapshot["registry"]["targets"].as_array().unwrap().len(), 1);
     release.join().unwrap();
 }
+
+#[test]
+fn sync_now_removes_unlisted_plugins_immediately_when_auto_remove_unlisted_is_enabled() {
+    let registry = Registry::new();
+    let profile = registry.harness("oc", r#"{"plugins":["rogue-a","rogue-b"]}"#);
+    registry.plugin(&["oc"]);
+
+    let current = muro_registry::service::request(&registry.data(), "registry", json!({})).unwrap();
+    let mut settings = current["settings"].clone();
+    settings["auto_sync"] = json!(true);
+    settings["auto_install_update"] = json!(true);
+    settings["auto_restore"] = json!(true);
+    settings["auto_remove_unlisted"] = json!(true);
+    registry.save("settings", "settings", settings);
+
+    let out = registry.sync(json!({}));
+    assert_eq!(out, json!({"applied":3,"pending":0,"blockers":[],"errors":[],"removals":0}));
+    assert_eq!(plugins_in(&profile), 1, "only the tracked plugin remains");
+    assert_eq!(registry.automation()["status"], "complete");
+    assert_eq!(registry.automation()["message"], "3 changes applied");
+
+    // Reinstalling an unlisted plugin while auto_install_update is off still removes it when auto_remove_unlisted is on.
+    fs::write(profile.join("opencode.json"), r#"{"plugins":["rogue-c"]}"#).unwrap();
+    let current = muro_registry::service::request(&registry.data(), "registry", json!({})).unwrap();
+    let mut settings = current["settings"].clone();
+    settings["auto_install_update"] = json!(false);
+    settings["auto_remove_unlisted"] = json!(true);
+    registry.save("settings", "settings", settings);
+
+    let out = registry.sync(json!({}));
+    assert_eq!(out["applied"], 1, "only the unlisted removal was applied: {out}");
+    assert_eq!(out["pending"], 1, "the missing tracked install waited because auto_install_update is off: {out}");
+    assert_eq!(out["removals"], 0);
+    assert_eq!(plugins_in(&profile), 0);
+}
+
+#[test]
+fn continuous_watcher_fingerprint_detects_local_harness_and_project_changes_and_ignores_locks() {
+    use muro_desktop_runtime::watch;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("harness");
+    let plugins = root.join("plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    let config = root.join("opencode.json");
+    fs::write(&config, r#"{"plugins":[]}"#).unwrap();
+    let archive = temp.path().join("demo.mp");
+    fs::write(&archive, b"v1").unwrap();
+
+    let reg = json!({
+        "targets": [
+            {"id": "oc", "enabled": true, "root": root},
+            {"id": "paused", "enabled": false, "root": temp.path().join("ignored")}
+        ],
+        "projects": [{"id": "demo", "path": archive}],
+        "plugins": []
+    });
+    let paths = watch::watch_targets(&reg);
+    assert_eq!(paths.len(), 2);
+
+    let before = watch::fingerprint_paths(&paths);
+    assert_eq!(watch::fingerprint_paths(&paths), before, "stable when untouched");
+
+    // Muro's own writer lock must not trigger a rescan.
+    fs::write(root.join(".muro-plugin-writer.lock"), b"").unwrap();
+    assert_eq!(watch::fingerprint_paths(&paths), before, "lock file is ignored");
+
+    // Adding a plugin file in a watched subdirectory changes the fingerprint.
+    fs::write(plugins.join("rogue.json"), b"{}").unwrap();
+    let after_plugin = watch::fingerprint_paths(&paths);
+    assert_ne!(after_plugin, before);
+
+    // Updating the tracked .mp file changes the fingerprint.
+    fs::write(&archive, b"v2-longer").unwrap();
+    let after_mp = watch::fingerprint_paths(&paths);
+    assert_ne!(after_mp, after_plugin);
+}

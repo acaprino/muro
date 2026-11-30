@@ -9,7 +9,7 @@ use muro_desktop_runtime::{
     cli::{self, Client},
     projects,
     sync_gate::SyncGate,
-    tray,
+    tray, watch,
 };
 use serde_json::{Value, json};
 use std::{
@@ -27,9 +27,9 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 
-/// How often the worker looks at the registry's settings, and how long the tray's state line
-/// may go unread when nothing it depends on has changed.
-const POLL: Duration = Duration::from_secs(5);
+/// How often the continuous watcher checks local `.mp` files, harness folders and settings,
+/// and how long the tray's state line may go unread when nothing it depends on has changed.
+const POLL: Duration = Duration::from_secs(4);
 const TRAY_REFRESH: Duration = Duration::from_secs(30);
 /// How long Quit waits for a sync in progress before it ends Muro anyway.
 const QUIT_WAIT: Duration = Duration::from_secs(60);
@@ -284,18 +284,32 @@ impl Background {
         });
     }
 
-    /// At start and then at every interval, always: a sync that applies when `auto_sync` is on,
-    /// and a check that only looks when it is off, so the tray and the Sync page stay true.
-    /// Settings are read again every pass, so a change takes effect within `POLL`.
+    /// Continuously watches tracked `.mp` files and enabled harness folders (lightweight stdlib
+    /// metadata scan every `POLL`) and also runs periodic remote checks at `interval_minutes`.
+    /// When `auto_sync` is on, local changes trigger an immediate sync applying only the categories
+    /// enabled in settings (`auto_install_update`, `auto_restore`, `auto_remove_unlisted`).
     fn run(&self) {
         self.refresh();
         let mut synced: Option<Instant> = None;
         let mut refreshed = Instant::now();
         let mut revision = Value::Null;
+        let mut was_policy = (false, true, true, false);
+        let mut last_watch = watch::fingerprint(&self.backend.data);
         loop {
             if let Ok(status) = self.backend.client.request("status", json!({})) {
                 self.backend.remember(&status["settings"]);
                 let settings = &status["settings"];
+                let auto_sync = settings["auto_sync"] == true;
+                let auto_install = settings["auto_install_update"].as_bool().unwrap_or(true);
+                let auto_restore = settings["auto_restore"].as_bool().unwrap_or(true);
+                let auto_remove = settings["auto_remove_unlisted"].as_bool().unwrap_or(false);
+                let policy = (auto_sync, auto_install, auto_restore, auto_remove);
+                let turned_on = auto_sync
+                    && (!was_policy.0
+                        || (auto_install && !was_policy.1)
+                        || (auto_restore && !was_policy.2)
+                        || (auto_remove && !was_policy.3));
+                was_policy = policy;
                 let interval = Duration::from_secs(
                     settings["interval_minutes"]
                         .as_u64()
@@ -303,13 +317,27 @@ impl Background {
                         .max(1)
                         .saturating_mul(60),
                 );
-                if synced.is_none_or(|time| time.elapsed() >= interval) {
+                let current_watch = watch::fingerprint(&self.backend.data);
+                let local_changed = auto_sync
+                    && current_watch.is_some()
+                    && last_watch.is_some()
+                    && current_watch != last_watch;
+                if synced.is_none_or(|time| time.elapsed() >= interval)
+                    || local_changed
+                    || turned_on
+                {
                     synced = Some(Instant::now());
-                    self.sync(settings["auto_sync"] == true);
+                    self.sync(auto_sync);
                     refreshed = Instant::now();
-                } else if status["revision"] != revision || refreshed.elapsed() >= TRAY_REFRESH {
-                    self.show(&status);
-                    refreshed = Instant::now();
+                    last_watch = watch::fingerprint(&self.backend.data);
+                } else {
+                    if current_watch.is_some() {
+                        last_watch = current_watch;
+                    }
+                    if status["revision"] != revision || refreshed.elapsed() >= TRAY_REFRESH {
+                        self.show(&status);
+                        refreshed = Instant::now();
+                    }
                 }
                 revision = status["revision"].clone();
             }

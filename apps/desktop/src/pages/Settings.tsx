@@ -1,17 +1,17 @@
-// The Settings page: the automatic sync, the AI engine and the look of the window.
-// The automatic sync is the registry's (`settings.auto_sync`, `settings.interval_minutes`): the background worker checks on that interval and applies what
-// is ready, never a removal; the tray switches it too. A change is saved at once on the registry as it is now (`atRevision`), and the window takes what the
+// The Settings page: continuous realtime sync (and its granular auto-apply toggles), the AI engine and the look of the window.
+// Continuous sync is the registry's (`settings.auto_sync`, `auto_install_update`, `auto_restore`, `auto_remove_unlisted`): the background watcher monitors
+// tracked `.mp` files and harness folders continuously and applies only the enabled categories; the tray switches it too. A change is saved at once on the registry as it is now (`atRevision`), and the window takes what the
 // service answers. The theme is the shell's own choice of light, dark or the system's look: the same three commands as the palette and the switch of
 // the bar, read and run here (Sigrid's command registry), so the page keeps no theme of its own. The glass is Imago's (`useGlass`):
 // off until the person chooses, kept by the window, and only in Muro's own window on Windows. The AI engine is the registry's `settings.ai`, which the service checks
 // (`ai.rs`): what answers a simulation (a coding agent on this computer, or an OpenAI-compatible API) and the agent that adapts a plugin and changes a project.
 import * as React from 'react';
 import { useGlass, useNotify, useWindow } from '@acaprino/imago';
-import { Button, Cluster, Icon, Input, Page, Section, Select, Switch, Text, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
+import { Button, Card, Cluster, Column, Icon, Input, Page, Section, Select, Switch, Text, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
 import { SettingRow } from '@acaprino/sigrid/components';
 import { useCommands } from '@acaprino/sigrid/assemblies';
 import type { AgentModel, AiSettings, Settings as RegistrySettings, Snapshot } from '../types.ts';
-import { harnessNames, intervalOptions } from '../model.ts';
+import { autoSyncPolicy, configuredAiAgents, harnessNames } from '../model.ts';
 import { message } from '../words.ts';
 import { useRegistry } from '../state/registry.tsx';
 import { atRevision } from './project/write/DeleteDialog.tsx';
@@ -70,40 +70,60 @@ function useSaveSettings() {
   return { snapshot, saving, save, saveAi };
 }
 
-/** The automatic sync and how often it checks. Until the registry is read there is nothing to show. */
+/** Continuous realtime sync and the granular sublist of what it auto-applies. Until the registry is read there is nothing to show. */
 function SyncSettings() {
   const { snapshot, saving, save } = useSaveSettings();
   if (!snapshot) return null;
   const settings = snapshot.registry.settings;
+  const policy = autoSyncPolicy(settings);
+  const subDisabled = saving || !settings.auto_sync;
 
-  const options = intervalOptions(settings.interval_minutes).map(([minutes, label]) => ({ value: String(minutes), label }));
   return (
-    <Section title="Sync" icon={<Icon name="refresh" />}>
+    <Section title="Realtime sync" icon={<Icon name="refresh" />}>
       <SettingRow
-        label="Automatic sync"
-        description="Muro checks your list on its own and installs and updates what is ready. It never uninstalls without asking."
-        control={<Switch aria-label="Automatic sync" checked={settings.auto_sync} disabled={saving} onCheckedChange={on => void save({ auto_sync: on })} />}
+        label="Continuous scan"
+        description="Watches tracked .mp files and harness folders continuously with minimal overhead, and applies enabled actions automatically."
+        control={<Switch aria-label="Continuous scan" checked={settings.auto_sync} disabled={saving} onCheckedChange={on => void save({ auto_sync: on })} />}
       />
-      <SettingRow
-        label="Check"
-        description={settings.auto_sync ? 'How often the automatic sync looks for changes.' : 'Used when the automatic sync is on.'}
-        control={<Select aria-label="How often to check" options={options} value={String(settings.interval_minutes)} disabled={saving}
-          onValueChange={value => void save({ interval_minutes: Number(value) })} />}
-      />
+      <Card variant="quiet" pad="md">
+        <Column gap="md">
+          <Text variant="strong">Apply automatically during continuous scan</Text>
+          <SettingRow
+            label="Install and update tracked plugins"
+            description="Installs newly selected plugins and updates tracked builds automatically."
+            control={<Switch aria-label="Install and update tracked plugins" checked={policy.installUpdate} disabled={subDisabled}
+              onCheckedChange={on => void save({ auto_install_update: on })} />}
+          />
+          <SettingRow
+            label="Re-enable and restore missing files"
+            description="Re-activates switched-off managed plugins and restores missing files."
+            control={<Switch aria-label="Re-enable and restore missing files" checked={policy.restore} disabled={subDisabled}
+              onCheckedChange={on => void save({ auto_restore: on })} />}
+          />
+          <SettingRow
+            label="Remove unlisted plugins immediately"
+            description="Immediately uninstalls any plugin outside your list on harnesses set for removal, without waiting for manual confirmation."
+            control={<Switch aria-label="Remove unlisted plugins immediately" checked={policy.removeUnlisted} disabled={subDisabled}
+              onCheckedChange={on => void save({ auto_remove_unlisted: on })} />}
+          />
+        </Column>
+      </Card>
     </Section>
   );
 }
 
 const ENGINES = [{ value: 'harness', label: 'A coding agent on this computer' }, { value: 'api', label: 'An OpenAI-compatible API' }];
-const AGENTS = [{ value: 'claude-code', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }];
 
-/** The AI engine: what answers a simulation, the coding agent that adapts a plugin and changes a project, the model it starts with, and the budget of a simulation. The key is never a setting: only the name of the
+/** The AI engine: what answers a simulation, the coding agent (taken from configured harnesses) that adapts a plugin and changes a project, the model it starts with, and the budget of a simulation. The key is never a setting: only the name of the
  * environment variable it is read from. A text is saved when it is left or confirmed with Enter; what the service refuses (`ai.rs`) is said and the field shows what is saved. */
 function AiEngineSettings() {
   const { snapshot, saving, saveAi } = useSaveSettings();
+  const notify = useNotify();
   if (!snapshot) return null;
   const ai = snapshot.registry.settings.ai;
   const api = ai.engine === 'api';
+  const { options, syncOnly } = configuredAiAgents(snapshot.registry.targets, ai.harness);
+  const groups = syncOnly.length ? [{ label: 'Sync only (not an AI engine yet)', options: syncOnly.map(({ value, label }) => ({ value, label })) }] : undefined;
   return (
     <Section title="AI" icon={<Icon name="ai" />}>
       <SettingRow
@@ -113,8 +133,15 @@ function AiEngineSettings() {
       />
       <SettingRow
         label="Coding agent"
-        description="Runs on this computer with its own credentials. Adapting a plugin and changing a project need Claude Code, the only agent Muro can hold to a budget."
-        control={<Select aria-label="Coding agent" options={AGENTS} value={ai.harness} disabled={saving} onValueChange={value => void saveAi({ harness: value as AiSettings['harness'] })} />}
+        description="Populated from your configured harnesses. Adapting a plugin and changing a project need Claude Code, the only agent Muro can hold to a budget."
+        control={<Select aria-label="Coding agent" options={options} groups={groups} value={ai.harness} disabled={saving} onValueChange={value => {
+          const unsupported = syncOnly.find(o => o.value === value);
+          if (unsupported) {
+            notify(`${unsupported.name} is configured for plugin sync only and cannot run AI tasks yet.`);
+            return;
+          }
+          void saveAi({ harness: value as AiSettings['harness'] });
+        }} />}
       />
       <AgentModelSetting key={ai.harness} harness={ai.harness} value={ai.harness_model} disabled={saving} onSave={harness_model => saveAi({ harness_model })} />
       <SettingRow

@@ -30,6 +30,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable, Iterator, NamedTuple
 
+from . import __version__
 from .core import SLUG_PATTERN, is_device_name, validate_plugin_identity
 from .custom_instructions import DIRECTORY as CUSTOM_INSTRUCTIONS
 from .delivery import FORMS
@@ -437,6 +438,8 @@ def info(mp: Path, cache_root: Path) -> dict[str, Any]:
         "system_prompt": data["system_prompt"],
         "graph": {"entries": entries, "capabilities": data["capabilities"], "examples": data["examples"]},
         "export_harnesses": _export_harnesses(folder / "release" / plugin["slug"] / "adapters"),
+        "built_with_muro": meta.get("muro_version"),
+        "muro_version": __version__,
         "files": _file_rows(
             plugin, meta, inputs=len(sources), decisions=len(decisions), capabilities=len(data["capabilities"]),
             entries=len(entries) if entries_doc else None, examples=len(data["examples"]),
@@ -470,6 +473,9 @@ def summary(mp: Path, cache_root: Path) -> dict[str, Any]:
         "examples": len(graph["examples"]),
         "records": len(full["records"]),
         "runs": len(full["history"]),
+        "export_harnesses": full["export_harnesses"],
+        "built_with_muro": full["built_with_muro"],
+        "muro_version": full["muro_version"],
         "digest": full["digest"],
     }
 
@@ -669,6 +675,11 @@ def _project_json_errors(data: Any, slug: str) -> str | None:
     if repository is not None and not (isinstance(repository, dict) and all(
             isinstance(repository.get(key), str) for key in ("url", "branch", "tag_prefix"))):
         return "repository must be null or {url, branch, tag_prefix}"
+    muro_version = data.get("muro_version")
+    if muro_version is not None and (
+            not isinstance(muro_version, str) or len(muro_version) > 40
+            or any(ord(char) < 32 or ord(char) == 127 for char in muro_version)):
+        return "muro_version must be null or a short version string"
     return None
 
 

@@ -175,13 +175,15 @@ await test('a refused save keeps the inspector and its values, with the reason; 
   await notice(page, 'Muro no longer manages OpenCode isolated test.').waitFor();
 });
 
-await test('a harness opens in the docked inspector at 1512 and the table stays beside it; Escape closes it, and a change asks once and keeps what was typed', 'changes', {}, async app => {
+await test('a harness opens in the overlay inspector at 1512 without shifting the table; Escape closes it, and a change asks once and keeps what was typed', 'changes', {}, async app => {
   const { page } = app;
+  await ready(page);
+  const before = await page.getByRole('table').first().boundingBox();
   const panel = await openHarness(page, 'Codex isolated test');
-  assert.equal(await panel.getAttribute('data-inspector-form'), 'docked');
+  assert.equal(await panel.getAttribute('data-inspector-form'), 'drawer');
   const [table, side] = await Promise.all([page.getByRole('table').first().boundingBox(), panel.boundingBox()]);
-  assert.ok(table.x + table.width <= side.x + 1, 'docked beside the table, never over it');
-  assert.equal(await column(page, 'Codex isolated test').isEnabled(), true, 'the table is still usable');
+  assert.ok(Math.abs(table.width - before.width) <= 1, 'overlay inspector never shrinks or shifts the table');
+  assert.ok(side.width > 0);
   await page.keyboard.press('Escape');
   await panel.waitFor({ state: 'hidden' });
   await column(page, 'Codex isolated test').click();
@@ -199,12 +201,12 @@ await test('a harness opens in the docked inspector at 1512 and the table stays 
 
 await test('another harness over a form with changes asks first, and Keep editing stays on the first one', 'two-harnesses', {}, async app => {
   const { page } = app;
-  const panel = await openHarness(page, 'Codex isolated test');
+  const panel = await openHarness(page, 'OpenCode isolated test');
   await panel.locator('input[name="name"]').fill('Edited');
-  await column(page, 'OpenCode isolated test').click();
-  await confirmOf(page, 'Discard changes to Codex isolated test?').waitFor();
+  await column(page, 'Codex isolated test').click();
+  await confirmOf(page, 'Discard changes to OpenCode isolated test?').waitFor();
   await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
-  await headingOf(panel, 'Codex isolated test').waitFor();
+  await headingOf(panel, 'OpenCode isolated test').waitFor();
   assert.equal(await panel.locator('input[name="name"]').inputValue(), 'Edited', 'Keep editing keeps the first form');
 });
 

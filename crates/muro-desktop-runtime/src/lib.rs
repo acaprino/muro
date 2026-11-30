@@ -12,6 +12,7 @@ pub mod projects;
 pub mod simulate;
 pub mod sync_gate;
 pub mod tray;
+pub mod watch;
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -105,14 +106,13 @@ fn request_with_progress(
     }
 }
 
-/// One sync of the enabled harnesses, for the tray and the background worker: a registry
-/// `check`, then, when `apply` (default true) and the plan has operations other than removals,
-/// an `apply` of that plan that leaves its blockers and its removals out: the worker never
-/// uninstalls, a person confirms removals in the app. With `apply` false it only checks. The
-/// outcome is recorded for the Activity page: an `Automatic sync` when it applies, a
-/// `Background check` when it only checks; failed with the error, or with the sources that could
-/// not be resolved and the blockers as the message (they are a result, not an error), else
-/// complete with what was applied or is waiting, and how many removals wait for confirmation.
+/// One sync of the enabled harnesses, for the tray and the continuous background watcher: a registry
+/// `check`, then, when `apply` (default true), an `apply` of the operations allowed by the owner's
+/// granular settings (`auto_install_update`, `auto_restore`, `auto_remove_unlisted`), leaving blockers
+/// out. Unlisted removals run automatically only when `auto_remove_unlisted` is explicitly enabled;
+/// otherwise they wait for a person's confirmation (ADR-0029, amended 2026-11-30). With `apply` false
+/// it only checks. The outcome is recorded for the Activity page: an `Automatic sync` when it applies,
+/// a `Background check` when it only checks.
 fn sync_now(data: &Path, payload: &Value) -> Result<Value> {
     let apply = match &payload["apply"] {
         Value::Null => true,
@@ -154,8 +154,8 @@ fn sync_now(data: &Path, payload: &Value) -> Result<Value> {
 }
 
 /// What a sync that found no blocker tells a person: the changes it applied, or the changes
-/// that are waiting when it only checked, and the removals that wait for a person to confirm
-/// them, which the sync never applies.
+/// that are waiting when it only checked (or left disabled categories out), plus any removals
+/// still waiting for manual confirmation.
 fn summary(apply: bool, result: &Value) -> String {
     let removals = result["removals"].as_u64().unwrap_or(0);
     let (count, said) = if apply {
@@ -174,9 +174,12 @@ fn summary(apply: bool, result: &Value) -> String {
         1 => Some("1 removal waits for your confirmation".to_owned()),
         n => Some(format!("{n} removals wait for your confirmation")),
     };
+    let waiting = result["pending"].as_u64().unwrap_or(0).saturating_sub(removals);
     match (changes, confirmation) {
         (Some(changes), Some(confirmation)) => format!("{changes}. {confirmation}"),
         (Some(message), None) | (None, Some(message)) => message,
+        (None, None) if apply && waiting == 1 => "1 change waiting".into(),
+        (None, None) if apply && waiting > 1 => format!("{waiting} changes waiting"),
         (None, None) if apply => "Nothing to apply".into(),
         (None, None) => "Everything is in sync".into(),
     }
@@ -184,6 +187,8 @@ fn summary(apply: bool, result: &Value) -> String {
 
 /// The result of one sync, and the names of the plugins whose source could not be resolved.
 fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
+    use muro_registry::service::{AutoCategory, auto_category};
+
     let checked = request(data, "check", json!({}))?;
     let unchecked = checked["errors"]
         .as_array()
@@ -201,25 +206,52 @@ fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
                 .to_owned()
         })
         .collect();
+    let settings = &checked["snapshot"]["registry"]["settings"];
+    let auto_install_update = settings["auto_install_update"].as_bool().unwrap_or(true);
+    let auto_restore = settings["auto_restore"].as_bool().unwrap_or(true);
+    let auto_remove_unlisted = settings["auto_remove_unlisted"].as_bool().unwrap_or(false);
+
     let plan = &checked["plan"];
     let planned = plan["operations"]
         .as_array()
         .context("Plan operations missing")?;
     let operations = planned.len();
-    // A removal, or a broken marketplace that takes plugins with it, waits for a person.
-    let removals = planned.iter().filter(|op| muro_registry::service::uninstalls(op)).count();
-    let others = operations - removals;
-    // A removal is applied only on a person's confirmation, which the worker cannot give.
-    let applied = if apply && others > 0 {
-        let payload = json!({"plan_id":plan["id"],"allow_blocked":true,"skip_removals":true});
+    let removals = planned
+        .iter()
+        .filter(|op| matches!(auto_category(op), AutoCategory::Remove))
+        .count();
+    let eligible = planned
+        .iter()
+        .filter(|op| match auto_category(op) {
+            AutoCategory::InstallUpdate => auto_install_update,
+            AutoCategory::Restore => auto_restore,
+            AutoCategory::Remove => auto_remove_unlisted,
+        })
+        .count();
+    let applied = if apply && eligible > 0 {
+        let mut payload = json!({
+            "plan_id": plan["id"],
+            "allow_blocked": true,
+            "skip_install_update": !auto_install_update,
+            "skip_restore": !auto_restore,
+            "skip_removals": !auto_remove_unlisted,
+        });
+        if auto_remove_unlisted && removals > 0 {
+            payload["confirm_removals"] = json!(removals);
+        }
         muro_registry::service::request(data, "apply", payload)?;
-        others
+        eligible
     } else {
         0
     };
+    let waiting_removals = if apply && auto_remove_unlisted {
+        0
+    } else {
+        removals
+    };
     Ok((
         json!({"applied":applied,"pending":operations - applied,
-               "blockers":plan["blockers"],"errors":checked["errors"],"removals":removals}),
+               "blockers":plan["blockers"],"errors":checked["errors"],"removals":waiting_removals}),
         unchecked,
     ))
 }

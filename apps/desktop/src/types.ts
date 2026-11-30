@@ -13,7 +13,7 @@ export interface AiSettings { engine:AiEngine; harness:AiHarness; harness_model:
 /** A model a coding agent lists (`models {harness}`): `value` is what the agent takes as its model. */
 export interface AgentModel { value:string; name:string; description:string }
 /** `agent` is the old setting of the harness: the service keeps it equal to `ai.harness`. */
-export interface Settings { auto_sync:boolean; interval_minutes:number; close_to_tray:boolean; agent:string; python:string; factory_path:string; ai:AiSettings }
+export interface Settings { auto_sync:boolean; auto_install_update?:boolean; auto_restore?:boolean; auto_remove_unlisted?:boolean; interval_minutes:number; close_to_tray:boolean; agent:string; python:string; factory_path:string; ai:AiSettings }
 export interface ProjectFile { id:string; path:string }
 export interface Registry { schema:number; revision:number; plugins:Plugin[]; projects?:ProjectFile[]; targets:Target[]; settings:Settings }
 /** `present` is false for a Claude Code record whose files are gone (its `installPath` is not a folder); a harness that does not say, or an entry without the field, has them.
@@ -61,7 +61,7 @@ export type ActivityFilter = 'all'|'sync'|'ai'|'problems';
 /** `project.json` of a project file. */
 export interface ProjectMeta { schema:number; name:string; slug:string; version:string; author:string; created:string; changed:string; repository:{url:string;branch:string;tag_prefix:string}|null; builtin:boolean }
 /** What the action `projects` returns for each listed project: its id and file, then what `muro project info` knows in short (a count the runtime does not send is absent), or `error` when the file is missing or invalid. */
-export interface ProjectSummary extends ProjectFile { project?:ProjectMeta; plugin?:{name:string;slug:string;version:string}; inputs?:number; capabilities?:number; entries?:number; examples?:number; records?:number; runs?:number; digest?:string; error?:string }
+export interface ProjectSummary extends ProjectFile { project?:ProjectMeta; plugin?:{name:string;slug:string;version:string}; inputs?:number; capabilities?:number; entries?:number; examples?:number; records?:number; runs?:number; digest?:string; built_with_muro?:string|null; muro_version?:string|null; export_harnesses?:string[]; error?:string }
 export type DecisionForm = 'capability'|'always-on'|'hook'|'mcp-server'|'package-tool'|'dropped';
 export interface ProjectInput { id:string; url:string|null; pin:string; release:string|null; commit:string|null; license:string|null; paths:string[]; became:Record<DecisionForm,number> }
 export interface ProjectDecision { source:string; content:string; form:DecisionForm; targets:string[]; reason:string }
@@ -71,7 +71,7 @@ export interface ProjectRun { id:string; time:string; version:string; status:'co
 export interface GraphCapability { id:string; title:string; [key:string]:unknown }
 export interface GraphExample { [key:string]:unknown }
 /** What the action `project {id}` returns: `muro project info` of the file as it is. */
-export interface ProjectInfo { project:ProjectMeta; plugin:{name:string;slug:string;version:string;description:string}; inputs:ProjectInput[]; decisions:ProjectDecision[]; records:ProjectRecord[]; history:ProjectRun[]; changelog:string; prompts:{file:string;text:string}[]; instructions?:InstructionFile[]; system_prompt?:string; export_harnesses?:string[]; graph:{entries:{name:string;description:string;capabilities:string[]}[];capabilities:GraphCapability[];examples:GraphExample[]}; files:{part:string;path:string;detail:string}[]; digest:string }
+export interface ProjectInfo { project:ProjectMeta; plugin:{name:string;slug:string;version:string;description:string}; inputs:ProjectInput[]; decisions:ProjectDecision[]; records:ProjectRecord[]; history:ProjectRun[]; changelog:string; prompts:{file:string;text:string}[]; instructions?:InstructionFile[]; system_prompt?:string; export_harnesses?:string[]; built_with_muro?:string|null; muro_version?:string|null; graph:{entries:{name:string;description:string;capabilities:string[]}[];capabilities:GraphCapability[];examples:GraphExample[]}; files:{part:string;path:string;detail:string}[]; digest:string }
 /** One of the owner's Markdown files under `custom-instructions/` as `muro project info` reads it: its path relative to that folder and its text. */
 export interface InstructionFile { path:string; text:string }
 /** The repository a project is published from: the https address, the branch and the prefix of its release tags. */

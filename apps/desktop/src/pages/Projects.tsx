@@ -8,9 +8,10 @@ import { useFocusKept, useNotify } from '@acaprino/imago';
 import { message, unknownTo } from '../words.ts';
 import { Workspace } from './project/Workspace.tsx';
 import { DeleteDialog, atRevision, nameOf } from './project/write/DeleteDialog.tsx';
-import { JobCard } from './project/write/JobCard.tsx';
-import { busyReason, editBlockedReason, pickProjectFile, runningOn } from './project/write/jobs.ts';
+import { GatedButton, JobCard } from './project/write/JobCard.tsx';
+import { busyReason, editBlockedReason, exporterUpgrade, pickProjectFile, runningOn } from './project/write/jobs.ts';
 import { NewProjectDialog } from './project/write/NewProjectDialog.tsx';
+import { RebuildDialog } from './project/write/RebuildDialog.tsx';
 import { useJobs } from './project/write/useJobs.tsx';
 import { countsOf } from './project/lines.ts';
 
@@ -97,6 +98,7 @@ function ProjectList({ list, error, loadList, showOpened }: {
   const [removal, setRemoval] = React.useState<{ open: boolean; target: ProjectSummary | null }>({ open: false, target: null });
   const [removing, setRemoving] = React.useState(false);
   const [deletion, setDeletion] = React.useState<{ open: boolean; target: ProjectSummary | null }>({ open: false, target: null });
+  const [rebuilding, setRebuilding] = React.useState<{ open: boolean; target: ProjectSummary | null }>({ open: false, target: null });
   const newButton = React.useRef<HTMLButtonElement>(null);
   /** The heading of the page: where focus goes when the button it was on is gone (a project deleted) or off (a run started). */
   const heading = React.useRef<HTMLSpanElement>(null);
@@ -159,8 +161,10 @@ function ProjectList({ list, error, loadList, showOpened }: {
           <ProjectRow
             key={p.id}
             p={p}
+            busyReason={busy}
             deleteReason={editBlockedReason(runningOn(jobs, p.id))}
             onOpen={() => project.open(p.id)}
+            onRebuild={() => setRebuilding({ open: true, target: p })}
             onRemove={() => setRemoval({ open: true, target: p })}
             onDelete={() => setDeletion({ open: true, target: p })}
           />
@@ -170,6 +174,7 @@ function ProjectList({ list, error, loadList, showOpened }: {
   );
 
   const asked = removal.target, installed = !!asked && !!snapshot?.registry.plugins.some(x => x.project === asked.id);
+  const rebuildTarget = rebuilding.target;
   return (
     <Page>
       <Split>
@@ -187,6 +192,14 @@ function ProjectList({ list, error, loadList, showOpened }: {
       <JobCard projectId={null} />
       {body}
       <NewProjectDialog open={making} onOpenChange={setMaking} listed={list ?? []} restoreFocusTo={newButton} focusAfterStart={heading} />
+      {rebuildTarget?.digest ? (
+        <RebuildDialog
+          id={rebuildTarget.id}
+          info={{ ...rebuildTarget, digest: rebuildTarget.digest }}
+          open={rebuilding.open}
+          onOpenChange={open => setRebuilding(r => ({ ...r, open }))}
+        />
+      ) : null}
       <Dialog
         open={removal.open}
         onOpenChange={open => { if (!open && !removing) setRemoval(r => ({ ...r, open: false })); }}
@@ -215,8 +228,9 @@ function ProjectList({ list, error, loadList, showOpened }: {
 /** One project file of the list: its name (which opens it), its version, its file and what it holds; or, for a file that cannot be read, why. What takes it away
  * ("Remove from list…", "Delete…") is in its More menu, not beside its name as the row's only buttons. "Delete…" is off while an AI run is changing the project
  * (`deleteReason` says why). */
-function ProjectRow({ p, deleteReason, onOpen, onRemove, onDelete }: { p: ProjectSummary; deleteReason: string | null; onOpen: () => void; onRemove: () => void; onDelete: () => void }) {
+function ProjectRow({ p, busyReason: busy, deleteReason, onOpen, onRebuild, onRemove, onDelete }: { p: ProjectSummary; busyReason: string | null; deleteReason: string | null; onOpen: () => void; onRebuild: () => void; onRemove: () => void; onDelete: () => void }) {
   const name = nameOf(p), counts = countsOf(p);
+  const upgrade = !p.error ? exporterUpgrade(p) : null;
   return (
     <TableRow>
       <TableCell grow>
@@ -226,19 +240,27 @@ function ProjectRow({ p, deleteReason, onOpen, onRemove, onDelete }: { p: Projec
               ? <Text variant="strong" truncate title={p.path}>{fileOf(p.path)}</Text>
               : <Button variant="link" size="inline" onClick={onOpen}><Text truncate>{name}</Text></Button>}
             {!p.error && p.plugin?.version ? <Text variant="note">{p.plugin.version}</Text> : null}
+            {!p.error && upgrade?.builtWith ? <Text variant="note">· Muro {upgrade.builtWith}</Text> : null}
             {p.error ? <Badge tone="danger">Cannot be read</Badge> : null}
+            {upgrade?.needed ? <Badge tone="warning" title={`Re-export with ${upgrade.current ? `Muro ${upgrade.current}` : 'this Muro'} without AI or cost`}>Exporter update</Badge> : null}
           </Cluster>
-          <Text variant="note" truncate>{p.path}</Text>
+          <Text variant="note" mono truncate title={p.path}>{p.path}</Text>
           {p.error ? <Text tone="danger">{p.error}</Text> : counts ? <Text variant="note">{counts}</Text> : null}
         </Column>
       </TableCell>
       <TableCell align="end">
         <Cluster justify="end" wrap={false}>
+          {upgrade?.needed && p.digest ? (
+            <GatedButton off={busy} variant="outline" size="sm" onClick={onRebuild}><Icon name="refresh" />Rebuild (no AI)</GatedButton>
+          ) : null}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label={`More for ${name}`}><Icon name="more" /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              {!p.error && p.digest && p.export_harnesses?.length !== 0 ? (
+                <DropdownMenuItem disabled={busy !== null} title={busy ?? undefined} onSelect={onRebuild}><Icon name="refresh" />Rebuild (no AI)…</DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem onSelect={onRemove}><Icon name="minus" />Remove from list…</DropdownMenuItem>
               <DropdownMenuItem variant="destructive" disabled={deleteReason !== null} title={deleteReason ?? undefined} onSelect={onDelete}><Icon name="delete" />Delete…</DropdownMenuItem>
             </DropdownMenuContent>
