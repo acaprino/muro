@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sync — Installed, Not in Your List — Wireframe</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #e0e0e0; display: flex; justify-content: center; padding: 20px 0; }
+        .wf-screen { width: 375px; min-height: 667px; background: #f5f5f5; border: 2px dashed #ccc; display: flex; flex-direction: column; }
+        .wf-header { background: #e8e8e8; border-bottom: 1px dashed #ccc; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; font-size: 16px; font-weight: 600; color: #444; }
+        .wf-content { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+        .wf-card { background: #fff; border: 1px dashed #ccc; border-radius: 4px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+        .wf-radio { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #333; margin-top: 4px; }
+        .wf-list-item { background: #fff; border: 1px dashed #ccc; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: #444; }
+        .wf-list-item + .wf-list-item { border-top: none; }
+        .wf-button-secondary { background: #fff; border: 1px dashed #999; padding: 6px 9px; font-size: 12px; color: #444; border-radius: 4px; cursor: pointer; white-space: nowrap; }
+        .wf-pill { display: inline-block; padding: 2px 6px; font-size: 10px; background: #d8d8d8; border: 1px dashed #888; border-radius: 4px; color: #222; font-weight: 600; }
+        .wf-label { font-size: 11px; color: #777; font-weight: 600; text-transform: uppercase; }
+        .wf-subtitle { font-size: 12px; color: #666; }
+        .wf-tab-bar { background: #e8e8e8; border-top: 1px dashed #ccc; padding: 8px 0; display: flex; justify-content: space-around; margin-top: auto; }
+        .wf-tab-item { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10px; color: #888; }
+        .wf-tab-item.active { color: #222; font-weight: 600; }
+        .wf-icon-placeholder { width: 20px; height: 20px; background: #ddd; border: 1px dashed #bbb; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #666; }
+        .wf-footer { font-size: 10px; color: #999; text-align: center; padding: 8px; border-top: 1px dashed #ddd; }
+        a.wf-link { color: inherit; text-decoration: none; display: contents; }
+        a.wf-link:hover > * { opacity: 0.72; }
+    </style>
+</head>
+<body>
+    <div class="wf-screen">
+        <div class="wf-header">
+            <span>Muro · Sync</span>
+            <a href="sync.html" class="wf-link"><span style="font-size:12px; color:#555;">&larr; Sync table</span></a>
+        </div>
+
+        <div class="wf-content">
+            <div class="wf-card">
+                <div class="wf-label">Installed, not in your list (2 plugins)</div>
+                <div class="wf-subtitle">Synchronized with <a href="settings.html" style="color:#333;">Settings &rarr; Realtime sync</a>. Vertical radio on narrow screens, horizontal on wide.</div>
+                <div class="wf-radio">
+                    <div>&#9675; Leave alone</div>
+                    <div>&#9675; Uninstall, asking first</div>
+                    <div><strong>&#9673; Remove immediately in realtime</strong></div>
+                </div>
+            </div>
+
+            <div>
+                <div class="wf-list-item">
+                    <div>
+                        <strong>local-helper</strong>
+                        <div class="wf-subtitle">v0.3.0 · on Claude Code</div>
+                        <span class="wf-pill">Removed automatically in realtime</span>
+                    </div>
+                    <a href="sync.html" class="wf-link">
+                        <div class="wf-button-secondary">+ Add to my list</div>
+                    </a>
+                </div>
+                <div class="wf-list-item">
+                    <div>
+                        <strong>scratch-skills</strong>
+                        <div class="wf-subtitle">v0.1.0 · on Codex</div>
+                        <span class="wf-pill">Removed automatically in realtime</span>
+                    </div>
+                    <a href="sync.html" class="wf-link">
+                        <div class="wf-button-secondary">+ Add to my list</div>
+                    </a>
+                </div>
+            </div>
+        </div>
+
+        <div class="wf-tab-bar">
+            <a href="sync.html" class="wf-link">
+                <div class="wf-tab-item active">
+                    <div class="wf-icon-placeholder">&#8635;</div>
+                    Sync
+                </div>
+            </a>
+            <a href="projects.html" class="wf-link">
+                <div class="wf-tab-item">
+                    <div class="wf-icon-placeholder">&#9635;</div>
+                    Projects
+                </div>
+            </a>
+            <a href="activity.html" class="wf-link">
+                <div class="wf-tab-item">
+                    <div class="wf-icon-placeholder">&#9716;</div>
+                    Activity
+                </div>
+            </a>
+            <a href="settings.html" class="wf-link">
+                <div class="wf-tab-item">
+                    <div class="wf-icon-placeholder">&#9881;</div>
+                    Settings
+                </div>
+            </a>
+        </div>
+
+        <div class="wf-footer">Sync — Installed, Not in Your List (3-Way Rule) &mdash; UC-004</div>
+    </div>
+</body>
+</html>

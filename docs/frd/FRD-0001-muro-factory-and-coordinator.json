@@ -1,0 +1,429 @@
+{
+  "accepted_at_sha": null,
+  "accepted_on": null,
+  "author": "Alfio Caprino",
+  "conflicts": [],
+  "created_from_task": "lessons-from-first-real-use",
+  "entities": [
+    {
+      "entity_type": "PERSON",
+      "evidence": [
+        {
+          "document_sha256": "8b9727d301ff8a6740ea3bae743a5eb6c7a7da429a5d261b0e095f2504aeb4a3",
+          "end": 163,
+          "excerpt": "author: Alfio Caprino",
+          "path": "docs/adr/ADR-0001-factory-and-coordinator.md",
+          "start": 142
+        }
+      ],
+      "id": "ENT-001",
+      "name": "Alfio Caprino",
+      "status": "extracted"
+    },
+    {
+      "entity_type": "PERSON",
+      "evidence": [
+        {
+          "document_sha256": "a62ef93154ac2819948448f52177d2a954857e31159462a5f53d426f1f2c8d18",
+          "end": 12403,
+          "excerpt": "marketplaces/mattpocock@4ae2317d",
+          "path": "docs/adr/ADR-0002-simplified-router-branding-and-license-gate.md",
+          "start": 12371
+        }
+      ],
+      "id": "ENT-002",
+      "name": "Matt Pocock",
+      "status": "extracted"
+    }
+  ],
+  "frd_id": "FRD-0001",
+  "last_verified_sha": null,
+  "proposed_at_sha": "77b7a76584d996ca3a54b4ee12e4482f0c2842eb",
+  "proposed_on": "2026-11-11",
+  "relationships": [
+    {
+      "evidence": [
+        {
+          "document_sha256": "a62ef93154ac2819948448f52177d2a954857e31159462a5f53d426f1f2c8d18",
+          "end": 12403,
+          "excerpt": "marketplaces/mattpocock@4ae2317d",
+          "path": "docs/adr/ADR-0002-simplified-router-branding-and-license-gate.md",
+          "start": 12371
+        }
+      ],
+      "id": "REL-001",
+      "source": "ENT-001",
+      "status": "extracted",
+      "target": "ENT-002",
+      "type": "CURATES_UPSTREAM_SOURCE_FROM"
+    }
+  ],
+  "requirements": [
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0001-factory-and-coordinator.md",
+          "excerpt": "The user must never have to remember a skill name, install a plugin by hand, or know which skill pairs with which."
+        },
+        {
+          "path": "docs/adr/ADR-0013-runtime-lifecycle-discovery-and-factory-isolation.md",
+          "excerpt": "SKILL.md generates a bounded (<= 1024 chars) 'Use when...' description from plugin.description or the catalog's capability titles and intents."
+        }
+      ],
+      "id": "REQ-001",
+      "status": "extracted",
+      "text": "The user never has to remember an absorbed skill name or manually pair skills; a package with procedural capabilities generates an umbrella skill exposing at most one configurable user-facing command (/<command>) and a bounded domain-rich 'Use when...' SKILL.md description for natural-language host discovery. A package containing only permanent policy emits no discoverable SKILL.md."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0001-factory-and-coordinator.md",
+          "excerpt": "The result must run identically on Claude Code, Codex, Pi, OpenCode and Hermes from the first release."
+        },
+        {
+          "path": "docs/adr/ADR-0011-factory-separate-from-its-packages.md",
+          "excerpt": "Muro is the factory: muro/, prompts/ and muro_build.py. It holds no package-specific knowledge."
+        }
+      ],
+      "id": "REQ-002",
+      "status": "extracted",
+      "text": "Muro is a standard-library-only Python 3.10+ factory separate from the packages it builds (such as examples/marionette/), emitting standalone packages with shared coordination mechanics and each host's native policy channel across Claude Code, Codex, Pi, OpenCode and Hermes, with no package-specific rules leaked into muro/ or prompts/."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0002-simplified-router-branding-and-license-gate.md",
+          "excerpt": "sources.json defines plugin.slug, plugin.name, plugin.command, and plugin.version."
+        },
+        {
+          "path": "docs/adr/ADR-0013-runtime-lifecycle-discovery-and-factory-isolation.md",
+          "excerpt": "Every direct and step instruction payload includes state_dir, map_path and recorded_outputs."
+        }
+      ],
+      "id": "REQ-003",
+      "status": "extracted",
+      "text": "sources.json defines the package identity (slug, name, command, version, optional description, install_policy, language, and stack rules), parameterizing dist/<slug>/, /<command>, NOTICE.md, GUIDE.html, and .<slug>/map.md while rejecting hardcoded .muro/ paths when slug != 'muro'."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0002-simplified-router-branding-and-license-gate.md",
+          "excerpt": "muro_build.py fails closed if plugin.slug or plugin.command is empty, non-kebab-case, or matches a reserved host command."
+        }
+      ],
+      "id": "REQ-004",
+      "status": "extracted",
+      "text": "muro_build.py prevents naming collisions across three levels: stripping upstream public commands, enforcing unique capability IDs and per-source script namespaces (scripts/<source-id>/), and rejecting reserved native host commands or colliding installed plugins."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0005-apache-appendix-notice-in-license-gate.md",
+          "excerpt": "The gate must keep failing closed on any change to the license terms."
+        },
+        {
+          "path": "docs/adr/ADR-0006-license-file-inside-the-source-folder.md",
+          "excerpt": "A source may declare license_path, a plain repository-relative file path."
+        },
+        {
+          "path": "docs/adr/ADR-0009-pin-mode-per-source.md",
+          "excerpt": "Every source declares pin, one of: release, head, static."
+        }
+      ],
+      "id": "REQ-005",
+      "status": "extracted",
+      "text": "muro_build.py --check-sources verifies every source's 40-character commit SHA, declared pin mode (release tag, upstream head, or static commit), MIT or Apache-2.0 license (root or scoped license_path with nested-license checks), and UTF-8 non-binary selected_paths; --offline-pins validates manifest pins and local repositories while explicitly disclosing skipped remote fetches."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0003-ai-owned-intent-classification.md",
+          "excerpt": "The current schema has ten mandatory frontmatter fields; the router remains six columns."
+        },
+        {
+          "path": "docs/adr/ADR-0012-data-flow-and-conditional-prerequisites.md",
+          "excerpt": "Two optional capability frontmatter fields, both authored by the harmonizing AI: reads and needs."
+        },
+        {
+          "path": "docs/adr/ADR-0013-runtime-lifecycle-discovery-and-factory-isolation.md",
+          "excerpt": "Frontmatter parsing remains Python standard-library-only and rejects unknown keys and multiline '- ' YAML list lines."
+        },
+        {
+          "path": "docs/adr/ADR-0018-checks-scoped-to-the-step-intent.md",
+          "excerpt": "A capability with more than one intent\n   declares `intent_checks`"
+        }
+      ],
+      "id": "REQ-006",
+      "status": "extracted",
+      "text": "Capabilities carry 10 mandatory frontmatter fields (id, role, when, after, outputs, checks, intents, tools, hooks, conflicts), optional reads, needs, output_types, resumable, intent_checks and check_conditions fields, and a mandatory ## Sources section, mirrored in a 6-column ROUTER.md (id | role | when | after | outputs | intents) and strictly validated with unknown frontmatter keys rejected. A capability with more than one intent must declare intent_checks."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0008-llm-owned-intake-and-unification.md",
+          "excerpt": "Harmonizer AI synthesizes knowledge and chooses coherent responsibilities, merges, alternatives, real prerequisites and conflict resolutions."
+        }
+      ],
+      "id": "REQ-007",
+      "status": "extracted",
+      "text": "Intake, harmonization and runtime task classification are performed semantically by the host LLM from source and catalog meaning; manifest order, matching labels, regex and keyword lists never decide merges, precedence or runtime routing."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0004-output-owners-conflicts-and-map-writer-lock.md",
+          "excerpt": "every output key has exactly one producer in a resolved plan."
+        },
+        {
+          "path": "docs/adr/ADR-0013-runtime-lifecycle-discovery-and-factory-isolation.md",
+          "excerpt": "Repeated capabilities in one plan use explicit step_id: <cap>#<n> with namespaced output keys."
+        },
+        {
+          "path": "muro/routing.py",
+          "excerpt": "Absent delivery preserves existing catalog bindings; declared policy and hooks belong to the release contract."
+        },
+        {
+          "path": "tests/test_policy_binding.py",
+          "excerpt": "test_changed_policy_rejects_old_decision_and_evidence_without_writes"
+        }
+      ],
+      "id": "REQ-008",
+      "status": "extracted",
+      "text": "Python validates the host AI's explicit selections against task, stack constraints, catalog digest, conditional needs judgments, role variants, declared conflicts and single-owner outputs (supporting explicit step_id instances with namespaced outputs), failing closed without automatic substitution. When delivery.json exists its full validated declaration participates in the digest, so changed permanent policy or hook delivery invalidates previous classifications and saved-map resumes without rewriting their evidence; absent delivery preserves the previous digest format."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0010-release-html-guide.md",
+          "excerpt": "Every successful build generates GUIDE.html for that release, at the package root and in each of the five independently installable host skill directories."
+        }
+      ],
+      "id": "REQ-009",
+      "status": "extracted",
+      "text": "Every release generates an offline, self-contained GUIDE.html (defaulting to English, or Italian via plugin.language) at its root and in every adapter's runtime resource directory, embedding the verified Cytoscape.js bundle, declared after/needs/reads relationships and validated nonempty guide-examples.json scenarios without browser-side task classification. The guide preserves declared delivery decisions, reasons, policy text and hook wirings and uses the runtime's delivery-bound catalog digest, including for packages with no procedural capabilities."
+    },
+    {
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0013-runtime-lifecycle-discovery-and-factory-isolation.md",
+          "excerpt": "Maps track map_status (active or completed)... step validates outputs and batched checks in memory before publishing a single atomic state snapshot."
+        },
+        {
+          "path": "docs/adr/ADR-0018-checks-scoped-to-the-step-intent.md",
+          "excerpt": "A step result carries its `intent`,\n   its scoped `checks` and the conditions among them."
+        }
+      ],
+      "id": "REQ-010",
+      "status": "extracted",
+      "text": "One-step tasks execute in direct mode whenever no active map exists, while multi-step maps support inline/stdin JSON, atomic step batches (outputs + checks), selective upstream preservation (--preserve-completed), token-bound lock recovery (unlock --token), and map completion (complete) restoring direct mode. Each step answers only the checks its capability declares for the intent chosen for that step; check results are pass, fail, not-tested or not-applicable, and not-applicable is accepted only for a check with a declared condition."
+    },
+    {
+      "id": "REQ-011",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0014-discovery-entries.md",
+          "excerpt": "The build emits one skill folder per entry in every host adapter, holding only"
+        },
+        {
+          "path": "docs/adr/ADR-0019-absorbed-originals-named-at-discovery.md",
+          "excerpt": "An entry of `entries.json` may declare `absorbs`"
+        }
+      ],
+      "text": "A package's scope is exactly what its intake absorbed, in any domain. A package may declare AI-authored discovery entries (entries.json): area skills with sharp descriptions that route into the one coordinator, hidden from the slash menu where the host allows, with every absorbed capability in an entry. An entry may declare absorbs, the names from plugin.replaces whose work it does; the build appends a sentence naming them to its description."
+    },
+    {
+      "id": "REQ-012",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0015-design-principles-from-first-real-use.md",
+          "excerpt": "`plan --amend`: when the user refines a request that has an active map"
+        }
+      ],
+      "text": "Every flow works on its second pass: preparation and eval commands are rerunnable without deleting foreign files, releases can be staged with --build --out, and a refined request amends the active map (plan --amend), carrying over only steps whose declared inputs are not redone."
+    },
+    {
+      "id": "REQ-013",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0015-design-principles-from-first-real-use.md",
+          "excerpt": "AI-authored catalog data, or an AI judgment, never a Python proxy."
+        },
+        {
+          "path": "docs/adr/ADR-0019-absorbed-originals-named-at-discovery.md",
+          "excerpt": "**A rule names what it refers to.**"
+        }
+      ],
+      "text": "Facts about meaning are declared, not inferred: a capability declared resumable gets a map even as a single step; plugin.replaces lists the absorbed originals that every INSTALL.md tells the user to switch off, and the entries that absorb them name them where the host chooses a skill; a multi-intent capability declares which checks each intent answers."
+    },
+    {
+      "id": "REQ-014",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0015-design-principles-from-first-real-use.md",
+          "excerpt": "`--prepare-eval` writes the rules, compact catalog and case contexts for the host AI, never the expectations"
+        },
+        {
+          "path": "tests/test_policy_binding.py",
+          "excerpt": "test_eval_receives_exact_policy_and_matches_runtime_and_guide_binding"
+        }
+      ],
+      "text": "Routing quality is evaluated from outside: eval-cases.json holds requests with expected decisions, the host AI classifies them without seeing the expectations, and Python validates and compares. Eval preparation validates delivery.json and supplies its exact always_on policy alongside the catalog, rules and case contexts; preparation, scoring, runtime and guide share the delivery-bound digest, so old eval decisions cannot be scored as current after a policy change. Host-protocol changes are run in a real host with calls, denials, cost and sample size recorded; deterministic adapter simulations and unavailable live checks are reported separately."
+    },
+    {
+      "id": "REQ-015",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0016-delivery-form-and-self-registering-releases.md",
+          "excerpt": "It never picks a form. An invalid document stops the build."
+        }
+      ],
+      "text": "Every intake records in delivery.json what each part of a source becomes (on-demand capability, permanent session policy, active hook or dropped) with a source-grounded reason; the host AI makes that judgment with prompts/delivery.md at intake and reviews it at harmonization. Python validates shape, references, a decision for every source, the policy cap of 6000 characters for each source with an always-on decision (one shared budget, proportional to the contributing intakes) and declared active hook ownership, and never chooses a form. Loading the complete generated native plugin/package registers only its declared delivery, subject to the host's own trust, feature and permission controls; intake, build and classification never install, activate or modify host configuration. All five adapters provide a native policy channel; arbitrary source command-hook wirings are currently accepted only for Claude Code and Codex, with unsupported wirings rejected and host requirements stated in INSTALL.md. Packages without delivery.json retain no automatic policy or hook registration."
+    },
+    {
+      "id": "REQ-016",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "muro/delivery.py",
+          "excerpt": "An explicit, valid permanent policy is a useful package without procedural skills."
+        },
+        {
+          "path": "tests/test_policy_only.py",
+          "excerpt": "test_policy_only_release_has_no_fabricated_capability"
+        },
+        {
+          "path": "tests/test_policy_only.py",
+          "excerpt": "test_policy_only_runtime_requires_ai_and_accepts_no_match_without_state"
+        }
+      ],
+      "text": "A valid explicit always-on delivery may form a package with zero procedural capabilities: capabilities/ may be absent or empty, ROUTER.md retains its valid six-column header with no capability rows, and guide-examples.json remains nonempty with authored no_match or needs_clarification decisions. Build preserves runtime resources, provenance, notices and GUIDE.html in every adapter but emits no fabricated capability, discovery entry or SKILL.md. If its runtime is called, plan still requires an explicit AI classification and never invents a coordinator fallback. Empty packages without a valid nonempty declared policy, including dropped-only delivery, remain invalid."
+    },
+    {
+      "id": "REQ-017",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "muro/claude_adapter.py",
+          "excerpt": "Emit Claude Code's native additive system-prompt module."
+        },
+        {
+          "path": "muro/delivery.py",
+          "excerpt": "Codex's native developer-instruction channel, plus explicitly declared source hooks."
+        },
+        {
+          "path": "muro/native_policy.py",
+          "excerpt": "Expose the skills and, when declared, one structured Pi system-prompt section."
+        },
+        {
+          "path": "muro/native_policy.py",
+          "excerpt": "A dependency-free OpenCode V2 plugin: skills and optional outgoing system text."
+        },
+        {
+          "path": "muro/hermes_adapter.py",
+          "excerpt": "Emit a native Hermes plugin; the host owns prompt assembly and permissions."
+        }
+      ],
+      "text": "Declared policy is delivered through additive host-native channels without replacing existing core instructions: Claude Code uses a prompt.compose module adding a named system-prompt section; Codex uses SessionStart and SubagentStart hooks adding developer instructions, with startup, resume, clear, compact and fork session matching; Pi uses before_agent_start with systemPromptOptions.sections; OpenCode V2 uses context, compaction, generate and title session hooks that append a policy text part only when absent; Hermes uses register_system_prompt_section after memory. The full native adapter, not merely its skill files, must be loaded. INSTALL.md declares the required APIs and host controls; Hermes reports an explicit warning when its prompt-section API is unavailable instead of claiming policy activation. Claude Code, Pi and OpenCode composition preserves other host sections and does not accumulate duplicate policy sections."
+    },
+    {
+      "id": "REQ-018",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "muro/delivery.py",
+          "excerpt": "Keep declared argv and installed paths out of the host's shell syntax."
+        },
+        {
+          "path": "tests/test_hook_command_argv.py",
+          "excerpt": "test_host_shell_preserves_argv_stdin_and_exit_without_expanding_data"
+        },
+        {
+          "path": "muro/runtime.py",
+          "excerpt": "Explicit JSON keeps policy starting with { or [ from becoming hook controls."
+        }
+      ],
+      "text": "Generated command-hook dispatch preserves literal declared argv, installed paths, stdin, stdout, stderr and process exit status across supported host shells. A standard-library Python trampoline decodes command data, resolves the host's plugin-root variable and <package_root> after shell dispatch, then runs the declared argv with shell=False; shell metacharacters in arguments or installed paths are not reinterpreted by the host shell. Codex session-context --hook-event emits the policy as hookSpecificOutput.additionalContext with the matching hookEventName, so policy text beginning with JSON syntax cannot become hook-control fields. Unreadable or invalid declared session policy returns a visible failure; absent delivery emits no policy."
+    },
+    {
+      "id": "REQ-019",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0016-delivery-form-and-self-registering-releases.md",
+          "excerpt": "A release carries an original"
+        }
+      ],
+      "text": "A release carries an original source file only when a capability reads it at run time. A source may declare intake_only_paths: selected files the intake AI read and restated or dropped; they remain in the intake workbench, are absent from scripts/<source-id>/ in the release and in every adapter, each pattern must match a selected file, and a capability body that names the packaged path of such a file is rejected. The AI decides per file; Python removes and checks."
+    },
+    {
+      "id": "REQ-020",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0016-delivery-form-and-self-registering-releases.md",
+          "excerpt": "installed with exactly the commands written there"
+        }
+      ],
+      "text": "Each generated adapter can be installed with its host's own command: the Claude Code and Codex adapter folders carry a single-plugin marketplace manifest (.claude-plugin/marketplace.json, .agents/plugins/marketplace.json) whose plugin source is the folder itself, and INSTALL.md of Claude Code, Codex, Pi and OpenCode ends with an Install section giving the command and what is active after it. A command appears there only after it ran on the real host. The Codex section states that declared hooks, and the policy they deliver, are not active until the user trusts them in /hooks."
+    },
+    {
+      "id": "REQ-021",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0017-absorbed-content-is-not-altered.md",
+          "excerpt": "The substance is the source's"
+        }
+      ],
+      "text": "What a source prescribes (its rules, numbers, conditions, exceptions and limits) is not altered in whatever form the AI chose for it (capability, permanent policy, hook). The text that selects and starts a part (a hook's text, a capability body as its entry prompt, intent and entry descriptions) is written or regenerated by the host LLM for the package and never drops, weakens, strengthens or invents a rule. An activated capability refers to the packaged original, kept whole and untouched, for the parts the task needs, by file and section; a selected file the generated plugin does not need is removed as a file and as a reference. What a source prescribes changes only to guarantee harmonization and coexistence under the package's principles, never for size, style or taste; each change is the smallest that removes the collision and is recorded with that collision in delivery.json or in the capability's Sources. Permanent policy keeps the source's own words, and every line in it that is not a source's is marked with the package name."
+    },
+    {
+      "id": "REQ-022",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0018-checks-scoped-to-the-step-intent.md",
+          "excerpt": "**Evidence describes the step it is bound to.**"
+        },
+        {
+          "path": "docs/adr/ADR-0018-checks-scoped-to-the-step-intent.md",
+          "excerpt": "`step` and `check` reject a\n   check outside the step's scope and a `not-applicable` without a condition, and\n   record nothing."
+        },
+        {
+          "path": "tests/test_check_scope.py",
+          "excerpt": "def test_a_check_of_another_intent_is_rejected_and_nothing_is_recorded"
+        }
+      ],
+      "text": "Evidence describes the step it is bound to. A capability with more than one intent declares intent_checks, every intent mapped to the checks a step serving it answers, with every check in at least one intent; check_conditions gives a check that applies only in some tasks its case in plain language. Both are AI judgments made at harmonization; Python checks their shape. The runtime returns each step's intent, scoped checks and conditions, rejects a check outside the step's scope or a not-applicable without a condition without recording anything, refuses a state holding either, and completes a map on exactly the scoped checks. A step reached only through after has no chosen intent, so its capability's intents share one scope. A catalog that declares a scope or condition binds it in the catalog digest; one without keeps its digest."
+    },
+    {
+      "id": "REQ-023",
+      "status": "extracted",
+      "evidence": [
+        {
+          "path": "docs/adr/ADR-0019-absorbed-originals-named-at-discovery.md",
+          "excerpt": "**A rule names what it refers to.**"
+        },
+        {
+          "path": "docs/adr/ADR-0019-absorbed-originals-named-at-discovery.md",
+          "excerpt": "The generated entry description is\n   the AI-authored description, unchanged, followed by one sentence"
+        },
+        {
+          "path": "tests/test_absorbed_names.py",
+          "excerpt": "def test_the_built_skills_name_the_originals_and_keep_the_umbrella_text_whole"
+        }
+      ],
+      "text": "A package names the originals it absorbs where the host chooses a skill. An entry declares absorbs, names from plugin.replaces judged by the harmonizing AI from the capabilities' sources; the build appends after the unchanged AI-authored description a sentence naming them and telling the host to use the entry instead, also when the user names one, within the 1024-character limit. The umbrella says that its entries name what it absorbs, or lists plugin.replaces when there are no entries, and its fixed text is short enough not to cut the AI-authored description. Python checks the names and lengths and never decides which entry absorbs what."
+    }
+  ],
+  "schema_version": 1,
+  "status": "Proposed",
+  "superseded_by": null,
+  "title": "Muro AI-Classified Skill Package Factory, Multi-Host Coordinator, and Transactional Step Runtime",
+  "version": 4
+}

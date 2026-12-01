@@ -1,0 +1,16 @@
+.jcode/local/
+.daodan/
+.muro/
+.pytest_cache/
+__pycache__/
+*.pyc
+dist/
+*.egg-info/
+node_modules/
+target/
+.scratch/
+apps/desktop/src-tauri/resources/
+apps/desktop/tests/shots/
+
+# assembled by build-release.bat
+release/

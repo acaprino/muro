@@ -1,0 +1,3579 @@
+<!DOCTYPE html>
+<html lang="it" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Muro Desktop — Prototipo Interattivo</title>
+<!--
+================================================================================
+MURO DESKTOP — INTERACTIVE PROTOTYPE MAP (Screens & State)
+Design system: @acaprino/imago (design-file.md, Xiox sheet frame) + @acaprino/sigrid (DESIGN.md, R1–R14)
+Network dependencies: NONE (100% self-contained, system Segoe UI + inline SVG icons)
+
+Screens (mounted inside AppWindow sheet):
+  1. Sync (entry, default view)
+     - Header: "+ Aggiungi harness" & "+ Aggiungi plugin" modals
+     - Segmented Toggle: "Tracciati (N)" | "Fuori lista (N)" (Unlisted plugins + Leave/Uninstall rule + "+ Aggiungi alla lista")
+     - Structured Harness Table (inside Page, safe horizontal scroll): Plugin (name, full source path, inline per-row refresh, quick Rebuild/Open Project) | Versione (version + Muro exporter version) | 1 column per configured Harness (clickable header button with sliders icon, status badge & config path -> Overlay Harness Inspector; per-cell Install/Update/Select/In sync)
+     - Fixed Imago Bottom Action Bar: live summary + "Aggiorna tutto" + "Rivedi" + single primary CTA ("Applica N modifiche" / "Controlla aggiornamenti")
+  2. Projects
+     - Header: "Ricarica lista" (async disk reload), "Apri file .mp…", primary "+ Nuovo progetto" (validated modal)
+     - Project Rows: name, version, Muro exporter version, full .mp path, live status chips -> Project Workspace
+  3. Project Workspace (sub-view of Projects)
+     - Compact Header: "← Projects", name, version, Muro version, full .mp path, "Apri cartella", "Dettagli file…"
+     - Proactive Exporter Banner (when builtWithMuro < installedMuro) + Peak-End Handoff Banner (after Rebuild/Update)
+     - Content Tabs: "Sorgenti" (grouped per-input cards with inline update badges), "Esempi" (clickable -> lights graph), "Storico"
+     - Decision Graph + Prompt Activation Tester: always-visible prompt input box + "Simula" (async loading + Cancel + validation) -> lights & numbers activated nodes (1, 2, 3) on the graph, shows ordered steps & rationale, persists prompt/result in localStorage
+     - Separated "Modifiche con AI" card (Claude Code budget/time upfront)
+     - Fixed Imago Bottom Action Bar: "Controlla sorgenti", "Esporta cartella…", "Riesporta (No AI)", dynamic primary CTA ("Riesporta con Muro v0.9.0" or "Sincronizza sugli harness →")
+  4. Activity
+     - Filter ("Tutto" | "Sync" | "Progetti & AI"), live recorded events with clickable links back to Sync / Workspace
+  5. Settings
+     - Auto-sync switch & interval, AI agent (Claude Code / Codex) & budget, Theme (Scuro / Chiaro), Reset Demo
+
+Overlays & Docked Inspector:
+  - Docked Right Inspector: Harness Inspector (status & per-harness sync first, Pause toggle, Installed here, folded Technical Config + validated Save + Stop managing) OR Project Node Inspector
+  - Modals (focus-managed, Escape closes): Review & Apply Sheet, Plugin Detail Drawer, Re-export/Rebuild (No AI) Confirm, Check & Update Inputs Dialog, Export to Folder Dialog, Add Plugin / Add Harness / New Project Dialogs, Command Palette (Ctrl+K)
+
+Persistent State (localStorage key: "muro_ux_prototype_v1"):
+  - theme: "dark" | "light"
+  - view: "sync" | "projects" | "activity" | "settings"
+  - syncTab: "tracked" | "unlisted"
+  - openProjectId: string | null
+  - workspaceTab: "inputs" | "graph" | "examples" | "runs"
+  - selectedHarnessId: string | null
+  - selectedGraphNodeId: string | null
+  - installedMuroVersion: "0.9.0"
+  - harnesses[], plugins[], unlisted[], projects[], activity[], settings{}, drafts{}
+================================================================================
+-->
+<style>
+:root {
+  --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --ease-enter: cubic-bezier(0, 0, 0, 1);
+  --ease-move: cubic-bezier(0.33, 0, 0.67, 1);
+  --dur-fast: 100ms;
+  --dur-med: 160ms;
+}
+
+/* Imago + Sigrid Dark Theme (default) */
+[data-theme="dark"] {
+  --ground: #12161E;
+  --sheet: #1A202C;
+  --raised: #232834;
+  --subtle: #202634;
+  --hairline: #2A3240;
+  --control-border: #8791A6;
+  --ink: #E8ECF3;
+  --ink-soft: #C2CAD8;
+  --ink-muted: #9AA5B8;
+  --accent: #68DDB8;
+  --accent-hover: #7FE6C6;
+  --on-accent: #0A1F18;
+  --accent-soft: rgba(104, 221, 184, 0.14);
+  --selected: rgba(104, 221, 184, 0.16);
+  --success: #7FD3A0;
+  --success-soft: rgba(127, 211, 160, 0.14);
+  --warning: #F0B85A;
+  --warning-soft: rgba(240, 184, 90, 0.14);
+  --danger: #FF9A8D;
+  --on-danger: #1F0D0B;
+  --danger-soft: rgba(255, 154, 141, 0.15);
+  --info: #9DB8EA;
+  --info-soft: rgba(157, 184, 234, 0.15);
+  --shadow-sm: 0 2px 6px rgba(5, 6, 8, 0.45), inset 0 0 0 1px rgba(232, 236, 243, 0.08);
+  --shadow-md: 0 8px 24px rgba(5, 6, 8, 0.55), inset 0 0 0 1px rgba(232, 236, 243, 0.1);
+  --shadow-float: 0 20px 44px rgba(5, 6, 8, 0.65), inset 0 0 0 1px rgba(232, 236, 243, 0.12);
+  --backdrop: rgba(5, 6, 10, 0.56);
+  --toast-bg: #E8ECF3;
+  --toast-ink: #12161E;
+}
+
+/* Imago + Sigrid Light Theme */
+[data-theme="light"] {
+  --ground: #F6F7F9;
+  --sheet: #FFFFFF;
+  --raised: #FFFFFF;
+  --subtle: #F2F4F7;
+  --hairline: #E3E6EA;
+  --control-border: #767E8B;
+  --ink: #111827;
+  --ink-soft: #374151;
+  --ink-muted: #5B6472;
+  --accent: #00714F;
+  --accent-hover: #005C40;
+  --on-accent: #FFFFFF;
+  --accent-soft: rgba(0, 113, 79, 0.10);
+  --selected: rgba(0, 113, 79, 0.12);
+  --success: #1C6B3F;
+  --success-soft: rgba(28, 107, 63, 0.10);
+  --warning: #855000;
+  --warning-soft: rgba(133, 80, 0, 0.11);
+  --danger: #AD2A1E;
+  --on-danger: #FFFFFF;
+  --danger-soft: rgba(173, 42, 30, 0.10);
+  --info: #2B4A80;
+  --info-soft: rgba(43, 74, 128, 0.10);
+  --shadow-sm: 0 1px 2px rgba(20, 23, 23, 0.08), 0 2px 6px rgba(20, 23, 23, 0.06), 0 0 1px rgba(20, 23, 23, 0.16);
+  --shadow-md: 0 2px 4px rgba(20, 23, 23, 0.08), 0 8px 20px rgba(20, 23, 23, 0.10), 0 0 1px rgba(20, 23, 23, 0.16);
+  --shadow-float: 0 4px 12px rgba(20, 23, 23, 0.10), 0 20px 44px rgba(20, 23, 23, 0.16), 0 0 1px rgba(20, 23, 23, 0.18);
+  --backdrop: rgba(17, 24, 39, 0.40);
+  --toast-bg: #1A202C;
+  --toast-ink: #E8ECF3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; font-family: var(--font-sans); font-size: 14px; line-height: 1.43; color: var(--ink); background: var(--ground); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+button { cursor: pointer; background: none; border: none; }
+button:disabled { opacity: 0.48; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.mono { font-family: var(--font-mono); font-size: 12.5px; }
+.tabular { font-variant-numeric: tabular-nums; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
+
+/* Shell: Imago AppWindow (Xiox sheet frame) */
+.app-window {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 580px;
+  background: var(--ground);
+  overflow: hidden;
+}
+
+/* Title Bar */
+.title-bar {
+  display: flex;
+  align-items: center;
+  height: 46px;
+  padding: 0 12px 0 14px;
+  gap: 8px;
+  flex-shrink: 0;
+  user-select: none;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-end: 10px;
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 13px;
+}
+.nav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+.nav-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+  color: var(--ink-muted);
+  font-weight: 500;
+  transition: background var(--dur-fast) var(--ease-move), color var(--dur-fast) var(--ease-move);
+}
+.nav-tab:hover { background: var(--subtle); color: var(--ink); }
+.nav-tab[aria-current="page"] { color: var(--ink); font-weight: 700; }
+.nav-tab[aria-current="page"] svg { color: var(--accent); }
+.nav-tab[aria-current="page"]::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -7px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.nav-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--ink-muted);
+}
+.nav-tab[aria-current="page"] .nav-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.title-spacer { flex: 1; }
+.title-tools { display: flex; align-items: center; gap: 6px; }
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  color: var(--ink-soft);
+  transition: background var(--dur-fast) var(--ease-move), color var(--dur-fast) var(--ease-move);
+}
+.icon-btn:hover:not(:disabled) { background: var(--subtle); color: var(--ink); }
+.cmd-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  color: var(--ink-muted);
+  font-size: 13px;
+  transition: border-color var(--dur-fast), color var(--dur-fast);
+}
+.cmd-btn:hover { border-color: var(--control-border); color: var(--ink); }
+.kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  color: var(--ink-muted);
+}
+.win-controls {
+  display: flex;
+  align-items: center;
+  margin-inline-start: 6px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--hairline);
+  gap: 2px;
+}
+.win-dot {
+  width: 28px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+/* Main Sheet (Imago frame="sheet") */
+.sheet-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet);
+  border-top: 1px solid var(--hairline);
+  overflow: hidden;
+}
+
+/* Status Strip (40px, Imago spec) */
+.status-strip {
+  height: 40px;
+  flex-shrink: 0;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.status-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.status-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.progress-bar {
+  width: 140px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--subtle);
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 180ms var(--ease-enter);
+}
+
+/* Body: Content + Overlay Right Inspector (never shifts page content) */
+.body-split {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.content-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 24px 28px 36px;
+}
+.page-container {
+  max-width: 1040px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.page-container.wide { max-width: 1152px; }
+
+/* Overlay Inspector (floats over the trailing edge without shifting content; Sigrid R4: raised shadow, no border) */
+.inspector {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  bottom: 0;
+  width: 380px;
+  max-width: calc(100% - 16px);
+  z-index: 40;
+  background: var(--raised);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.inspector.hidden { display: none; }
+.inspector-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inspector-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.inspector-foot {
+  padding: 12px 16px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Imago Fixed Bottom Action Bar (Xiox sheet region) */
+.action-bar {
+  flex-shrink: 0;
+  padding: 10px 24px;
+  border-top: 1px solid var(--hairline);
+  background: var(--sheet);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.action-bar.hidden { display: none; }
+
+/* Sync Structured Harness Table (inside Page, horizontally scrollable only if >5 harnesses) */
+.sync-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--sheet);
+}
+.sync-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+.sync-table th, .sync-table td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+.sync-table thead th {
+  background: var(--subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.sync-table tbody tr:last-child td { border-bottom: none; }
+.sync-table tbody tr:hover { background: var(--subtle); }
+.th-harness-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  min-width: 148px;
+  padding: 6px 8px;
+  margin: -4px -6px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  text-align: start;
+  color: var(--ink);
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.th-harness-btn:hover {
+  background: var(--sheet);
+  border-color: var(--control-border);
+}
+.th-harness-btn[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+.th-harness-path {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-muted);
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.path-line {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  word-break: break-all;
+}
+.cell-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--success);
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* Footer (Imago KeyHints) */
+.footer-bar {
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0 20px;
+  border-top: 1px solid var(--hairline);
+  background: var(--ground);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.key-hints { display: flex; align-items: center; gap: 16px; }
+.key-hint { display: inline-flex; align-items: center; gap: 5px; }
+
+/* Typography & Layout Primitives */
+.h1 { font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+.h2 { font-size: 15px; font-weight: 600; line-height: 1.35; display: inline-flex; align-items: center; gap: 7px; }
+.h3 { font-size: 13px; font-weight: 600; color: var(--ink-soft); }
+.muted { color: var(--ink-muted); font-size: 13px; }
+.soft { color: var(--ink-soft); font-size: 13px; }
+.split { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.cluster { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.col { display: flex; flex-direction: column; gap: 12px; }
+.col-xs { display: flex; flex-direction: column; gap: 4px; }
+.col-sm { display: flex; flex-direction: column; gap: 8px; }
+
+/* Buttons (Sigrid R3: 1 solid primary per view, outline/ghost for rest; R4: border OR shadow, never both) */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-move), border-color var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
+}
+.btn:active:not(:disabled) { transform: translateY(0.5px); }
+.btn-sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn-outline {
+  background: transparent;
+  border: 1px solid var(--control-border);
+  color: var(--ink);
+}
+.btn-outline:hover:not(:disabled) { background: var(--subtle); }
+.btn-ghost {
+  background: transparent;
+  color: var(--ink-soft);
+}
+.btn-ghost:hover:not(:disabled) { background: var(--subtle); color: var(--ink); }
+.btn-danger {
+  background: var(--danger);
+  color: var(--on-danger);
+  font-weight: 600;
+}
+.btn-danger:hover:not(:disabled) { filter: brightness(1.08); }
+.btn-danger-outline {
+  background: transparent;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
+.btn-danger-outline:hover:not(:disabled) { background: var(--danger-soft); }
+
+/* Badges (Sigrid: tone + concise word) */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--subtle);
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.badge-success { background: var(--success-soft); color: var(--success); }
+.badge-warning { background: var(--warning-soft); color: var(--warning); }
+.badge-danger { background: var(--danger-soft); color: var(--danger); }
+.badge-info { background: var(--info-soft); color: var(--info); }
+.badge-accent { background: var(--accent-soft); color: var(--accent); }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.dot-success { background: var(--success); }
+.dot-warning { background: var(--warning); }
+.dot-info { background: var(--info); }
+.dot-muted { background: var(--ink-muted); }
+
+/* Cards & Notes (Sigrid R4: raised surfaces use shadow, no border) */
+.card {
+  background: var(--raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.note {
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.note-info { background: var(--info-soft); }
+.note-warning { background: var(--warning-soft); }
+.note-success { background: var(--success-soft); }
+.note-danger { background: var(--danger-soft); }
+.note-neutral { background: var(--subtle); }
+.note-title { font-weight: 600; font-size: 14px; color: var(--ink); }
+.note-text { font-size: 13px; color: var(--ink-soft); }
+
+/* Harness Strip (explicit clickable controls, replaces unmarked table column headers) */
+.harness-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.harness-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.harness-chip:hover { border-color: var(--control-border); background: var(--subtle); }
+.harness-chip[aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+.harness-chip-sub { font-size: 12px; color: var(--ink-muted); font-weight: 400; }
+
+/* Segmented Control (Sigrid ToggleGroup) */
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--subtle);
+  gap: 2px;
+}
+.seg-item {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.seg-item:hover { color: var(--ink); }
+.seg-item[aria-selected="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Scannable ItemList & Rows (replaces cramped 2D matrix) */
+.item-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--sheet);
+}
+.item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--hairline);
+  transition: background var(--dur-fast) var(--ease-move);
+}
+.item-row:last-child { border-bottom: none; }
+.item-row:hover { background: var(--subtle); }
+.item-row.selected { background: var(--selected); box-shadow: inset 3px 0 0 var(--accent); }
+.item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.item-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink);
+  text-align: start;
+}
+.item-title-btn:hover { color: var(--accent); }
+.item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Inputs & Form Fields */
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field-label { font-size: 13px; font-weight: 500; color: var(--ink); }
+.field-help { font-size: 12px; color: var(--ink-muted); }
+.field-error { font-size: 12px; color: var(--danger); font-weight: 500; }
+.input, .select, .textarea {
+  width: 100%;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  color: var(--ink);
+  padding: 0 10px;
+  height: 32px;
+  font-size: 13px;
+}
+.textarea { height: auto; min-height: 76px; padding: 8px 10px; resize: vertical; }
+.input[aria-invalid="true"], .textarea[aria-invalid="true"] { border-color: var(--danger); }
+
+/* Disclosure */
+.disclosure {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.disclosure-btn {
+  width: 100%;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  background: var(--subtle);
+}
+.disclosure-btn:hover { color: var(--ink); }
+.disclosure-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.disclosure-body.closed { display: none; }
+
+/* Checkbox & Switch */
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.check-row input[type="checkbox"], .check-row input[type="radio"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--subtle);
+  border: 1px solid var(--control-border);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) var(--ease-move), border-color var(--dur-fast);
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  transition: transform var(--dur-fast) var(--ease-move), background var(--dur-fast);
+}
+.switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch:checked::after {
+  transform: translateX(16px);
+  background: var(--on-accent);
+}
+.switch:disabled { opacity: 0.45; cursor: not-allowed; }
+.sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+/* Workspace Grid (Left content + Decision Graph) */
+.workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 390px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.graph-canvas {
+  background: var(--ground);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  min-height: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.graph-group {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  background: var(--sheet);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.graph-nodes { display: flex; flex-wrap: wrap; gap: 8px; }
+.graph-node {
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.graph-node:hover { border-color: var(--control-border); }
+.graph-node[aria-pressed="true"] { border-color: var(--accent); background: var(--selected); color: var(--ink); }
+.graph-node.lit {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.step-num {
+  display: inline-grid;
+  place-items: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.sim-box {
+  background: var(--sheet);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sim-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sim-row .input { flex: 1; min-width: 0; }
+.sim-result {
+  background: var(--raised);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sim-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--subtle);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.sim-step-btn:hover { background: var(--selected); }
+
+/* Modals & Drawers */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 50;
+}
+.modal-backdrop.hidden { display: none; }
+.modal {
+  width: 100%;
+  max-width: 520px;
+  max-height: 86vh;
+  background: var(--raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.modal.drawer {
+  margin-inline-start: auto;
+  height: 100%;
+  max-height: 100%;
+  max-width: 480px;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+}
+.modal-backdrop.drawer-wrap { padding: 0; justify-content: flex-end; }
+.modal-head {
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal-body {
+  padding: 16px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.modal-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Command Palette */
+.palette-modal { max-width: 480px; align-self: flex-start; margin-top: 8vh; }
+.palette-input-wrap { padding: 12px 14px; border-bottom: 1px solid var(--hairline); display: flex; align-items: center; gap: 8px; }
+.palette-input { width: 100%; border: none; background: transparent; font-size: 14px; color: var(--ink); outline: none; }
+.palette-list { max-height: 300px; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.palette-item {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: start;
+  font-size: 13px;
+  color: var(--ink);
+}
+.palette-item:hover, .palette-item.active { background: var(--selected); }
+
+/* Toasts (Sigrid R12: bottom-right stack, inverted surface) */
+.toast-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 42px;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 380px;
+}
+.toast {
+  background: var(--toast-bg);
+  color: var(--toast-ink);
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.toast-btn {
+  color: inherit;
+  text-decoration: underline;
+  font-weight: 600;
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+/* Settings Rows */
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.setting-row:last-child { border-bottom: none; }
+
+/* Spinning icon only when explicitly loading */
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.spinning { animation: spin 0.9s linear infinite; }
+
+/* Responsive (Workspace stacks under 1000px) */
+@media (max-width: 1000px) {
+  .workspace-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .content-scroll { padding: 16px; }
+  .win-controls, .cmd-btn .kbd { display: none; }
+  .item-row { flex-direction: column; align-items: flex-start; }
+  .item-actions { width: 100%; justify-content: flex-end; }
+}
+@media (pointer: coarse) {
+  .btn, .btn-sm, .icon-btn, .nav-tab, .harness-chip, .seg-item, .input, .select {
+    min-height: 44px;
+  }
+  .icon-btn { min-width: 44px; }
+}
+</style>
+</head>
+<body>
+<div class="app-window" id="app">
+  <!-- Imago Title Bar -->
+  <header class="title-bar" role="banner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">M</div>
+      <span>Muro</span>
+    </div>
+    <nav class="nav-tabs" aria-label="Viste principali" id="main-nav"></nav>
+    <div class="title-spacer"></div>
+    <div class="title-tools">
+      <button class="icon-btn" id="theme-toggle" type="button" title="Cambia tema" aria-label="Cambia tema"></button>
+      <button class="cmd-btn" id="cmd-open" type="button" aria-label="Apri comandi">
+        <span>Comandi</span>
+        <span class="kbd">Ctrl K</span>
+      </button>
+      <div class="win-controls" aria-hidden="true">
+        <span class="win-dot">&#8722;</span>
+        <span class="win-dot">&#9633;</span>
+        <span class="win-dot">&#10005;</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Imago Sheet Frame -->
+  <div class="sheet-frame">
+    <!-- Status Strip -->
+    <div class="status-strip" id="status-strip" role="status" aria-live="polite"></div>
+
+    <!-- Body + Overlay Right Inspector -->
+    <div class="body-split">
+      <main class="content-scroll" id="main-content" tabindex="-1"></main>
+      <aside class="inspector hidden" id="right-inspector" aria-label="Dettagli"></aside>
+    </div>
+
+    <!-- Imago Fixed Bottom Action Bar (Sync & Project Workspace) -->
+    <div class="action-bar hidden" id="action-bar" role="region" aria-label="Azioni pagina"></div>
+
+    <!-- Footer Key Hints -->
+    <footer class="footer-bar">
+      <div class="key-hints">
+        <span class="key-hint"><span class="kbd">Ctrl K</span> Comandi</span>
+        <span class="key-hint"><span class="kbd">R</span> Aggiorna vista</span>
+        <span class="key-hint"><span class="kbd">Esc</span> Chiudi pannello</span>
+      </div>
+      <div class="cluster">
+        <span>Muro v0.9.0 · Prototipo interattivo</span>
+        <button class="btn-ghost btn-sm" id="reset-demo-foot" type="button" style="height:22px;padding:0 6px;font-size:11.5px;">Ripristina demo</button>
+      </div>
+    </footer>
+  </div>
+</div>
+
+<!-- Modal Overlay -->
+<div class="modal-backdrop hidden" id="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+
+<!-- Command Palette -->
+<div class="modal-backdrop hidden" id="palette-backdrop" role="dialog" aria-modal="true" aria-label="Comandi">
+  <div class="modal palette-modal">
+    <div class="palette-input-wrap">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input class="palette-input" id="palette-input" type="text" placeholder="Cerca un'azione o una vista…" autocomplete="off">
+    </div>
+    <div class="palette-list" id="palette-list"></div>
+  </div>
+</div>
+
+<!-- Toasts -->
+<div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'muro_ux_prototype_v1';
+  const INSTALLED_MURO = '0.9.0';
+
+  const ICONS = {
+    refresh: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>',
+    layers: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/></svg>',
+    history: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>',
+    settings: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>',
+    plus: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+    arrowLeft: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>',
+    arrowRight: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+    folder: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+    box: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>',
+    sliders: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v-6M6 20V10M18 20v-4M12 10V4M6 6V4M18 12V4"/><circle cx="12" cy="12" r="2"/><circle cx="6" cy="8" r="2"/><circle cx="18" cy="14" r="2"/></svg>',
+    x: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    sun: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>',
+    moon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+    chevronDown: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    chevronRight: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+    cpu: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>',
+    play: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>',
+    alert: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>',
+  };
+
+  function defaultState() {
+    return {
+      theme: 'dark',
+      view: 'sync',
+      syncTab: 'tracked',
+      openProjectId: null,
+      workspaceTab: 'inputs',
+      selectedHarnessId: null,
+      selectedGraphNodeId: null,
+      activityFilter: 'all',
+      lastCheck: '2 min fa',
+      lastSync: 'Oggi 16:40',
+      syncCompletionBanner: null,
+      workspaceBanner: null,
+      unlistedRule: 'keep', // 'keep' | 'remove'
+      harnesses: [
+        { id: 'claude-code', name: 'Claude Code', kind: 'claude-code', root: 'C:\\Users\\alfio\\.claude', executable: 'claude', enabled: true, exclusive: false, lastSync: 'Oggi 16:40' },
+        { id: 'codex', name: 'Codex', kind: 'codex', root: 'C:\\Users\\alfio\\.codex', executable: 'codex', enabled: true, exclusive: false, lastSync: 'Oggi 16:40' },
+        { id: 'antigravity', name: 'Antigravity', kind: 'antigravity', root: 'C:\\Users\\alfio\\.gemini\\config', executable: 'agy', enabled: true, exclusive: false, lastSync: 'Oggi 16:40' },
+        { id: 'opencode', name: 'OpenCode', kind: 'opencode', root: 'C:\\Users\\alfio\\.config\\opencode', executable: 'opencode', enabled: false, exclusive: false, lastSync: 'Ieri' },
+      ],
+      plugins: [
+        {
+          id: 'dreamdiver',
+          name: 'dreamdiver',
+          source: 'D:\\Projects\\Packages\\dreamdiver.mp',
+          projectId: 'dreamdiver',
+          policy: 'stable',
+          latestVersion: '1.4.0',
+          targets: ['claude-code', 'codex', 'antigravity'],
+          installed: { 'claude-code': '1.3.2', 'codex': '1.3.2', 'antigravity': '1.4.0' },
+          error: null,
+        },
+        {
+          id: 'marionette',
+          name: 'marionette',
+          source: 'D:\\Projects\\Packages\\marionette.mp',
+          projectId: 'marionette',
+          policy: 'stable',
+          latestVersion: '2.1.0',
+          targets: ['claude-code', 'codex', 'antigravity'],
+          installed: { 'claude-code': '2.1.0', 'codex': '2.1.0', 'antigravity': '2.1.0' },
+          error: null,
+        },
+        {
+          id: 'kerr-tools',
+          name: 'kerr-tools',
+          source: 'https://github.com/acaprino/kerr-plugins',
+          projectId: null,
+          policy: 'stable',
+          latestVersion: '0.9.3',
+          targets: ['claude-code', 'antigravity'],
+          installed: { 'claude-code': null, 'antigravity': '0.9.3' },
+          error: null,
+        },
+      ],
+      unlisted: [
+        { id: 'local-helper', name: 'local-helper', version: '0.3.0', harnessId: 'claude-code', path: 'D:\\Skills\\local-helper' },
+        { id: 'scratch-skills', name: 'scratch-skills', version: '0.1.0', harnessId: 'codex', path: 'D:\\Skills\\scratch-skills' },
+      ],
+      projects: [
+        {
+          id: 'dreamdiver',
+          name: 'Dreamdiver',
+          version: '1.4.0',
+          path: 'D:\\Projects\\Packages\\dreamdiver.mp',
+          builtWithMuro: '0.8.4',
+          harnessesBuilt: ['claude-code', 'codex', 'antigravity', 'opencode', 'pi'],
+          repo: 'https://github.com/acaprino/dreamdiver-store',
+          inputsCheckedAt: null,
+          inputs: [
+            { id: 'charles-skills', source: 'https://github.com/LemonFace0309/charles-skills', pinType: 'release', pin: 'v2.0.0', upstream: 'v2.1.0', status: 'behind', license: 'MIT', became: 'ux-laws · design-tips · interface-polish' },
+            { id: 'ux-flow-designer', source: 'https://github.com/thomaspraun/ux-flow-designer', pinType: 'head', pin: '4d2052b3', upstream: '4d2052b3', status: 'current', license: 'MIT', became: 'ux-flows' },
+            { id: 'better-layout', source: 'https://github.com/jakubkrehel/skills', pinType: 'static', pin: '672ae44a', upstream: '672ae44a', status: 'frozen', license: 'MIT', became: 'layout-structure' },
+          ],
+          graph: [
+            { entry: 'dreamdiver-ux', nodes: [{ id: 'ux-flows', role: 'ux-flow-architecture', desc: 'Mappa schermate, diagrammi Mermaid e wireframe cliccabili.' }, { id: 'ux-laws', role: 'ux-laws', desc: 'Verifica e semplifica schermate secondo le 20 leggi UX.' }] },
+            { entry: 'dreamdiver-product-design', nodes: [{ id: 'wireframe', role: 'lofi-exploration', desc: 'Esplorazione strutturale lo-fi comparata.' }, { id: 'ui-prototype', role: 'prototype-authoring', desc: 'Prototipo HTML hi-fi interattivo con stato reale.' }] },
+            { entry: 'dreamdiver-design-review', nodes: [{ id: 'layout-structure', role: 'layout-structure', desc: 'Audit e fix layout responsive, allineamento e RTL.' }, { id: 'design-review', role: 'design-review', desc: 'Audit accessibilità, gerarchia, stati e polish.' }] },
+          ],
+          examples: [
+            { title: 'Riprogetta flussi confusi', steps: 'ux-laws → layout-structure → ux-flows' },
+            { title: 'Crea mockup web interattivo', steps: 'ui-prototype → design-review' },
+          ],
+          runs: [
+            { title: 'Harmonize iniziale (v1.4.0)', when: '2 giorni fa', cost: '$1.84 · Claude Code' },
+          ],
+        },
+        {
+          id: 'marionette',
+          name: 'Marionette',
+          version: '2.1.0',
+          path: 'D:\\Projects\\Packages\\marionette.mp',
+          builtWithMuro: '0.9.0',
+          harnessesBuilt: ['claude-code', 'codex', 'antigravity', 'opencode', 'pi'],
+          repo: 'https://github.com/acaprino/marionette-store',
+          inputsCheckedAt: 'Oggi 15:10',
+          inputs: [
+            { id: 'ponytail', source: 'https://github.com/acaprino/ponytail', pinType: 'release', pin: 'v5.3.3', upstream: 'v5.3.3', status: 'current', license: 'MIT', became: 'marionette-engineering · marionette-code-review' },
+            { id: 'genoffice', source: 'https://github.com/acaprino/genoffice', pinType: 'release', pin: 'v1.2.0', upstream: 'v1.3.0', status: 'behind', license: 'Apache-2.0', became: 'marionette-office' },
+          ],
+          graph: [
+            { entry: 'marionette-engineering', nodes: [{ id: 'work-map', role: 'coordinator', desc: 'Coordina spec, ticket e implementazione verificata.' }] },
+            { entry: 'marionette-office', nodes: [{ id: 'office-files', role: 'office-authoring', desc: 'Crea e modifica file Word, Excel, PowerPoint e PDF.' }] },
+          ],
+          examples: [
+            { title: 'Revisione codice + fix', steps: 'marionette-code-review → marionette-engineering' },
+          ],
+          runs: [
+            { title: 'Aggiornamento Ponytail v5.3.3', when: 'Ieri', cost: '$1.12 · Claude Code' },
+          ],
+        },
+        {
+          id: 'kerr',
+          name: 'Kerr',
+          version: '1.0.2',
+          path: 'D:\\Projects\\Packages\\kerr.mp',
+          builtWithMuro: '0.8.2',
+          harnessesBuilt: ['claude-code', 'codex'],
+          repo: '',
+          inputsCheckedAt: null,
+          inputs: [
+            { id: 'rust-patterns', source: 'https://github.com/acaprino/rust-skills', pinType: 'release', pin: 'v1.0.0', upstream: 'v1.0.0', status: 'current', license: 'MIT', became: 'kerr-rust' },
+          ],
+          graph: [
+            { entry: 'kerr-rust', nodes: [{ id: 'rust-dev', role: 'rust-specialist', desc: 'Sviluppo, build resolver e test Rust.' }] },
+          ],
+          examples: [
+            { title: 'Risolvi errori borrow-checker', steps: 'kerr-rust' },
+          ],
+          runs: [
+            { title: 'Creazione progetto (v1.0.2)', when: '5 giorni fa', cost: '$0.95 · Claude Code' },
+          ],
+        },
+      ],
+      activity: [
+        { id: 'a1', kind: 'sync', title: 'Controllo completato (3 modifiche trovate)', detail: 'dreamdiver v1.3.2 → v1.4.0 su Claude Code e Codex · kerr-tools da installare su Claude Code', when: '2 min fa', targetView: 'sync' },
+        { id: 'a2', kind: 'project', title: 'Marionette aggiornato a v2.1.0 (AI)', detail: 'Claude Code · $1.12 usati · 3/3 harness sincronizzati', when: 'Ieri', targetView: 'project:marionette' },
+      ],
+      settings: {
+        realtimeScan: true,
+        autoInstallUpdate: true,
+        autoRestore: true,
+        autoRemoveUnlisted: true,
+        aiAgent: 'claude-code',
+        budgetUsd: 5,
+      },
+      drafts: {
+        addPluginSource: '',
+        addPluginName: '',
+        exportFolder: 'D:\\Exports',
+      },
+      simulations: {},
+    };
+  }
+
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return defaultState();
+      const parsed = JSON.parse(raw);
+      return Object.assign(defaultState(), parsed);
+    } catch {
+      return defaultState();
+    }
+  }
+
+  let state = loadState();
+  let ephemeral = {
+    checkingAll: false,
+    checkProgress: null,
+    checkingPluginId: null,
+    applying: false,
+    reloadingProjects: false,
+    checkingInputs: false,
+    rebuilding: false,
+    simulating: false,
+    simTimer: null,
+    simError: null,
+    modal: null, // { type, payload }
+    paletteOpen: false,
+    paletteQuery: '',
+    paletteIndex: 0,
+    inspectorConfigOpen: false,
+    inspectorErrors: {},
+    modalErrors: {},
+    lastFocus: null,
+  };
+
+  function saveState() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+  }
+
+  function esc(str) {
+    return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function bumpPatch(ver) {
+    const parts = String(ver || '0.1.0').split('.').map(n => parseInt(n, 10) || 0);
+    while (parts.length < 3) parts.push(0);
+    parts[2] += 1;
+    return parts.join('.');
+  }
+
+  // ---------- Computed Sync Plan ----------
+  function computeOperations(filterHarnessId = null) {
+    const ops = [];
+    const enabledHarnesses = state.harnesses.filter(h => h.enabled && (!filterHarnessId || h.id === filterHarnessId));
+    for (const h of enabledHarnesses) {
+      for (const p of state.plugins) {
+        if (!p.targets.includes(h.id)) continue;
+        const inst = p.installed[h.id];
+        if (!inst) {
+          ops.push({ kind: 'install', pluginId: p.id, pluginName: p.name, harnessId: h.id, harnessName: h.name, from: null, to: p.latestVersion, reason: 'Non ancora installato qui' });
+        } else if (inst !== p.latestVersion) {
+          ops.push({ kind: 'update', pluginId: p.id, pluginName: p.name, harnessId: h.id, harnessName: h.name, from: inst, to: p.latestVersion, reason: p.projectId ? 'Nuova build dal progetto .mp' : 'Nuova release upstream' });
+        }
+      }
+      if (state.unlistedRule === 'remove' || h.exclusive) {
+        for (const u of state.unlisted.filter(x => x.harnessId === h.id)) {
+          ops.push({ kind: 'remove', pluginId: u.id, pluginName: u.name, harnessId: h.id, harnessName: h.name, from: u.version, to: null, reason: 'Fuori dalla tua lista' });
+        }
+      }
+    }
+    return ops;
+  }
+
+  function projectLinkStatus(proj) {
+    const linked = state.plugins.find(p => p.projectId === proj.id);
+    if (!linked) return { linked: null, outdatedCount: 0, totalTargets: 0 };
+    const enabledIds = state.harnesses.filter(h => h.enabled).map(h => h.id);
+    const activeTargets = linked.targets.filter(id => enabledIds.includes(id));
+    const outdatedCount = activeTargets.filter(id => linked.installed[id] !== linked.latestVersion).length;
+    return { linked, outdatedCount, totalTargets: activeTargets.length };
+  }
+
+  function needsExporterRebuild(proj) {
+    return proj.builtWithMuro !== INSTALLED_MURO || proj.harnessesBuilt.length < 5;
+  }
+
+  // ---------- Prompt Activation Simulator (Prototype Mock) ----------
+  function simOf(projectId) {
+    if (!state.simulations) state.simulations = {};
+    if (!state.simulations[projectId]) state.simulations[projectId] = { prompt: '', result: null, exampleIdx: null };
+    return state.simulations[projectId];
+  }
+
+  function activeAiHarness() {
+    return state.harnesses.find(h => h.id === state.settings.aiAgent) || state.harnesses[0] || null;
+  }
+
+  function mockSimulate(proj, prompt) {
+    const q = prompt.trim().toLowerCase();
+    const allNodes = proj.graph.flatMap(g => g.nodes);
+    const engineLabel = activeAiHarness()?.name || 'Nessun harness configurato';
+    if (q.length < 5) {
+      return { status: 'needs_clarification', asked: prompt, steps: [], reason: 'La richiesta è troppo breve per decidere quali capability attivare.', question: 'Specifica cosa vuoi creare, modificare o verificare (es. schermata, flusso, file o errore).', who: engineLabel };
+    }
+    if (proj.id === 'dreamdiver') {
+      const steps = [];
+      if (/fluss|flow|ux|incomprens|confus|semplific|navig/.test(q)) steps.push({ id: 'ux-laws', intent: 'ui.ux-laws-review' }, { id: 'ux-flows', intent: 'ui.ux-flows' });
+      if (/layout|responsive|alline|griglia|sync|colonn/.test(q)) steps.push({ id: 'layout-structure', intent: 'ui.layout-review' });
+      if (/wireframe|bozz|schizz|lo-fi/.test(q)) steps.push({ id: 'wireframe', intent: 'ui.wireframe-exploration' });
+      if (/mockup|prototip|dinamic|interattiv|cliccab|html/.test(q)) steps.push({ id: 'ui-prototype', intent: 'ui.interactive-prototype' });
+      if (/polish|contrast|accessib|audit|controll|revis/.test(q)) steps.push({ id: 'design-review', intent: 'ui.polish-pass' });
+      const unique = [];
+      for (const s of steps) if (!unique.some(u => u.id === s.id)) unique.push(s);
+      if (unique.length) {
+        if (unique.some(u => u.id === 'ui-prototype') && !unique.some(u => u.id === 'design-review')) unique.push({ id: 'design-review', intent: 'ui.polish-pass' });
+        return { status: 'selected', asked: prompt, steps: unique, reason: `Attiva ${unique.map(u => u.id).join(' → ')} in sequenza per coprire l'intero risultato richiesto.`, who: engineLabel };
+      }
+      if (/sql|database|docker|kubernetes|fattur/.test(q)) {
+        return { status: 'no_match', asked: prompt, steps: [], reason: 'Fuori dallo scopo di Dreamdiver (nessuna capability copre infrastruttura o database).', who: engineLabel };
+      }
+      return { status: 'selected', asked: prompt, steps: [{ id: 'ux-laws', intent: 'ui.ux-laws-review' }, { id: 'ui-prototype', intent: 'ui.interactive-prototype' }], reason: 'Richiesta generica di interfaccia: parte dalla diagnosi UX e propone un prototipo interattivo.', who: engineLabel };
+    }
+    if (proj.id === 'marionette') {
+      if (/word|excel|pdf|ppt|slide|presentaz|documento/.test(q)) {
+        return { status: 'selected', asked: prompt, steps: [{ id: 'office-files', intent: 'office.authoring' }], reason: 'Richiesta di documento/presentazione Office.', who: engineLabel };
+      }
+      return { status: 'selected', asked: prompt, steps: [{ id: 'work-map', intent: 'engineering.coordinate' }], reason: 'Attiva il coordinatore di lavoro per spec, modifica e verifica.', who: engineLabel };
+    }
+    return {
+      status: 'selected',
+      asked: prompt,
+      steps: allNodes.slice(0, 1).map(n => ({ id: n.id, intent: `${proj.id}.primary` })),
+      reason: `Attiva ${allNodes[0]?.id || proj.id} sul progetto ${proj.name}.`,
+      who: engineLabel,
+    };
+  }
+
+  function runSimulation(projectId) {
+    const proj = state.projects.find(p => p.id === projectId);
+    if (!proj || ephemeral.simulating) return;
+    const sim = simOf(projectId);
+    const task = (sim.prompt || '').trim();
+    if (!task) {
+      ephemeral.simError = 'Scrivi un prompt di prova prima di simulare.';
+      render();
+      document.getElementById('ws-sim-input')?.focus();
+      return;
+    }
+    ephemeral.simError = null;
+    ephemeral.simulating = true;
+    sim.exampleIdx = null;
+    sim.result = null;
+    saveState();
+    render();
+    ephemeral.simTimer = setTimeout(() => {
+      ephemeral.simTimer = null;
+      ephemeral.simulating = false;
+      sim.result = mockSimulate(proj, task);
+      saveState();
+      render();
+    }, 680);
+  }
+
+  function cancelSimulation() {
+    if (ephemeral.simTimer) { clearTimeout(ephemeral.simTimer); ephemeral.simTimer = null; }
+    ephemeral.simulating = false;
+    render();
+    toast('Simulazione annullata.');
+  }
+
+  function selectExample(projectId, idx) {
+    const proj = state.projects.find(p => p.id === projectId);
+    if (!proj || !proj.examples[idx]) return;
+    if (ephemeral.simTimer) { clearTimeout(ephemeral.simTimer); ephemeral.simTimer = null; ephemeral.simulating = false; }
+    ephemeral.simError = null;
+    const sim = simOf(projectId);
+    if (sim.exampleIdx === idx) {
+      sim.exampleIdx = null;
+      sim.result = null;
+    } else {
+      const ex = proj.examples[idx];
+      const allIds = new Set(proj.graph.flatMap(g => g.nodes.map(n => n.id)));
+      const stepIds = ex.steps.split('→').map(s => s.trim()).filter(id => allIds.has(id));
+      sim.exampleIdx = idx;
+      sim.result = {
+        status: 'selected',
+        asked: ex.title,
+        steps: stepIds.map(id => ({ id, intent: 'esempio documentato' })),
+        reason: `Esempio documentato del progetto: attiva ${ex.steps}.`,
+        who: 'Esempio salvato (nessuna chiamata AI)',
+      };
+    }
+    saveState();
+    render();
+  }
+
+  function clearSimulation(projectId) {
+    const sim = simOf(projectId);
+    sim.result = null;
+    sim.exampleIdx = null;
+    ephemeral.simError = null;
+    saveState();
+    render();
+    document.getElementById('ws-sim-input')?.focus();
+  }
+
+  // ---------- Toasts ----------
+  function toast(msg, actionLabel = null, onAction = null) {
+    const stack = document.getElementById('toast-stack');
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `<span>${esc(msg)}</span>${actionLabel ? `<button type="button" class="toast-btn">${esc(actionLabel)}</button>` : ''}`;
+    if (actionLabel && onAction) {
+      el.querySelector('.toast-btn').addEventListener('click', () => { onAction(); el.remove(); });
+    }
+    stack.appendChild(el);
+    setTimeout(() => { if (el.isConnected) el.remove(); }, 4600);
+  }
+
+  function pushActivity(kind, title, detail, targetView) {
+    state.activity.unshift({ id: 'a' + Date.now(), kind, title, detail, when: 'Adesso', targetView });
+    if (state.activity.length > 25) state.activity.pop();
+  }
+
+  // ---------- Actions ----------
+  function setTheme(next) {
+    state.theme = next;
+    saveState();
+    render();
+  }
+
+  function setView(view, opts = {}) {
+    state.view = view;
+    if (view !== 'sync') state.selectedHarnessId = null;
+    if (view !== 'projects') state.selectedGraphNodeId = null;
+    if (opts.openProjectId !== undefined) {
+      state.openProjectId = opts.openProjectId;
+      state.workspaceBanner = null;
+      state.selectedGraphNodeId = null;
+    }
+    saveState();
+    render();
+    document.getElementById('main-content').focus();
+  }
+
+  function runCheckAll() {
+    if (ephemeral.checkingAll || ephemeral.applying) return;
+    ephemeral.checkingAll = true;
+    state.syncCompletionBanner = null;
+    const total = state.plugins.length;
+    let i = 0;
+    ephemeral.checkProgress = { pct: 18, label: `Controllo sorgente 1 di ${total}…` };
+    render();
+
+    const step = () => {
+      i++;
+      if (i < total) {
+        ephemeral.checkProgress = { pct: Math.round(((i + 0.5) / (total + 1)) * 100), label: `Controllo sorgente ${i + 1} di ${total} · ${state.plugins[i].name}` };
+        render();
+        setTimeout(step, 340);
+      } else {
+        ephemeral.checkProgress = { pct: 86, label: 'Confronto harness installati…' };
+        render();
+        setTimeout(() => {
+          ephemeral.checkingAll = false;
+          ephemeral.checkProgress = null;
+          state.lastCheck = 'Adesso';
+          const ops = computeOperations();
+          pushActivity('sync', ops.length ? `Controllo completato (${ops.length} modifiche)` : 'Controllo completato: tutto allineato', ops.length ? ops.map(o => `${o.pluginName} su ${o.harnessName}`).join(' · ') : 'Nessuna differenza rispetto alla lista.', 'sync');
+          saveState();
+          render();
+          toast(ops.length ? `Trovate ${ops.length} modifiche pronte.` : 'Tutto è già aggiornato e in sync.');
+        }, 380);
+      }
+    };
+    setTimeout(step, 360);
+  }
+
+  function runCheckSinglePlugin(pluginId) {
+    if (ephemeral.checkingPluginId || ephemeral.checkingAll) return;
+    const p = state.plugins.find(x => x.id === pluginId);
+    if (!p) return;
+    ephemeral.checkingPluginId = pluginId;
+    render();
+    setTimeout(() => {
+      ephemeral.checkingPluginId = null;
+      state.lastCheck = 'Adesso';
+      const ops = computeOperations().filter(o => o.pluginId === pluginId);
+      saveState();
+      render();
+      toast(ops.length ? `${p.name}: ${ops.length} aggiornamenti pronti.` : `${p.name}: nessuna nuova versione.`);
+    }, 520);
+  }
+
+  function runApply(ops, skipRemovals = false) {
+    const toRun = skipRemovals ? ops.filter(o => o.kind !== 'remove') : ops;
+    if (!toRun.length || ephemeral.applying) return;
+    ephemeral.applying = true;
+    ephemeral.checkProgress = { pct: 35, label: `Applicazione di ${toRun.length} modifiche…` };
+    closeModal();
+    render();
+    setTimeout(() => {
+      ephemeral.checkProgress = { pct: 82, label: 'Verifica inventario harness…' };
+      render();
+      setTimeout(() => {
+        for (const op of toRun) {
+          if (op.kind === 'remove') {
+            state.unlisted = state.unlisted.filter(u => !(u.id === op.pluginId && u.harnessId === op.harnessId));
+          } else {
+            const p = state.plugins.find(x => x.id === op.pluginId);
+            if (p) p.installed[op.harnessId] = op.to;
+          }
+          const h = state.harnesses.find(x => x.id === op.harnessId);
+          if (h) h.lastSync = 'Adesso';
+        }
+        ephemeral.applying = false;
+        ephemeral.checkProgress = null;
+        state.lastSync = 'Adesso';
+        state.lastCheck = 'Adesso';
+        const summary = toRun.map(o => `${o.pluginName} (${o.harnessName})`).join(', ');
+        state.syncCompletionBanner = {
+          title: `${toRun.length} ${toRun.length === 1 ? 'modifica applicata' : 'modifiche applicate'}`,
+          detail: summary,
+        };
+        pushActivity('sync', `Sync applicato (${toRun.length} modifiche)`, summary, 'sync');
+        saveState();
+        render();
+        toast(`Sync completato: ${toRun.length} modifiche applicate.`);
+      }, 420);
+    }, 480);
+  }
+
+  function runReloadProjects() {
+    if (ephemeral.reloadingProjects) return;
+    ephemeral.reloadingProjects = true;
+    render();
+    setTimeout(() => {
+      ephemeral.reloadingProjects = false;
+      render();
+      toast('Lista progetti ricaricata dal disco.');
+    }, 450);
+  }
+
+  function runCheckProjectInputs(projectId) {
+    if (ephemeral.checkingInputs) return;
+    const proj = state.projects.find(p => p.id === projectId);
+    if (!proj) return;
+    ephemeral.checkingInputs = true;
+    render();
+    setTimeout(() => {
+      ephemeral.checkingInputs = false;
+      proj.inputsCheckedAt = 'Adesso';
+      const behind = proj.inputs.filter(i => i.status === 'behind');
+      saveState();
+      render();
+      if (behind.length) {
+        toast(`${proj.name}: ${behind.length} sorgente aggiornabile (${behind[0].id} → ${behind[0].upstream}).`);
+      } else {
+        toast(`${proj.name}: tutte le ${proj.inputs.length} sorgenti sono aggiornate.`);
+      }
+    }, 620);
+  }
+
+  function runRebuildProject(projectId) {
+    const proj = state.projects.find(p => p.id === projectId);
+    if (!proj || ephemeral.rebuilding) return;
+    ephemeral.rebuilding = true;
+    closeModal();
+    render();
+    setTimeout(() => {
+      const oldVer = proj.version;
+      proj.version = bumpPatch(proj.version);
+      proj.builtWithMuro = INSTALLED_MURO;
+      proj.harnessesBuilt = ['claude-code', 'codex', 'antigravity', 'opencode', 'pi'];
+      proj.runs.unshift({ title: `Riesportato con Muro v${INSTALLED_MURO} (${oldVer} → v${proj.version})`, when: 'Adesso', cost: 'Gratis · No AI' });
+      const linked = state.plugins.find(p => p.projectId === proj.id);
+      if (linked) linked.latestVersion = proj.version;
+      ephemeral.rebuilding = false;
+      const autoSynced = !!(linked && state.settings.realtimeScan !== false && state.settings.autoInstallUpdate);
+      if (autoSynced) {
+        const targets = state.harnesses.filter(h => h.enabled && linked.targets.includes(h.id));
+        for (const h of targets) { linked.installed[h.id] = proj.version; h.lastSync = 'Adesso'; }
+        state.lastSync = 'Adesso';
+        state.lastCheck = 'Adesso';
+      }
+      state.workspaceBanner = {
+        tone: 'success',
+        title: `${proj.name} v${proj.version} ricostruito per 5 harness (senza AI)`,
+        text: autoSynced
+          ? 'Rilevato dalla scansione continua e sincronizzato subito sugli harness attivi.'
+          : linked
+            ? 'Build rigenerata con Muro v0.9.0 e rilevata in tempo reale: pronta da sincronizzare sugli harness.'
+            : 'Build rigenerata con Muro v0.9.0. Aggiungila a Sync o esporta una cartella.',
+        projectId: proj.id,
+      };
+      pushActivity('project', `${proj.name} ricostruito (No AI · v${proj.version})`, autoSynced ? `Exporter Muro v${INSTALLED_MURO} · sincronizzato in tempo reale` : `Exporter Muro v${INSTALLED_MURO} · 5 harness · nessun costo AI`, `project:${proj.id}`);
+      saveState();
+      render();
+      toast(autoSynced ? `${proj.name} v${proj.version} pronto e sincronizzato in tempo reale.` : `${proj.name} v${proj.version} pronto (No AI).`);
+    }, 850);
+  }
+
+  function simulateRealtimeEvent() {
+    const proj = state.projects.find(p => p.id === 'marionette') || state.projects[0];
+    if (!proj || ephemeral.checkingAll || ephemeral.applying) return;
+    if (state.settings.realtimeScan === false) {
+      toast('Scansione continua in pausa: riattivala in Settings o premi Aggiorna tutto.');
+      return;
+    }
+    const nextVer = bumpPatch(proj.version);
+    ephemeral.checkProgress = { pct: 45, label: `Scansione continua: modifica rilevata su ${proj.name}.mp…` };
+    render();
+    setTimeout(() => {
+      proj.version = nextVer;
+      const linked = state.plugins.find(p => p.projectId === proj.id);
+      if (linked) linked.latestVersion = nextVer;
+      state.lastCheck = 'Adesso';
+      if (linked && state.settings.autoInstallUpdate) {
+        ephemeral.checkProgress = { pct: 85, label: `Sync in tempo reale di ${proj.name} v${nextVer}…` };
+        render();
+        setTimeout(() => {
+          const active = state.harnesses.filter(h => h.enabled && linked.targets.includes(h.id));
+          for (const h of active) { linked.installed[h.id] = nextVer; h.lastSync = 'Adesso'; }
+          ephemeral.checkProgress = null;
+          state.lastSync = 'Adesso';
+          pushActivity('sync', `Tempo reale: ${proj.name} v${nextVer} sincronizzato`, `Modifica su disco rilevata e applicata su ${active.length} harness`, 'sync');
+          saveState();
+          render();
+          toast(`Tempo reale: ${proj.name} v${nextVer} applicato su ${active.length} harness.`);
+        }, 420);
+      } else {
+        ephemeral.checkProgress = null;
+        pushActivity('sync', `Tempo reale: rilevato ${proj.name} v${nextVer}`, 'Pronto in Sync (auto-aggiornamento disattivato)', 'sync');
+        saveState();
+        render();
+        toast(`Rilevato in tempo reale: ${proj.name} v${nextVer} pronto in Sync.`, 'Vai a Sync', () => setView('sync'));
+      }
+    }, 420);
+  }
+
+  function simulateUnlistedIntruder() {
+    if (ephemeral.checkingAll || ephemeral.applying) return;
+    const h = state.harnesses.find(x => x.enabled) || state.harnesses[0];
+    if (!h) { toast('Nessun harness configurato.'); return; }
+    if (state.settings.realtimeScan === false) {
+      toast('Scansione continua in pausa: riattivala in Settings per rilevare subito plugin fuori lista.');
+      return;
+    }
+    const rogue = { id: 'rogue-' + (Date.now() % 1000), name: 'unwanted-plugin', version: '1.0.0', harnessId: h.id, path: `${h.root}\\plugins\\unwanted-plugin` };
+    ephemeral.checkProgress = { pct: 45, label: `Scansione continua: rilevato ${rogue.name} fuori lista su ${h.name}…` };
+    render();
+    setTimeout(() => {
+      state.lastCheck = 'Adesso';
+      if (state.settings.autoRemoveUnlisted) {
+        ephemeral.checkProgress = { pct: 88, label: `Rimozione automatica di ${rogue.name} da ${h.name}…` };
+        render();
+        setTimeout(() => {
+          ephemeral.checkProgress = null;
+          state.lastSync = 'Adesso';
+          h.lastSync = 'Adesso';
+          pushActivity('sync', `Tempo reale: rimosso ${rogue.name} da ${h.name}`, 'Plugin fuori lista reinstallato e rimosso subito automaticamente', 'sync');
+          saveState();
+          render();
+          toast(`Tempo reale: ${rogue.name} (fuori lista) rimosso subito da ${h.name}.`);
+        }, 420);
+      } else {
+        ephemeral.checkProgress = null;
+        state.unlisted.unshift(rogue);
+        pushActivity('sync', `Rilevato ${rogue.name} fuori lista su ${h.name}`, 'Visibile in Sync → Fuori lista (rimozione automatica spenta)', 'sync');
+        saveState();
+        render();
+        toast(`Rilevato ${rogue.name} su ${h.name} (aggiunto a Fuori lista).`, 'Apri Fuori lista', () => { state.syncTab = 'unlisted'; setView('sync'); });
+      }
+    }, 420);
+  }
+
+  function runUpdateProjectInputs(projectId, selectedIds) {
+    const proj = state.projects.find(p => p.id === projectId);
+    if (!proj || !selectedIds.length) return;
+    ephemeral.rebuilding = true;
+    closeModal();
+    render();
+    setTimeout(() => {
+      const oldVer = proj.version;
+      proj.version = bumpPatch(proj.version);
+      for (const inp of proj.inputs) {
+        if (selectedIds.includes(inp.id)) {
+          inp.pin = inp.upstream;
+          inp.status = 'current';
+        }
+      }
+      proj.inputsCheckedAt = 'Adesso';
+      proj.builtWithMuro = INSTALLED_MURO;
+      proj.harnessesBuilt = ['claude-code', 'codex', 'antigravity', 'opencode', 'pi'];
+      proj.runs.unshift({ title: `Aggiornate ${selectedIds.length} sorgenti (${oldVer} → v${proj.version})`, when: 'Adesso', cost: 'Gratis (file invariati) · No AI' });
+      const linked = state.plugins.find(p => p.projectId === proj.id);
+      if (linked) linked.latestVersion = proj.version;
+      ephemeral.rebuilding = false;
+      state.workspaceBanner = {
+        tone: 'success',
+        title: `Sorgenti aggiornate · ${proj.name} v${proj.version} pronto`,
+        text: 'I file usati erano identici al nuovo pin: aggiornamento completato in locale senza costo AI.',
+        projectId: proj.id,
+      };
+      pushActivity('project', `${proj.name}: sorgenti aggiornate (v${proj.version})`, selectedIds.join(', '), `project:${proj.id}`);
+      saveState();
+      render();
+      toast(`Aggiornate ${selectedIds.length} sorgenti in ${proj.name}.`);
+    }, 950);
+  }
+
+  function adoptUnlisted(unlistedId) {
+    const idx = state.unlisted.findIndex(u => u.id === unlistedId);
+    if (idx < 0) return;
+    const item = state.unlisted.splice(idx, 1)[0];
+    const newPlugin = {
+      id: item.id,
+      name: item.name,
+      source: item.path,
+      projectId: null,
+      policy: 'stable',
+      latestVersion: item.version,
+      targets: [item.harnessId],
+      installed: { [item.harnessId]: item.version },
+      error: null,
+    };
+    state.plugins.push(newPlugin);
+    pushActivity('sync', `${item.name} aggiunto alla lista tracciata`, `Adottato da ${item.harnessId} (v${item.version})`, 'sync');
+    saveState();
+    render();
+    toast(`${item.name} aggiunto ai plugin tracciati.`, 'Annulla', () => {
+      state.plugins = state.plugins.filter(p => p.id !== item.id);
+      state.unlisted.push(item);
+      saveState();
+      render();
+    });
+  }
+
+  function linkProjectToSync(proj) {
+    let existing = state.plugins.find(p => p.projectId === proj.id);
+    if (!existing) {
+      existing = {
+        id: proj.id,
+        name: proj.id,
+        source: proj.path,
+        projectId: proj.id,
+        policy: 'stable',
+        latestVersion: proj.version,
+        targets: state.harnesses.filter(h => h.enabled).map(h => h.id),
+        installed: {},
+        error: null,
+      };
+      state.plugins.unshift(existing);
+      pushActivity('sync', `${proj.name} collegato a Sync`, 'Pronto per installazione sugli harness attivi', 'sync');
+      saveState();
+    }
+    state.syncTab = 'tracked';
+    setView('sync');
+    openModal('plugin', { pluginId: existing.id });
+  }
+
+  // ---------- Modals & Palette ----------
+  function openModal(type, payload = {}) {
+    ephemeral.lastFocus = document.activeElement;
+    ephemeral.modal = { type, payload };
+    ephemeral.modalErrors = {};
+    renderModal();
+    const bd = document.getElementById('modal-backdrop');
+    bd.classList.remove('hidden');
+    const firstFocus = bd.querySelector('input, select, textarea, button[data-autofocus], button');
+    if (firstFocus) setTimeout(() => firstFocus.focus(), 10);
+  }
+
+  function closeModal() {
+    ephemeral.modal = null;
+    ephemeral.modalErrors = {};
+    const bd = document.getElementById('modal-backdrop');
+    bd.classList.add('hidden');
+    bd.innerHTML = '';
+    if (ephemeral.lastFocus && ephemeral.lastFocus.isConnected) ephemeral.lastFocus.focus();
+  }
+
+  function openPalette() {
+    ephemeral.lastFocus = document.activeElement;
+    ephemeral.paletteOpen = true;
+    ephemeral.paletteQuery = '';
+    ephemeral.paletteIndex = 0;
+    const bd = document.getElementById('palette-backdrop');
+    bd.classList.remove('hidden');
+    const inp = document.getElementById('palette-input');
+    inp.value = '';
+    renderPalette();
+    setTimeout(() => inp.focus(), 10);
+  }
+
+  function closePalette() {
+    ephemeral.paletteOpen = false;
+    document.getElementById('palette-backdrop').classList.add('hidden');
+    if (ephemeral.lastFocus && ephemeral.lastFocus.isConnected) ephemeral.lastFocus.focus();
+  }
+
+  function getCommands() {
+    const cmds = [
+      { id: 'refresh', label: 'Aggiorna tutto (Controlla plugin e harness)', group: 'Sync', run: () => { setView('sync'); runCheckAll(); } },
+      { id: 'go-sync', label: 'Vai a Sync', group: 'Navigazione', run: () => setView('sync') },
+      { id: 'go-projects', label: 'Vai a Projects', group: 'Navigazione', run: () => setView('projects', { openProjectId: null }) },
+      { id: 'go-activity', label: 'Vai a Activity', group: 'Navigazione', run: () => setView('activity') },
+      { id: 'go-settings', label: 'Vai a Settings', group: 'Navigazione', run: () => setView('settings') },
+      { id: 'sim-rt', label: 'Simula modifica locale su disco (scansione continua)', group: 'Tempo reale', run: () => simulateRealtimeEvent() },
+      { id: 'sim-rogue', label: 'Simula plugin fuori lista reinstallato (rimozione live)', group: 'Tempo reale', run: () => simulateUnlistedIntruder() },
+      { id: 'rebuild-dd', label: 'Riesporta Dreamdiver con Muro v0.9 (No AI)', group: 'Progetti', run: () => { setView('projects', { openProjectId: 'dreamdiver' }); openModal('rebuild', { projectId: 'dreamdiver' }); } },
+      { id: 'add-plugin', label: 'Aggiungi nuovo plugin a Sync…', group: 'Sync', run: () => { setView('sync'); openModal('add-plugin'); } },
+      { id: 'theme', label: state.theme === 'dark' ? 'Passa al tema Chiaro' : 'Passa al tema Scuro', group: 'Aspetto', run: () => setTheme(state.theme === 'dark' ? 'light' : 'dark') },
+      { id: 'reset', label: 'Ripristina dati demo', group: 'Demo', run: () => resetDemo() },
+    ];
+    const q = ephemeral.paletteQuery.trim().toLowerCase();
+    return q ? cmds.filter(c => (c.label + ' ' + c.group).toLowerCase().includes(q)) : cmds;
+  }
+
+  function renderPalette() {
+    const list = document.getElementById('palette-list');
+    const cmds = getCommands();
+    if (ephemeral.paletteIndex >= cmds.length) ephemeral.paletteIndex = 0;
+    if (!cmds.length) {
+      list.innerHTML = '<div class="muted" style="padding:14px;text-align:center;">Nessun comando trovato.</div>';
+      return;
+    }
+    list.innerHTML = cmds.map((c, idx) => `
+      <button type="button" class="palette-item ${idx === ephemeral.paletteIndex ? 'active' : ''}" data-cmd="${esc(c.id)}">
+        <span>${esc(c.label)}</span>
+        <span class="badge">${esc(c.group)}</span>
+      </button>
+    `).join('');
+    list.querySelectorAll('.palette-item').forEach((btn, idx) => {
+      btn.addEventListener('click', () => { closePalette(); cmds[idx].run(); });
+    });
+  }
+
+  function resetDemo() {
+    localStorage.removeItem(STORAGE_KEY);
+    state = defaultState();
+    ephemeral.modal = null;
+    closeModal();
+    saveState();
+    render();
+    toast('Demo ripristinata allo stato iniziale.');
+  }
+
+  // ---------- Render: Shell ----------
+  function renderNav() {
+    const opsCount = computeOperations().length;
+    const outdatedProjects = state.projects.filter(needsExporterRebuild).length;
+    const items = [
+      { id: 'sync', label: 'Sync', icon: ICONS.refresh, count: opsCount || null },
+      { id: 'projects', label: 'Projects', icon: ICONS.layers, count: outdatedProjects || null },
+      { id: 'activity', label: 'Activity', icon: ICONS.history, count: null },
+      { id: 'settings', label: 'Settings', icon: ICONS.settings, count: null },
+    ];
+    const nav = document.getElementById('main-nav');
+    nav.innerHTML = items.map(it => `
+      <button type="button" class="nav-tab" data-view="${it.id}" ${state.view === it.id ? 'aria-current="page"' : ''}>
+        ${it.icon}
+        <span>${it.label}</span>
+        ${it.count ? `<span class="nav-pill tabular">${it.count}</span>` : ''}
+      </button>
+    `).join('');
+    nav.querySelectorAll('.nav-tab').forEach(btn => {
+      btn.addEventListener('click', () => setView(btn.dataset.view, btn.dataset.view === 'projects' ? { openProjectId: null } : {}));
+    });
+
+    const themeBtn = document.getElementById('theme-toggle');
+    themeBtn.innerHTML = state.theme === 'dark' ? ICONS.sun : ICONS.moon;
+    themeBtn.title = state.theme === 'dark' ? 'Passa al tema chiaro' : 'Passa al tema scuro';
+    themeBtn.setAttribute('aria-label', themeBtn.title);
+  }
+
+  function renderStatusStrip() {
+    const strip = document.getElementById('status-strip');
+    const ops = computeOperations();
+    if (ephemeral.checkProgress) {
+      strip.innerHTML = `
+        <div class="status-left">
+          <span class="badge badge-info"><span class="spinning" style="display:inline-flex;">${ICONS.refresh}</span>In corso</span>
+          <div class="progress-bar"><div class="progress-fill" style="width:${ephemeral.checkProgress.pct}%"></div></div>
+          <span>${esc(ephemeral.checkProgress.label)}</span>
+        </div>
+        <div class="status-right"><span>Non chiudere la finestra</span></div>
+      `;
+      return;
+    }
+    const statusBadge = ops.length
+      ? `<span class="badge badge-info tabular">${ops.length} ${ops.length === 1 ? 'modifica in attesa' : 'modifiche in attesa'}</span>`
+      : `<span class="badge badge-success">${ICONS.check} Tutto in sync</span>`;
+    const rtOn = state.settings.realtimeScan !== false;
+    const rtBadge = rtOn
+      ? `<span class="badge badge-success"><span class="dot dot-success"></span>Scansione continua · Attiva</span>`
+      : `<span class="badge"><span class="dot dot-muted"></span>Scansione in pausa</span>`;
+    const activeAutos = [
+      state.settings.autoInstallUpdate ? 'install/update' : '',
+      state.settings.autoRestore ? 'ripristino' : '',
+      state.settings.autoRemoveUnlisted ? 'rimozione fuori lista' : '',
+    ].filter(Boolean);
+    const autoLabel = !rtOn ? 'controllo solo manuale' : activeAutos.length ? `auto: ${activeAutos.join(', ')}` : 'rileva subito, applica su conferma';
+    strip.innerHTML = `
+      <div class="status-left">
+        ${rtBadge}
+        ${state.view !== 'sync' ? statusBadge : ''}
+        <span>${esc(autoLabel)} · Ultimo sync: <strong>${esc(state.lastSync)}</strong></span>
+      </div>
+      <div class="status-right">
+        <button type="button" class="btn btn-ghost btn-sm" id="status-sim-event" title="Simula una modifica su disco a marionette.mp">Simula .mp</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="status-sim-rogue" title="Simula la reinstallazione di un plugin fuori lista">Simula fuori lista</button>
+        ${state.view !== 'sync' && ops.length ? `<button type="button" class="btn btn-ghost btn-sm" id="status-go-sync">Vai a Sync ${ICONS.arrowRight}</button>` : ''}
+      </div>
+    `;
+    document.getElementById('status-sim-event')?.addEventListener('click', simulateRealtimeEvent);
+    document.getElementById('status-sim-rogue')?.addEventListener('click', simulateUnlistedIntruder);
+    const goBtn = document.getElementById('status-go-sync');
+    if (goBtn) goBtn.addEventListener('click', () => setView('sync'));
+  }
+
+  // ---------- Render: Sync View ----------
+  function renderSync() {
+    const ops = computeOperations();
+    const main = document.getElementById('main-content');
+
+    const completionBlock = state.syncCompletionBanner && !ops.length ? `
+      <div class="note note-success">
+        <div class="col-xs">
+          <div class="note-title">${ICONS.check} ${esc(state.syncCompletionBanner.title)}</div>
+          <div class="note-text">${esc(state.syncCompletionBanner.detail)}</div>
+        </div>
+        <div class="cluster">
+          <button type="button" class="btn btn-outline btn-sm" id="sync-banner-activity">Vedi Activity</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="sync-banner-dismiss">Chiudi</button>
+        </div>
+      </div>
+    ` : '';
+
+    let tableOrUnlistedHtml = '';
+    if (state.syncTab === 'tracked') {
+      tableOrUnlistedHtml = `
+        <div class="sync-table-wrap">
+          <table class="sync-table" aria-label="Plugin tracciati sugli harness configurati">
+            <thead>
+              <tr>
+                <th style="min-width:270px;">Plugin e sorgente</th>
+                <th style="min-width:118px;">Versione</th>
+                ${state.harnesses.map(h => {
+                  const hOps = computeOperations(h.id);
+                  const dotCls = !h.enabled ? 'dot-muted' : hOps.length ? 'dot-info' : 'dot-success';
+                  const statusBadge = !h.enabled
+                    ? '<span class="badge">In pausa</span>'
+                    : hOps.length
+                      ? `<span class="badge badge-info tabular">${hOps.length} agg.</span>`
+                      : `<span class="badge badge-success">${ICONS.check} In sync</span>`;
+                  return `
+                    <th>
+                      <button type="button" class="th-harness-btn" data-harness="${esc(h.id)}" aria-pressed="${state.selectedHarnessId === h.id ? 'true' : 'false'}" title="Apri dettagli e configurazione di ${esc(h.name)}">
+                        <span class="split" style="width:100%;gap:6px;">
+                          <span class="cluster" style="gap:6px;">
+                            <span class="dot ${dotCls}"></span>
+                            <span>${esc(h.name)}</span>
+                          </span>
+                          <span style="color:var(--ink-muted);display:inline-flex;">${ICONS.sliders}</span>
+                        </span>
+                        ${statusBadge}
+                        <span class="th-harness-path">${esc(h.root)}</span>
+                      </button>
+                    </th>
+                  `;
+                }).join('')}
+              </tr>
+            </thead>
+            <tbody>
+              ${state.plugins.map(p => {
+                const proj = p.projectId ? state.projects.find(x => x.id === p.projectId) : null;
+                const oldExporter = proj && needsExporterRebuild(proj);
+                const isChecking = ephemeral.checkingPluginId === p.id;
+                return `
+                  <tr>
+                    <td>
+                      <div class="col-xs">
+                        <div class="split" style="gap:6px;">
+                          <div class="cluster" style="gap:6px;">
+                            <button type="button" class="item-title-btn" data-open-plugin="${esc(p.id)}">
+                              ${ICONS.box}
+                              <span>${esc(p.name)}</span>
+                            </button>
+                            ${proj ? `<button type="button" class="btn btn-ghost btn-sm" style="height:24px;padding:0 6px;font-size:12px;" data-open-proj="${esc(proj.id)}">Progetto ${ICONS.arrowRight}</button>` : ''}
+                          </div>
+                          <button type="button" class="icon-btn" style="width:28px;height:28px;" title="Controlla solo ${esc(p.name)}" aria-label="Controlla aggiornamenti per ${esc(p.name)}" data-check-one="${esc(p.id)}" ${isChecking || ephemeral.checkingAll ? 'disabled' : ''}>
+                            <span class="${isChecking ? 'spinning' : ''}" style="display:inline-flex;">${ICONS.refresh}</span>
+                          </button>
+                        </div>
+                        <div class="path-line">${esc(p.source)}</div>
+                        ${oldExporter ? `
+                          <div class="cluster" style="margin-top:4px;">
+                            <span class="badge badge-warning">Exporter Muro v${esc(proj.builtWithMuro)} → v${INSTALLED_MURO}</span>
+                            <button type="button" class="btn btn-outline btn-sm" style="height:24px;font-size:12px;" data-quick-rebuild="${esc(proj.id)}">Riesporta (No AI)</button>
+                          </div>
+                        ` : ''}
+                      </div>
+                    </td>
+                    <td>
+                      <div class="col-xs">
+                        <strong class="tabular">${isChecking ? 'Controllo…' : `v${esc(p.latestVersion)}`}</strong>
+                        <span class="muted" style="font-size:12px;">${proj ? `Progetto .mp · Muro v${esc(proj.builtWithMuro)}` : 'Ultima release'}</span>
+                      </div>
+                    </td>
+                    ${state.harnesses.map(h => {
+                      if (!h.enabled) return '<td><span class="muted">In pausa</span></td>';
+                      const targeted = p.targets.includes(h.id);
+                      const inst = p.installed[h.id];
+                      if (!targeted) {
+                        return `<td><div class="cluster" style="gap:6px;"><span class="muted" aria-label="Non selezionato">–</span><button type="button" class="btn btn-ghost btn-sm" style="height:24px;padding:0 6px;font-size:12px;" data-cell-select="${esc(p.id)}:${esc(h.id)}">Seleziona</button></div></td>`;
+                      }
+                      if (!inst) {
+                        return `<td><button type="button" class="btn btn-outline btn-sm" data-cell-apply="${esc(p.id)}:${esc(h.id)}" ${ephemeral.applying ? 'disabled' : ''}>Installa v${esc(p.latestVersion)}</button></td>`;
+                      }
+                      if (inst !== p.latestVersion) {
+                        return `<td><div class="col-xs"><button type="button" class="btn btn-outline btn-sm" data-cell-apply="${esc(p.id)}:${esc(h.id)}" ${ephemeral.applying ? 'disabled' : ''}>Aggiorna → v${esc(p.latestVersion)}</button><span class="muted tabular" style="font-size:11.5px;">Installato: v${esc(inst)}</span></div></td>`;
+                      }
+                      return `<td><span class="cell-ok tabular">${ICONS.check} v${esc(inst)}</span></td>`;
+                    }).join('')}
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      tableOrUnlistedHtml = `
+        <div class="col">
+          <div class="card">
+            <div class="col-xs">
+              <div class="h3">Regola per i plugin installati fuori dalla tua lista</div>
+              <div class="muted">Scegli se ignorarli, chiedere conferma o rimuoverli subito appena la scansione continua li rileva.</div>
+            </div>
+            <div class="cluster" style="gap:18px;">
+              <label class="check-row"><input type="radio" name="unlistedRule" value="keep" ${state.unlistedRule === 'keep' && !state.settings.autoRemoveUnlisted ? 'checked' : ''}><span>Lascia stare</span></label>
+              <label class="check-row"><input type="radio" name="unlistedRule" value="remove" ${state.unlistedRule === 'remove' && !state.settings.autoRemoveUnlisted ? 'checked' : ''}><span>Disinstalla (chiedendo conferma)</span></label>
+              <label class="check-row"><input type="radio" name="unlistedRule" value="remove-auto" ${state.settings.autoRemoveUnlisted ? 'checked' : ''}><span>Rimuovi subito in tempo reale</span></label>
+            </div>
+          </div>
+          ${state.unlisted.length ? `
+            <div class="item-list" role="list">
+              ${state.unlisted.map(u => {
+                const h = state.harnesses.find(x => x.id === u.harnessId);
+                return `
+                  <div class="item-row" role="listitem">
+                    <div class="item-main">
+                      <div class="cluster">
+                        <strong>${esc(u.name)}</strong>
+                        <span class="badge tabular">v${esc(u.version)}</span>
+                        <span class="badge">su ${esc(h ? h.name : u.harnessId)}</span>
+                        ${state.unlistedRule === 'remove' ? '<span class="badge badge-warning">Rimozione in attesa di conferma</span>' : '<span class="badge">Lasciato stare</span>'}
+                      </div>
+                      <div class="path-line">${esc(u.path)}</div>
+                    </div>
+                    <div class="item-actions">
+                      <button type="button" class="btn btn-outline btn-sm" data-adopt="${esc(u.id)}">${ICONS.plus} Aggiungi alla lista</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `<div class="note note-neutral"><div class="note-text">Nessun plugin installato fuori dalla tua lista.</div></div>`}
+        </div>
+      `;
+    }
+
+    main.innerHTML = `
+      <div class="page-container wide">
+        <div class="split">
+          <div class="col-xs">
+            <h1 class="h1">Sync</h1>
+            <p class="muted">Clicca un'intestazione harness per configurarlo o sincronizzarlo da solo; le azioni globali restano fisse nella barra in basso.</p>
+          </div>
+          <div class="cluster">
+            <button type="button" class="btn btn-outline" id="btn-add-harness">${ICONS.plus} Aggiungi harness</button>
+            <button type="button" class="btn btn-outline" id="btn-add-plugin">${ICONS.plus} Aggiungi plugin</button>
+          </div>
+        </div>
+
+        ${completionBlock}
+
+        <section class="col-sm" aria-label="Plugin e harness configurati">
+          <div class="split">
+            <div class="seg" role="tablist" aria-label="Filtro plugin Sync">
+              <button type="button" class="seg-item" role="tab" data-sync-tab="tracked" aria-selected="${state.syncTab === 'tracked'}">Tracciati <span class="tabular">(${state.plugins.length})</span></button>
+              <button type="button" class="seg-item" role="tab" data-sync-tab="unlisted" aria-selected="${state.syncTab === 'unlisted'}">Fuori lista <span class="tabular">(${state.unlisted.length})</span></button>
+            </div>
+            <span class="muted tabular">${state.harnesses.length} harness configurati (${state.harnesses.filter(h => h.enabled).length} attivi)</span>
+          </div>
+          ${tableOrUnlistedHtml}
+        </section>
+      </div>
+    `;
+
+    // Wire Sync events
+    document.getElementById('btn-add-plugin')?.addEventListener('click', () => openModal('add-plugin'));
+    document.getElementById('btn-add-harness')?.addEventListener('click', () => openModal('add-harness'));
+    document.getElementById('sync-banner-dismiss')?.addEventListener('click', () => { state.syncCompletionBanner = null; saveState(); render(); });
+    document.getElementById('sync-banner-activity')?.addEventListener('click', () => setView('activity'));
+
+    main.querySelectorAll('[data-harness]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.harness;
+        state.selectedHarnessId = state.selectedHarnessId === id ? null : id;
+        ephemeral.inspectorConfigOpen = false;
+        ephemeral.inspectorErrors = {};
+        saveState();
+        render();
+      });
+    });
+    main.querySelectorAll('[data-sync-tab]').forEach(btn => {
+      btn.addEventListener('click', () => { state.syncTab = btn.dataset.syncTab; saveState(); render(); });
+    });
+    main.querySelectorAll('[data-open-plugin]').forEach(btn => {
+      btn.addEventListener('click', () => openModal('plugin', { pluginId: btn.dataset.openPlugin }));
+    });
+    main.querySelectorAll('[data-check-one]').forEach(btn => {
+      btn.addEventListener('click', () => runCheckSinglePlugin(btn.dataset.checkOne));
+    });
+    main.querySelectorAll('[data-cell-apply]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [pluginId, harnessId] = btn.dataset.cellApply.split(':');
+        const cellOps = computeOperations(harnessId).filter(o => o.pluginId === pluginId);
+        if (cellOps.length) runApply(cellOps, false);
+      });
+    });
+    main.querySelectorAll('[data-cell-select]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [pluginId, harnessId] = btn.dataset.cellSelect.split(':');
+        const p = state.plugins.find(x => x.id === pluginId);
+        if (p && !p.targets.includes(harnessId)) {
+          p.targets.push(harnessId);
+          saveState();
+          render();
+          toast(`${p.name} selezionato per ${harnessId}.`);
+        }
+      });
+    });
+    main.querySelectorAll('[data-quick-rebuild]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setView('projects', { openProjectId: btn.dataset.quickRebuild });
+        openModal('rebuild', { projectId: btn.dataset.quickRebuild });
+      });
+    });
+    main.querySelectorAll('[data-open-proj]').forEach(btn => {
+      btn.addEventListener('click', () => setView('projects', { openProjectId: btn.dataset.openProj }));
+    });
+    main.querySelectorAll('[data-adopt]').forEach(btn => {
+      btn.addEventListener('click', () => adoptUnlisted(btn.dataset.adopt));
+    });
+    main.querySelectorAll('input[name="unlistedRule"]').forEach(radio => {
+      radio.addEventListener('change', () => {
+        if (radio.value === 'remove-auto') {
+          state.unlistedRule = 'remove';
+          state.settings.autoRemoveUnlisted = true;
+          toast('Attivato: ogni plugin fuori lista verrà rimosso subito in tempo reale.');
+        } else {
+          state.unlistedRule = radio.value;
+          state.settings.autoRemoveUnlisted = false;
+          toast(radio.value === 'remove' ? 'Regola salvata: Muro chiederà conferma prima di disinstallare.' : 'Regola salvata: i plugin fuori lista restano invariati.');
+        }
+        saveState();
+        render();
+      });
+    });
+  }
+
+  // ---------- Render: Projects List & Workspace ----------
+  function renderProjects() {
+    if (state.openProjectId) {
+      const proj = state.projects.find(p => p.id === state.openProjectId);
+      if (proj) { renderWorkspace(proj); return; }
+      state.openProjectId = null;
+    }
+
+    const main = document.getElementById('main-content');
+    main.innerHTML = `
+      <div class="page-container">
+        <div class="split">
+          <div class="col-xs">
+            <h1 class="h1">Projects</h1>
+            <p class="muted">Un progetto (.mp) armonizza più plugin e skill in un unico pacchetto pronto per tutti gli harness.</p>
+          </div>
+          <div class="cluster">
+            <button type="button" class="btn btn-outline" id="btn-reload-projects" ${ephemeral.reloadingProjects ? 'disabled' : ''}>
+              <span class="${ephemeral.reloadingProjects ? 'spinning' : ''}" style="display:inline-flex;">${ICONS.refresh}</span>
+              ${ephemeral.reloadingProjects ? 'Ricaricamento…' : 'Ricarica lista'}
+            </button>
+            <button type="button" class="btn btn-outline" id="btn-open-mp">${ICONS.folder} Apri file .mp…</button>
+            <button type="button" class="btn btn-primary" id="btn-new-project">${ICONS.plus} Nuovo progetto</button>
+          </div>
+        </div>
+
+        <div class="item-list" role="list" aria-label="Progetti Muro">
+          ${state.projects.map(p => {
+            const link = projectLinkStatus(p);
+            const oldExp = needsExporterRebuild(p);
+            const behindInputs = p.inputs.filter(i => i.status === 'behind').length;
+            const syncChip = !link.linked
+              ? '<span class="badge">Non ancora in Sync</span>'
+              : link.outdatedCount > 0
+                ? `<span class="badge badge-info">${link.outdatedCount} harness da aggiornare</span>`
+                : `<span class="badge badge-success">${ICONS.check} In sync (${link.totalTargets}/${link.totalTargets})</span>`;
+
+            return `
+              <div class="item-row" role="listitem">
+                <div class="item-main">
+                  <div class="cluster">
+                    <button type="button" class="item-title-btn" data-open-project="${esc(p.id)}">
+                      ${ICONS.layers}
+                      <span>${esc(p.name)}</span>
+                    </button>
+                    <span class="badge tabular">v${esc(p.version)}</span>
+                    <span class="badge tabular">Muro v${esc(p.builtWithMuro)}</span>
+                    ${syncChip}
+                    ${oldExp ? `<span class="badge badge-warning">Exporter v${esc(p.builtWithMuro)} → v${INSTALLED_MURO} (No AI)</span>` : ''}
+                    ${behindInputs ? `<span class="badge badge-accent">${behindInputs} sorgent${behindInputs === 1 ? 'e' : 'i'} aggiornabile</span>` : ''}
+                  </div>
+                  <div class="path-line">${esc(p.path)}</div>
+                  <div class="muted">${p.inputs.length} sorgenti · ${p.harnessesBuilt.length}/5 harness inclusi</div>
+                </div>
+                <div class="item-actions">
+                  ${oldExp ? `<button type="button" class="btn btn-outline btn-sm" data-list-rebuild="${esc(p.id)}">Riesporta (No AI)</button>` : ''}
+                  <button type="button" class="btn btn-ghost btn-sm" data-open-project="${esc(p.id)}">Apri ${ICONS.arrowRight}</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btn-reload-projects')?.addEventListener('click', runReloadProjects);
+    document.getElementById('btn-open-mp')?.addEventListener('click', () => toast('File picker nativo simulato: tutti i file .mp locali sono già in lista.'));
+    document.getElementById('btn-new-project')?.addEventListener('click', () => openModal('new-project'));
+    main.querySelectorAll('[data-open-project]').forEach(btn => {
+      btn.addEventListener('click', () => setView('projects', { openProjectId: btn.dataset.openProject }));
+    });
+    main.querySelectorAll('[data-list-rebuild]').forEach(btn => {
+      btn.addEventListener('click', () => openModal('rebuild', { projectId: btn.dataset.listRebuild }));
+    });
+  }
+
+  function renderWorkspace(proj) {
+    const main = document.getElementById('main-content');
+    const link = projectLinkStatus(proj);
+    const oldExp = needsExporterRebuild(proj);
+    const behindInputs = proj.inputs.filter(i => i.status === 'behind');
+
+    const primarySyncLabel = !link.linked
+      ? 'Aggiungi a Sync…'
+      : link.outdatedCount > 0
+        ? `Sincronizza (${link.outdatedCount} harness)`
+        : 'In sync · Apri Sync';
+
+    let tabBody = '';
+    if (state.workspaceTab === 'inputs') {
+      tabBody = `
+        <div class="col-sm">
+          <div class="split">
+            <span class="muted">${proj.inputsCheckedAt ? `Controllato: ${proj.inputsCheckedAt}` : 'Premi Controlla sorgenti per verificare nuove release upstream.'}</span>
+            ${behindInputs.length ? `<button type="button" class="btn btn-outline btn-sm" id="btn-update-inputs-inline">Aggiorna ${behindInputs.length} sorgenti…</button>` : ''}
+          </div>
+          <div class="item-list">
+            ${proj.inputs.map(inp => {
+              const badge = inp.status === 'behind'
+                ? `<span class="badge badge-accent">${esc(inp.upstream)} disponibile</span>`
+                : inp.status === 'frozen'
+                  ? `<span class="badge">Bloccato (static)</span>`
+                  : `<span class="badge badge-success">${ICONS.check} Aggiornato</span>`;
+              return `
+                <div class="item-row">
+                  <div class="item-main">
+                    <div class="cluster">
+                      <strong>${esc(inp.id)}</strong>
+                      <span class="badge mono">${esc(inp.pin)}</span>
+                      ${badge}
+                    </div>
+                    <div class="muted">${esc(inp.became)} · ${esc(inp.license)}</div>
+                  </div>
+                  <div class="item-actions">
+                    ${inp.status === 'behind' ? `<button type="button" class="btn btn-outline btn-sm" data-update-one="${esc(inp.id)}">Aggiorna → ${esc(inp.upstream)}</button>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    } else if (state.workspaceTab === 'examples') {
+      const sim = simOf(proj.id);
+      tabBody = `
+        <div class="col-xs">
+          <div class="muted">Clicca un esempio per accendere il suo percorso sul Grafo decisionale.</div>
+          <div class="item-list">
+            ${proj.examples.map((ex, idx) => `
+              <button type="button" class="item-row ${sim.exampleIdx === idx ? 'selected' : ''}" data-sim-example="${idx}" style="width:100%;text-align:start;">
+                <div class="item-main">
+                  <strong>${esc(ex.title)}</strong>
+                  <div class="muted mono">${esc(ex.steps)}</div>
+                </div>
+                <span class="badge ${sim.exampleIdx === idx ? 'badge-accent' : ''}">${sim.exampleIdx === idx ? 'Attivo' : 'Prova'}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    } else {
+      tabBody = `
+        <div class="item-list">
+          ${proj.runs.map(r => `
+            <div class="item-row">
+              <div class="item-main">
+                <strong>${esc(r.title)}</strong>
+                <div class="muted">${esc(r.when)} · ${esc(r.cost)}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    const aiHarness = activeAiHarness();
+    const aiBlocked = !aiHarness;
+    const sim = simOf(proj.id);
+    const litStepByNode = new Map();
+    if (sim.result && sim.result.steps) {
+      sim.result.steps.forEach((s, i) => litStepByNode.set(s.id, i + 1));
+    }
+    const simResultHtml = sim.result ? `
+      <div class="sim-result" role="status">
+        <div class="split">
+          <div class="cluster">
+            <span class="badge ${sim.result.status === 'selected' ? 'badge-success' : 'badge-warning'}">
+              ${sim.result.status === 'selected' ? `${sim.result.steps.length} ${sim.result.steps.length === 1 ? 'passo attivato' : 'passi attivati'}` : sim.result.status === 'no_match' ? 'Nessun match' : 'Chiarimento richiesto'}
+            </span>
+            <span class="muted">“${esc(sim.result.asked)}”</span>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="ws-sim-clear">Pulisci</button>
+        </div>
+        ${sim.result.steps.length ? `
+          <div class="cluster">
+            ${sim.result.steps.map((s, i) => `
+              <button type="button" class="sim-step-btn" data-graph-node="${esc(s.id)}">
+                <span class="step-num">${i + 1}</span>
+                <span class="mono">${esc(s.id)}</span>
+              </button>
+            `).join('<span class="muted" aria-hidden="true">→</span>')}
+          </div>
+        ` : ''}
+        <div class="soft">${esc(sim.result.reason)}${sim.result.question ? ` <strong>${esc(sim.result.question)}</strong>` : ''}</div>
+        <div class="muted">Motore: ${esc(sim.result.who)} · I nodi attivati sono numerati sul grafo qui sotto.</div>
+      </div>
+    ` : '';
+
+    main.innerHTML = `
+      <div class="page-container wide">
+        <!-- Compact Header with Version, Exporter & Full .mp Path -->
+        <div class="col-xs">
+          <div class="split">
+            <div class="cluster">
+              <button type="button" class="btn btn-ghost btn-sm" id="ws-back">${ICONS.arrowLeft} Projects</button>
+              <h1 class="h1">${esc(proj.name)}</h1>
+              <span class="badge tabular">v${esc(proj.version)}</span>
+              <span class="badge tabular">Muro v${esc(proj.builtWithMuro)}</span>
+              ${link.linked && link.outdatedCount === 0 ? `<span class="badge badge-success">${ICONS.check} In sync</span>` : ''}
+            </div>
+            <div class="cluster">
+              <button type="button" class="btn btn-ghost btn-sm" id="ws-open-folder">${ICONS.folder} Apri cartella</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="ws-details">Dettagli file…</button>
+            </div>
+          </div>
+          <div class="path-line" style="padding-inline-start:6px;">${esc(proj.path)}</div>
+        </div>
+
+        <!-- Peak-End Handoff Banner after Rebuild / Update -->
+        ${state.workspaceBanner && state.workspaceBanner.projectId === proj.id ? `
+          <div class="note note-success">
+            <div class="col-xs">
+              <div class="note-title">${ICONS.check} ${esc(state.workspaceBanner.title)}</div>
+              <div class="note-text">${esc(state.workspaceBanner.text)}</div>
+            </div>
+            <div class="cluster">
+              <button type="button" class="btn btn-outline btn-sm" id="ws-banner-export">Esporta cartella…</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="ws-banner-close">Chiudi</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- Proactive Exporter Update Banner (UC-002) -->
+        ${oldExp ? `
+          <div class="note note-warning">
+            <div class="col-xs">
+              <div class="note-title">Costruito con Muro v${esc(proj.builtWithMuro)} (versione installata: v${INSTALLED_MURO})</div>
+              <div class="note-text">Rigenera le build per tutti i 5 harness con il nuovo exporter senza modificare nulla: istantaneo, senza AI, costo zero.</div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="ws-banner-rebuild" ${ephemeral.rebuilding ? 'disabled' : ''}>
+              <span class="${ephemeral.rebuilding ? 'spinning' : ''}" style="display:inline-flex;">${ICONS.refresh}</span>
+              ${ephemeral.rebuilding ? 'Riesportazione…' : `Riesporta ora (No AI)`}
+            </button>
+          </div>
+        ` : ''}
+
+        <!-- Two-Column Workspace: Content Panel + Interactive Decision Graph -->
+        <div class="workspace-grid">
+          <div class="col">
+            <div class="seg" role="tablist">
+              <button type="button" class="seg-item" data-ws-tab="inputs" aria-selected="${state.workspaceTab === 'inputs'}">Sorgenti (${proj.inputs.length})</button>
+              <button type="button" class="seg-item" data-ws-tab="examples" aria-selected="${state.workspaceTab === 'examples'}">Esempi (${proj.examples.length})</button>
+              <button type="button" class="seg-item" data-ws-tab="runs" aria-selected="${state.workspaceTab === 'runs'}">Storico (${proj.runs.length})</button>
+            </div>
+            ${tabBody}
+
+            <!-- Separated Paid AI Section -->
+            <div class="card">
+              <div class="split">
+                <div class="cluster">
+                  ${ICONS.cpu}
+                  <span class="h3">Modifiche con AI</span>
+                </div>
+                <span class="badge">${aiHarness ? `${esc(aiHarness.name)} · max $${state.settings.budgetUsd}` : 'Nessun harness'}</span>
+              </div>
+              ${aiBlocked ? '<div class="field-error" role="alert">Configura almeno un harness in Sync per eseguire modifiche AI.</div>' : `<div class="muted">Usa <strong>${esc(aiHarness.name)}</strong> (cambiabile in Settings → Motore AI) per aggiungere sorgenti, modificare istruzioni custom o ri-armonizzare.</div>`}
+              <div class="cluster">
+                <button type="button" class="btn btn-outline btn-sm" id="ws-ai-add" ${aiBlocked ? 'disabled' : ''}>${ICONS.plus} Aggiungi sorgente…</button>
+                <button type="button" class="btn btn-outline btn-sm" id="ws-ai-instr" ${aiBlocked ? 'disabled' : ''}>Istruzioni custom…</button>
+                <button type="button" class="btn btn-outline btn-sm" id="ws-ai-harm" ${aiBlocked ? 'disabled' : ''}>Ri-armonizza…</button>
+              </div>
+            </div>
+          </div>
+
+          <section class="graph-canvas" aria-label="Grafo decisionale e simulatore prompt">
+            <div class="split">
+              <div class="h2">${ICONS.layers} Grafo decisionale</div>
+              <span class="muted">${litStepByNode.size ? `${litStepByNode.size} capability accese sul percorso` : 'Clicca una capability per i dettagli'}</span>
+            </div>
+
+            <!-- Always-visible Prompt Activation Tester -->
+            <div class="sim-box">
+              <label class="field-label" for="ws-sim-input">Testa attivazione con un prompt</label>
+              <div class="sim-row">
+                <input
+                  class="input"
+                  id="ws-sim-input"
+                  type="text"
+                  value="${esc(sim.prompt || '')}"
+                  placeholder="Es. «riprogetta il layout di Sync e crea un mockup cliccabile»"
+                  aria-invalid="${ephemeral.simError ? 'true' : 'false'}"
+                >
+                <button type="button" class="btn btn-outline" id="ws-sim-run" ${ephemeral.simulating ? 'disabled' : ''}>
+                  <span class="${ephemeral.simulating ? 'spinning' : ''}" style="display:inline-flex;">${ephemeral.simulating ? ICONS.refresh : ICONS.play}</span>
+                  ${ephemeral.simulating ? 'Simulazione…' : 'Simula'}
+                </button>
+                ${ephemeral.simulating ? '<button type="button" class="btn btn-ghost btn-sm" id="ws-sim-cancel">Annulla</button>' : ''}
+              </div>
+              ${ephemeral.simError ? `<span class="field-error" role="alert">${esc(ephemeral.simError)}</span>` : '<span class="field-help">Scrivi una richiesta come faresti al tuo agente: il grafo accende e numera le capability che verrebbero scelte.</span>'}
+              ${simResultHtml}
+            </div>
+
+            ${proj.graph.map(g => `
+              <div class="graph-group">
+                <div class="h3 mono">${esc(g.entry)}</div>
+                <div class="graph-nodes">
+                  ${g.nodes.map(n => {
+                    const stepNo = litStepByNode.get(n.id);
+                    return `
+                      <button type="button" class="graph-node ${stepNo ? 'lit' : ''}" data-graph-node="${esc(n.id)}" aria-pressed="${state.selectedGraphNodeId === n.id ? 'true' : 'false'}">
+                        ${stepNo ? `<span class="step-num">${stepNo}</span>` : '<span class="dot dot-info"></span>'}
+                        <span>${esc(n.id)}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </section>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('ws-back')?.addEventListener('click', () => setView('projects', { openProjectId: null }));
+    document.getElementById('ws-open-folder')?.addEventListener('click', () => toast(`Cartella aperta: ${proj.path.replace(/[^\\\/]+$/, '')}`));
+    document.getElementById('ws-details')?.addEventListener('click', () => openModal('project-details', { projectId: proj.id }));
+    document.getElementById('ws-banner-export')?.addEventListener('click', () => openModal('export', { projectId: proj.id }));
+    document.getElementById('ws-banner-close')?.addEventListener('click', () => { state.workspaceBanner = null; saveState(); render(); });
+    document.getElementById('ws-banner-rebuild')?.addEventListener('click', () => openModal('rebuild', { projectId: proj.id }));
+    document.getElementById('btn-update-inputs-inline')?.addEventListener('click', () => openModal('update-inputs', { projectId: proj.id }));
+    document.getElementById('ws-ai-add')?.addEventListener('click', () => toast('Demo: Aggiungi sorgente avvia una run Claude Code con budget selezionabile.'));
+    document.getElementById('ws-ai-instr')?.addEventListener('click', () => toast('Demo: Editor Markdown delle istruzioni custom del progetto.'));
+    document.getElementById('ws-ai-harm')?.addEventListener('click', () => toast('Demo: Ri-armonizzazione completa tramite Claude Code (stima 2–3 min).'));
+
+    main.querySelectorAll('[data-ws-tab]').forEach(btn => {
+      btn.addEventListener('click', () => { state.workspaceTab = btn.dataset.wsTab; saveState(); render(); });
+    });
+    main.querySelectorAll('[data-update-one]').forEach(btn => {
+      btn.addEventListener('click', () => openModal('update-inputs', { projectId: proj.id, focusInput: btn.dataset.updateOne }));
+    });
+    main.querySelectorAll('[data-graph-node]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.graphNode;
+        state.selectedGraphNodeId = state.selectedGraphNodeId === id ? null : id;
+        saveState();
+        render();
+      });
+    });
+    const simInput = document.getElementById('ws-sim-input');
+    simInput?.addEventListener('input', e => {
+      simOf(proj.id).prompt = e.target.value;
+      if (ephemeral.simError) ephemeral.simError = null;
+      saveState();
+    });
+    simInput?.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); runSimulation(proj.id); }
+    });
+    document.getElementById('ws-sim-run')?.addEventListener('click', () => runSimulation(proj.id));
+    document.getElementById('ws-sim-cancel')?.addEventListener('click', cancelSimulation);
+    document.getElementById('ws-sim-clear')?.addEventListener('click', () => clearSimulation(proj.id));
+    main.querySelectorAll('[data-sim-example]').forEach(btn => {
+      btn.addEventListener('click', () => selectExample(proj.id, Number(btn.dataset.simExample)));
+    });
+  }
+
+  // ---------- Render: Activity & Settings ----------
+  function renderActivity() {
+    const main = document.getElementById('main-content');
+    const items = state.activity.filter(a => state.activityFilter === 'all' || a.kind === state.activityFilter);
+    main.innerHTML = `
+      <div class="page-container">
+        <div class="split">
+          <div class="col-xs">
+            <h1 class="h1">Activity</h1>
+            <p class="muted">Cronologia di tutti i controlli, sync, rebuild e run AI.</p>
+          </div>
+          <div class="seg" role="tablist">
+            <button type="button" class="seg-item" data-act-f="all" aria-selected="${state.activityFilter === 'all'}">Tutto</button>
+            <button type="button" class="seg-item" data-act-f="sync" aria-selected="${state.activityFilter === 'sync'}">Sync</button>
+            <button type="button" class="seg-item" data-act-f="project" aria-selected="${state.activityFilter === 'project'}">Progetti &amp; AI</button>
+          </div>
+        </div>
+        ${items.length ? `
+          <div class="item-list">
+            ${items.map(a => `
+              <div class="item-row">
+                <div class="item-main">
+                  <div class="cluster">
+                    <strong>${esc(a.title)}</strong>
+                    <span class="badge">${a.kind === 'sync' ? 'Sync' : 'Progetto'}</span>
+                  </div>
+                  <div class="muted">${esc(a.detail)}</div>
+                </div>
+                <div class="item-actions">
+                  <span class="muted">${esc(a.when)}</span>
+                  ${a.targetView ? `<button type="button" class="btn btn-ghost btn-sm" data-act-go="${esc(a.targetView)}">Apri ${ICONS.arrowRight}</button>` : ''}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : '<div class="note note-neutral"><div class="note-text">Nessuna attività in questa categoria.</div></div>'}
+      </div>
+    `;
+    main.querySelectorAll('[data-act-f]').forEach(btn => {
+      btn.addEventListener('click', () => { state.activityFilter = btn.dataset.actF; saveState(); render(); });
+    });
+    main.querySelectorAll('[data-act-go]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const v = btn.dataset.actGo;
+        if (v.startsWith('project:')) setView('projects', { openProjectId: v.slice(8) });
+        else setView(v);
+      });
+    });
+  }
+
+  function renderSettings() {
+    const main = document.getElementById('main-content');
+    main.innerHTML = `
+      <div class="page-container" style="max-width:740px;">
+        <div class="col-xs">
+          <h1 class="h1">Settings</h1>
+          <p class="muted">Sync automatico, motore AI e aspetto della finestra.</p>
+        </div>
+
+        <section class="card">
+          <div class="h2">${ICONS.refresh} Sync in tempo reale</div>
+          <div class="setting-row">
+            <label class="col-xs" for="set-realtime" style="cursor:pointer;">
+              <strong>Scansione continua</strong>
+              <span class="muted">Osserva in tempo reale file .mp locali, cartelle degli harness e sorgenti per rilevare subito ogni cambiamento senza timer.</span>
+            </label>
+            <input type="checkbox" class="switch" role="switch" id="set-realtime" ${state.settings.realtimeScan !== false ? 'checked' : ''}>
+          </div>
+          <div class="col-xs" style="padding:10px 0 2px 16px;border-inline-start:2px solid var(--hairline);margin-inline-start:4px;">
+            <div class="h3" style="margin-bottom:4px;">Cosa riapplicare automaticamente appena rilevato</div>
+            <div class="sub-row">
+              <label class="col-xs" for="set-auto-iu" style="cursor:pointer;">
+                <strong>Installa e aggiorna plugin tracciati</strong>
+                <span class="muted">Applica subito nuove versioni, nuove build .mp e installazioni mancanti della tua lista.</span>
+              </label>
+              <input type="checkbox" class="switch" role="switch" id="set-auto-iu" ${state.settings.autoInstallUpdate ? 'checked' : ''} ${state.settings.realtimeScan === false ? 'disabled' : ''}>
+            </div>
+            <div class="sub-row">
+              <label class="col-xs" for="set-auto-restore" style="cursor:pointer;">
+                <strong>Riattiva e ripristina file mancanti</strong>
+                <span class="muted">Riattiva subito un plugin tracciato se spento o danneggiato nell'harness.</span>
+              </label>
+              <input type="checkbox" class="switch" role="switch" id="set-auto-restore" ${state.settings.autoRestore ? 'checked' : ''} ${state.settings.realtimeScan === false ? 'disabled' : ''}>
+            </div>
+            <div class="sub-row">
+              <label class="col-xs" for="set-auto-remove" style="cursor:pointer;">
+                <strong>Rimuovi subito i plugin fuori lista (delete)</strong>
+                <span class="muted">Se un plugin non in lista compare o si reinstalla su un harness, lo disinstalla immediatamente.</span>
+              </label>
+              <input type="checkbox" class="switch" role="switch" id="set-auto-remove" ${state.settings.autoRemoveUnlisted ? 'checked' : ''} ${state.settings.realtimeScan === false ? 'disabled' : ''}>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="h2">${ICONS.cpu} Motore AI</div>
+          <div class="setting-row">
+            <label class="col-xs" for="set-agent">
+              <strong>Agente di codifica</strong>
+              <span class="muted">Scelto tra gli harness configurati in Sync (usato per simulazioni, adattamenti e modifiche ai progetti).</span>
+            </label>
+            ${state.harnesses.length ? `
+              <select class="select" id="set-agent" style="width:190px;">
+                ${state.harnesses.map(h => `<option value="${esc(h.id)}" ${(activeAiHarness()?.id === h.id) ? 'selected' : ''}>${esc(h.name)}${!h.enabled ? ' (in pausa)' : ''}</option>`).join('')}
+              </select>
+            ` : '<span class="muted">Nessun harness configurato</span>'}
+          </div>
+          <div class="setting-row">
+            <label class="col-xs" for="set-budget">
+              <strong>Budget predefinito (USD)</strong>
+              <span class="muted">Limite massimo per run AI su progetti (applicato sugli harness che supportano il tetto di budget).</span>
+            </label>
+            <input class="input tabular" id="set-budget" type="number" min="1" max="100" value="${state.settings.budgetUsd}" style="width:100px;">
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="h2">${ICONS.settings} Aspetto &amp; Demo</div>
+          <div class="setting-row">
+            <div class="col-xs">
+              <strong>Tema</strong>
+              <span class="muted">Anche in Comandi (Ctrl K).</span>
+            </div>
+            <div class="seg">
+              <button type="button" class="seg-item" data-set-theme="dark" aria-selected="${state.theme === 'dark'}">Scuro</button>
+              <button type="button" class="seg-item" data-set-theme="light" aria-selected="${state.theme === 'light'}">Chiaro</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="col-xs">
+              <strong>Ripristina stato iniziale demo</strong>
+              <span class="muted">Riporta progetti, versioni e harness allo stato iniziale per riprovare i flussi.</span>
+            </div>
+            <button type="button" class="btn btn-outline" id="btn-reset-settings">Ripristina demo</button>
+          </div>
+        </section>
+      </div>
+    `;
+
+    document.getElementById('set-realtime')?.addEventListener('change', e => {
+      state.settings.realtimeScan = e.target.checked;
+      saveState();
+      render();
+      toast(e.target.checked ? 'Scansione continua riattivata.' : 'Scansione continua messa in pausa.');
+    });
+    document.getElementById('set-auto-iu')?.addEventListener('change', e => {
+      state.settings.autoInstallUpdate = e.target.checked;
+      saveState();
+      render();
+      toast(e.target.checked ? 'Installazione e aggiornamento automatici attivi.' : 'Installazione e aggiornamento solo su conferma.');
+    });
+    document.getElementById('set-auto-restore')?.addEventListener('change', e => {
+      state.settings.autoRestore = e.target.checked;
+      saveState();
+      render();
+      toast(e.target.checked ? 'Ripristino automatico attivo.' : 'Ripristino automatico spento.');
+    });
+    document.getElementById('set-auto-remove')?.addEventListener('change', e => {
+      state.settings.autoRemoveUnlisted = e.target.checked;
+      if (e.target.checked) state.unlistedRule = 'remove';
+      saveState();
+      render();
+      toast(e.target.checked ? 'Rimozione immediata dei plugin fuori lista attiva.' : 'Rimozione fuori lista automatica spenta.');
+    });
+    document.getElementById('set-agent')?.addEventListener('change', e => {
+      state.settings.aiAgent = e.target.value;
+      const chosen = state.harnesses.find(h => h.id === e.target.value);
+      saveState();
+      render();
+      toast(`Agente impostato su ${chosen ? chosen.name : e.target.value}.`);
+    });
+    document.getElementById('set-budget')?.addEventListener('change', e => {
+      const v = Math.min(100, Math.max(1, Number(e.target.value) || 5));
+      state.settings.budgetUsd = v;
+      saveState();
+      render();
+    });
+    main.querySelectorAll('[data-set-theme]').forEach(b => b.addEventListener('click', () => setTheme(b.dataset.setTheme)));
+    document.getElementById('btn-reset-settings')?.addEventListener('click', resetDemo);
+  }
+
+  // ---------- Render: Docked Right Inspector ----------
+  function renderInspector() {
+    const aside = document.getElementById('right-inspector');
+    if (state.view === 'sync' && state.selectedHarnessId) {
+      const h = state.harnesses.find(x => x.id === state.selectedHarnessId);
+      if (!h) { aside.classList.add('hidden'); return; }
+      const hOps = computeOperations(h.id);
+      const installedHere = state.plugins.filter(p => p.installed[h.id]).map(p => ({ name: p.name, version: p.installed[h.id], listed: true }))
+        .concat(state.unlisted.filter(u => u.harnessId === h.id).map(u => ({ name: u.name, version: u.version, listed: false, id: u.id })));
+
+      aside.classList.remove('hidden');
+      aside.innerHTML = `
+        <div class="inspector-head">
+          <div class="cluster">
+            <span class="dot ${!h.enabled ? 'dot-muted' : hOps.length ? 'dot-info' : 'dot-success'}"></span>
+            <strong id="insp-title">${esc(h.name)}</strong>
+          </div>
+          <button type="button" class="icon-btn" id="insp-close" aria-label="Chiudi dettagli">${ICONS.x}</button>
+        </div>
+        <div class="inspector-body">
+          <div class="col-sm">
+            <div class="muted">Ultimo sync: ${esc(h.lastSync)}</div>
+            ${hOps.length ? `<button type="button" class="btn btn-primary" id="insp-sync-here">${ICONS.refresh} Sincronizza ${hOps.length} ${hOps.length === 1 ? 'modifica' : 'modifiche'} qui</button>` : '<span class="badge badge-success" style="width:fit-content;">Nessuna modifica in attesa</span>'}
+            <label class="check-row" style="margin-top:4px;">
+              <input type="checkbox" id="insp-enabled" ${h.enabled ? 'checked' : ''}>
+              <span class="col-xs"><strong>Mantieni sincronizzato</strong><span class="muted">Disattiva per mettere in pausa questo harness.</span></span>
+            </label>
+          </div>
+
+          <div class="col-sm">
+            <div class="h3">Installati qui (${installedHere.length})</div>
+            ${installedHere.length ? installedHere.map(it => `
+              <div class="split" style="padding:6px 0;border-bottom:1px solid var(--hairline);">
+                <div class="col-xs">
+                  <strong style="font-size:13px;">${esc(it.name)}</strong>
+                  <span class="muted tabular">v${esc(it.version)} · ${it.listed ? 'in lista' : 'fuori lista'}</span>
+                </div>
+                ${!it.listed ? `<button type="button" class="btn btn-outline btn-sm" data-insp-adopt="${esc(it.id)}">+ Traccia</button>` : ''}
+              </div>
+            `).join('') : '<div class="muted">Nessun plugin rilevato qui.</div>'}
+          </div>
+
+          <div class="disclosure">
+            <button type="button" class="disclosure-btn" id="insp-cfg-toggle" aria-expanded="${ephemeral.inspectorConfigOpen}">
+              <span>Configurazione tecnica</span>
+              ${ephemeral.inspectorConfigOpen ? ICONS.chevronDown : ICONS.chevronRight}
+            </button>
+            <div class="disclosure-body ${ephemeral.inspectorConfigOpen ? '' : 'closed'}">
+              <div class="field">
+                <label class="field-label" for="insp-name">Nome</label>
+                <input class="input" id="insp-name" value="${esc(h.name)}" aria-invalid="${ephemeral.inspectorErrors.name ? 'true' : 'false'}">
+                ${ephemeral.inspectorErrors.name ? `<span class="field-error" role="alert">${esc(ephemeral.inspectorErrors.name)}</span>` : ''}
+              </div>
+              <div class="field">
+                <label class="field-label" for="insp-root">Cartella configurazione</label>
+                <input class="input mono" id="insp-root" value="${esc(h.root)}" aria-invalid="${ephemeral.inspectorErrors.root ? 'true' : 'false'}">
+                ${ephemeral.inspectorErrors.root ? `<span class="field-error" role="alert">${esc(ephemeral.inspectorErrors.root)}</span>` : ''}
+              </div>
+              <div class="field">
+                <label class="field-label" for="insp-exec">Eseguibile</label>
+                <input class="input mono" id="insp-exec" value="${esc(h.executable)}" aria-invalid="${ephemeral.inspectorErrors.executable ? 'true' : 'false'}">
+                ${ephemeral.inspectorErrors.executable ? `<span class="field-error" role="alert">${esc(ephemeral.inspectorErrors.executable)}</span>` : ''}
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="inspector-foot">
+          <button type="button" class="btn btn-danger-outline btn-sm" id="insp-stop">Smetti di gestire</button>
+          <button type="button" class="btn btn-outline btn-sm" id="insp-save">Salva</button>
+        </div>
+      `;
+
+      document.getElementById('insp-close')?.addEventListener('click', () => { state.selectedHarnessId = null; saveState(); render(); });
+      document.getElementById('insp-sync-here')?.addEventListener('click', () => openModal('review', { ops: hOps, harnessName: h.name }));
+      document.getElementById('insp-enabled')?.addEventListener('change', e => {
+        h.enabled = e.target.checked;
+        saveState();
+        render();
+        toast(h.enabled ? `${h.name} riattivato.` : `${h.name} messo in pausa.`);
+      });
+      document.getElementById('insp-cfg-toggle')?.addEventListener('click', () => { ephemeral.inspectorConfigOpen = !ephemeral.inspectorConfigOpen; renderInspector(); });
+      document.getElementById('insp-save')?.addEventListener('click', () => {
+        const name = document.getElementById('insp-name').value.trim();
+        const root = document.getElementById('insp-root').value.trim();
+        const exec = document.getElementById('insp-exec').value.trim();
+        const errs = {};
+        if (!name) errs.name = 'Inserisci un nome per l\'harness.';
+        if (!root || !/^([A-Za-z]:[\\/]|[\\/~])/.test(root)) errs.root = 'Inserisci un percorso assoluto (es. C:\\Users\\tu\\.codex).';
+        if (!exec) errs.executable = 'Inserisci il comando o percorso dell\'eseguibile.';
+        ephemeral.inspectorErrors = errs;
+        if (Object.keys(errs).length) { ephemeral.inspectorConfigOpen = true; renderInspector(); return; }
+        h.name = name; h.root = root; h.executable = exec;
+        saveState();
+        render();
+        toast(`${h.name} salvato.`);
+      });
+      document.getElementById('insp-stop')?.addEventListener('click', () => openModal('stop-harness', { harnessId: h.id }));
+      aside.querySelectorAll('[data-insp-adopt]').forEach(b => b.addEventListener('click', () => adoptUnlisted(b.dataset.inspAdopt)));
+      return;
+    }
+
+    if (state.view === 'projects' && state.openProjectId && state.selectedGraphNodeId) {
+      const proj = state.projects.find(p => p.id === state.openProjectId);
+      const group = proj?.graph.find(g => g.nodes.some(n => n.id === state.selectedGraphNodeId));
+      const node = group?.nodes.find(n => n.id === state.selectedGraphNodeId);
+      if (!node) { aside.classList.add('hidden'); return; }
+      aside.classList.remove('hidden');
+      aside.innerHTML = `
+        <div class="inspector-head">
+          <strong>Capability</strong>
+          <button type="button" class="icon-btn" id="insp-node-close" aria-label="Chiudi dettagli">${ICONS.x}</button>
+        </div>
+        <div class="inspector-body">
+          <div class="col-xs">
+            <div class="h2 mono">${esc(node.id)}</div>
+            <div class="muted">Entry: <span class="mono">${esc(group.entry)}</span> · Ruolo: <span class="mono">${esc(node.role)}</span></div>
+          </div>
+          <p class="soft">${esc(node.desc)}</p>
+          <div class="note note-neutral"><div class="note-text">Nel prototipo puoi cliccare qualsiasi nodo del grafo per ispezionarne il ruolo senza perdere il contesto del progetto.</div></div>
+        </div>
+      `;
+      document.getElementById('insp-node-close')?.addEventListener('click', () => { state.selectedGraphNodeId = null; saveState(); render(); });
+      return;
+    }
+
+    aside.classList.add('hidden');
+  }
+
+  // ---------- Render: Modals ----------
+  function renderModal() {
+    const bd = document.getElementById('modal-backdrop');
+    const m = ephemeral.modal;
+    if (!m) { bd.classList.add('hidden'); return; }
+    bd.classList.toggle('drawer-wrap', m.type === 'plugin');
+
+    if (m.type === 'review') {
+      const ops = m.payload.ops || [];
+      const removals = ops.filter(o => o.kind === 'remove');
+      const byHarness = new Map();
+      for (const op of ops) {
+        if (!byHarness.has(op.harnessName)) byHarness.set(op.harnessName, []);
+        byHarness.get(op.harnessName).push(op);
+      }
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <div class="col-xs">
+              <h2 class="h2" id="modal-title">${m.payload.harnessName ? `Sync ${esc(m.payload.harnessName)}` : 'Rivedi modifiche'}</h2>
+              <p class="muted">Nulla cambia sugli harness finché non premi Applica.</p>
+            </div>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            ${[...byHarness.entries()].map(([hName, list]) => `
+              <div class="col-sm">
+                <div class="h3">${esc(hName)} (${list.length})</div>
+                <div class="item-list">
+                  ${list.map(o => `
+                    <div class="item-row" style="padding:10px 12px;">
+                      <div class="item-main">
+                        <div class="cluster">
+                          <span class="badge ${o.kind === 'remove' ? 'badge-danger' : 'badge-info'}">${o.kind === 'install' ? 'Installa' : o.kind === 'update' ? 'Aggiorna' : 'Rimuovi'}</span>
+                          <strong>${esc(o.pluginName)}</strong>
+                        </div>
+                        <div class="muted">${o.kind === 'update' ? `v${o.from} → v${o.to}` : o.to ? `v${o.to}` : `v${o.from}`} · ${esc(o.reason)}</div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal ${removals.length ? 'data-autofocus' : ''}>Annulla</button>
+            ${removals.length && ops.length > removals.length ? `<button type="button" class="btn btn-outline" id="rev-skip">Applica senza disinstallare</button>` : ''}
+            <button type="button" class="btn ${removals.length ? 'btn-danger' : 'btn-primary'}" id="rev-confirm" ${!removals.length ? 'data-autofocus' : ''}>
+              ${removals.length ? `Applica e rimuovi ${removals.length}` : `Applica ${ops.length} modifiche`}
+            </button>
+          </div>
+        </div>
+      `;
+      document.getElementById('rev-confirm')?.addEventListener('click', () => runApply(ops, false));
+      document.getElementById('rev-skip')?.addEventListener('click', () => runApply(ops, true));
+    }
+
+    else if (m.type === 'plugin') {
+      const p = state.plugins.find(x => x.id === m.payload.pluginId);
+      if (!p) { closeModal(); return; }
+      const proj = p.projectId ? state.projects.find(x => x.id === p.projectId) : null;
+      bd.innerHTML = `
+        <div class="modal drawer">
+          <div class="modal-head">
+            <div class="col-xs">
+              <h2 class="h2" id="modal-title">${esc(p.name)}</h2>
+              <p class="muted">${proj ? `Progetto Muro · v${proj.version} · Exporter v${proj.builtWithMuro}` : `Sorgente esterna · v${p.latestVersion}`}</p>
+            </div>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            <!-- Quick Actions FIRST (not buried under collapsed More!) -->
+            <div class="col-sm">
+              <div class="h3">Azioni rapide</div>
+              <div class="cluster">
+                <button type="button" class="btn btn-outline btn-sm" id="pd-check">${ICONS.refresh} Controlla aggiornamenti</button>
+                ${proj ? `<button type="button" class="btn btn-outline btn-sm" id="pd-rebuild">Riesporta (No AI)</button>` : ''}
+                ${proj ? `<button type="button" class="btn btn-outline btn-sm" id="pd-open-proj">Apri in Projects ${ICONS.arrowRight}</button>` : ''}
+                ${proj ? `<button type="button" class="btn btn-outline btn-sm" id="pd-export">${ICONS.folder} Esporta cartella…</button>` : ''}
+              </div>
+            </div>
+
+            <div class="col-sm">
+              <div class="h3">Installa su questi harness</div>
+              ${state.harnesses.map(h => `
+                <label class="check-row">
+                  <input type="checkbox" data-pd-target="${esc(h.id)}" ${p.targets.includes(h.id) ? 'checked' : ''}>
+                  <span class="col-xs">
+                    <strong>${esc(h.name)} ${!h.enabled ? '(in pausa)' : ''}</strong>
+                    <span class="muted">${p.installed[h.id] ? `Installato: v${p.installed[h.id]}` : 'Non ancora installato'}</span>
+                  </span>
+                </label>
+              `).join('')}
+            </div>
+
+            <div class="disclosure">
+              <button type="button" class="disclosure-btn" id="pd-adv-toggle" aria-expanded="${ephemeral.modalErrors.source || ephemeral.modalErrors.name ? 'true' : 'false'}">
+                <span>Configurazione e sorgente</span>
+                <span id="pd-adv-chev" style="display:inline-flex;">${ephemeral.modalErrors.source || ephemeral.modalErrors.name ? ICONS.chevronDown : ICONS.chevronRight}</span>
+              </button>
+              <div class="disclosure-body ${ephemeral.modalErrors.source || ephemeral.modalErrors.name ? '' : 'closed'}" id="pd-adv-body">
+                <div class="field">
+                  <label class="field-label" for="pd-source">Sorgente</label>
+                  <input class="input mono" id="pd-source" value="${esc(p.source)}" aria-invalid="${ephemeral.modalErrors.source ? 'true' : 'false'}">
+                  ${ephemeral.modalErrors.source ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.source)}</span>` : ''}
+                </div>
+                <div class="field">
+                  <label class="field-label" for="pd-name">Nome</label>
+                  <input class="input" id="pd-name" value="${esc(p.name)}" aria-invalid="${ephemeral.modalErrors.name ? 'true' : 'false'}">
+                  ${ephemeral.modalErrors.name ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.name)}</span>` : ''}
+                </div>
+                <button type="button" class="btn btn-danger-outline btn-sm" id="pd-remove" style="width:fit-content;">Rimuovi dalla lista</button>
+              </div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal>Chiudi</button>
+            <button type="button" class="btn btn-primary" id="pd-save">Salva</button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('pd-adv-toggle')?.addEventListener('click', () => {
+        const body = document.getElementById('pd-adv-body');
+        const toggle = document.getElementById('pd-adv-toggle');
+        const chev = document.getElementById('pd-adv-chev');
+        const nowClosed = body.classList.toggle('closed');
+        toggle.setAttribute('aria-expanded', String(!nowClosed));
+        chev.innerHTML = nowClosed ? ICONS.chevronRight : ICONS.chevronDown;
+      });
+      document.getElementById('pd-check')?.addEventListener('click', () => { closeModal(); runCheckSinglePlugin(p.id); });
+      document.getElementById('pd-rebuild')?.addEventListener('click', () => { closeModal(); setView('projects', { openProjectId: proj.id }); openModal('rebuild', { projectId: proj.id }); });
+      document.getElementById('pd-open-proj')?.addEventListener('click', () => { closeModal(); setView('projects', { openProjectId: proj.id }); });
+      document.getElementById('pd-export')?.addEventListener('click', () => openModal('export', { projectId: proj.id }));
+      document.getElementById('pd-remove')?.addEventListener('click', () => {
+        state.plugins = state.plugins.filter(x => x.id !== p.id);
+        saveState();
+        closeModal();
+        render();
+        toast(`${p.name} rimosso dalla lista.`);
+      });
+      document.getElementById('pd-save')?.addEventListener('click', () => {
+        const targets = [...bd.querySelectorAll('[data-pd-target]:checked')].map(el => el.dataset.pdTarget);
+        const name = document.getElementById('pd-name').value.trim();
+        const source = document.getElementById('pd-source').value.trim();
+        const errs = {};
+        if (!source) errs.source = 'La sorgente è obbligatoria.';
+        if (!name) errs.name = 'Il nome è obbligatorio.';
+        if (Object.keys(errs).length) { ephemeral.modalErrors = errs; renderModal(); return; }
+        p.targets = targets;
+        p.name = name;
+        p.source = source;
+        saveState();
+        closeModal();
+        render();
+        toast(`${p.name} salvato.`);
+      });
+    }
+
+    else if (m.type === 'rebuild') {
+      const proj = state.projects.find(p => p.id === m.payload.projectId);
+      if (!proj) { closeModal(); return; }
+      const nextVer = bumpPatch(proj.version);
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <div class="col-xs">
+              <h2 class="h2" id="modal-title">Riesporta ${esc(proj.name)} (No AI)</h2>
+              <div class="cluster"><span class="badge badge-success">Gratis · Senza AI</span><span class="badge">Istantaneo (~1 sec)</span></div>
+            </div>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            <p class="soft">Rigenera tutti gli adapter del pacchetto con l'exporter di <strong>Muro v${INSTALLED_MURO}</strong> senza modificare sorgenti né consumare budget AI.</p>
+            <div class="card">
+              <div class="col-xs">
+                <span><strong>1. Exporter:</strong> Muro v${esc(proj.builtWithMuro)} → v${INSTALLED_MURO}</span>
+                <span><strong>2. Versione patch:</strong> v${esc(proj.version)} → v${nextVer} (così gli harness rilevano la nuova build)</span>
+                <span><strong>3. Harness inclusi:</strong> Claude Code, Codex, Antigravity, OpenCode, Pi</span>
+              </div>
+            </div>
+            <p class="muted">Nulla viene ancora installato sugli harness finché non confermi in Sync.</p>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal>Annulla</button>
+            <button type="button" class="btn btn-primary" id="rb-go" data-autofocus>Riesporta ora (No AI)</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('rb-go')?.addEventListener('click', () => runRebuildProject(proj.id));
+    }
+
+    else if (m.type === 'update-inputs') {
+      const proj = state.projects.find(p => p.id === m.payload.projectId);
+      if (!proj) { closeModal(); return; }
+      const behind = proj.inputs.filter(i => i.status === 'behind');
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <div class="col-xs">
+              <h2 class="h2" id="modal-title">Aggiorna sorgenti · ${esc(proj.name)}</h2>
+              <p class="muted">${behind.length ? `${behind.length} sorgente pronta all'aggiornamento.` : 'Tutte le sorgenti risultano aggiornate.'}</p>
+            </div>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            ${proj.inputs.map(inp => `
+              <label class="check-row" style="padding:8px 10px;border:1px solid var(--hairline);border-radius:var(--radius-md);">
+                <input type="checkbox" data-ui-inp="${esc(inp.id)}" ${inp.status === 'behind' ? 'checked' : ''} ${inp.status !== 'behind' ? 'disabled' : ''}>
+                <span class="col-xs" style="flex:1;">
+                  <span class="split"><strong>${esc(inp.id)}</strong><span class="badge ${inp.status === 'behind' ? 'badge-accent' : ''}">${inp.status === 'behind' ? `${inp.pin} → ${inp.upstream}` : inp.status === 'frozen' ? 'Bloccato (static)' : 'Aggiornato'}</span></span>
+                  <span class="muted">${esc(inp.became)}</span>
+                </span>
+              </label>
+            `).join('')}
+            <div class="note note-neutral">
+              <div class="note-text"><strong>Come funziona:</strong> se i file usati non sono cambiati, il pin avanza in locale <strong>gratis senza AI</strong>. Solo se ci sono differenze interviene Claude Code (budget max $${state.settings.budgetUsd}, 1–3 min).</div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal>Annulla</button>
+            <button type="button" class="btn btn-primary" id="ui-confirm" ${behind.length ? '' : 'disabled'}>Aggiorna selezionate</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('ui-confirm')?.addEventListener('click', () => {
+        const ids = [...bd.querySelectorAll('[data-ui-inp]:checked')].map(el => el.dataset.uiInp);
+        if (!ids.length) { toast('Seleziona almeno una sorgente da aggiornare.'); return; }
+        runUpdateProjectInputs(proj.id, ids);
+      });
+    }
+
+    else if (m.type === 'export') {
+      const proj = state.projects.find(p => p.id === m.payload.projectId);
+      if (!proj) { closeModal(); return; }
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <div class="col-xs">
+              <h2 class="h2" id="modal-title">Esporta ${esc(proj.name)} in cartella</h2>
+              <p class="muted">Scrive una copia installabile per un harness (nessuna AI, nessun costo).</p>
+            </div>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            <div class="field">
+              <label class="field-label" for="exp-harness">Harness</label>
+              <select class="select" id="exp-harness">
+                ${proj.harnessesBuilt.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="exp-folder">Cartella di destinazione</label>
+              <input class="input mono" id="exp-folder" value="${esc(state.drafts.exportFolder || '')}" placeholder="D:\\Exports\\dreamdiver" aria-invalid="${ephemeral.modalErrors.folder ? 'true' : 'false'}">
+              ${ephemeral.modalErrors.folder ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.folder)}</span>` : '<span class="field-help">Inserisci un percorso assoluto (es. D:\\Exports).</span>'}
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal>Annulla</button>
+            <button type="button" class="btn btn-primary" id="exp-go">Esporta cartella</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('exp-folder')?.addEventListener('input', e => { state.drafts.exportFolder = e.target.value; saveState(); });
+      document.getElementById('exp-go')?.addEventListener('click', () => {
+        const folder = document.getElementById('exp-folder').value.trim();
+        const harness = document.getElementById('exp-harness').value;
+        if (!folder || !/^([A-Za-z]:[\\/]|[\\/~])/.test(folder)) {
+          ephemeral.modalErrors = { folder: 'Inserisci un percorso assoluto valido (es. D:\\Exports).' };
+          renderModal();
+          return;
+        }
+        state.drafts.exportFolder = folder;
+        pushActivity('project', `${proj.name} esportato per ${harness}`, `Cartella: ${folder}\\${harness}`, `project:${proj.id}`);
+        saveState();
+        closeModal();
+        render();
+        toast(`Esportato in ${folder}\\${harness}`);
+      });
+    }
+
+    else if (m.type === 'add-plugin') {
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <div class="col-xs">
+              <h2 class="h2" id="modal-title">Aggiungi plugin a Sync</h2>
+              <p class="muted">Inserisci un repository HTTPS GitHub, una cartella locale o un file .mp.</p>
+            </div>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            <div class="field">
+              <label class="field-label" for="ap-source">Sorgente</label>
+              <input class="input mono" id="ap-source" value="${esc(state.drafts.addPluginSource || '')}" placeholder="https://github.com/owner/plugin o D:\\path\\file.mp" aria-invalid="${ephemeral.modalErrors.source ? 'true' : 'false'}">
+              ${ephemeral.modalErrors.source ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.source)}</span>` : ''}
+            </div>
+            <div class="field">
+              <label class="field-label" for="ap-name">Nome</label>
+              <input class="input" id="ap-name" value="${esc(state.drafts.addPluginName || '')}" placeholder="my-plugin" aria-invalid="${ephemeral.modalErrors.name ? 'true' : 'false'}">
+              ${ephemeral.modalErrors.name ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.name)}</span>` : ''}
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal>Annulla</button>
+            <button type="button" class="btn btn-primary" id="ap-go">Aggiungi</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('ap-source')?.addEventListener('input', e => { state.drafts.addPluginSource = e.target.value; saveState(); });
+      document.getElementById('ap-name')?.addEventListener('input', e => { state.drafts.addPluginName = e.target.value; saveState(); });
+      document.getElementById('ap-go')?.addEventListener('click', () => {
+        const source = document.getElementById('ap-source').value.trim();
+        const name = document.getElementById('ap-name').value.trim();
+        const errs = {};
+        if (!source) errs.source = 'Inserisci la sorgente del plugin.';
+        else if (!source.startsWith('https://') && !/^([A-Za-z]:[\\/]|[\\/~])/.test(source)) errs.source = 'Usa un URL https:// o un percorso assoluto.';
+        if (!name) errs.name = 'Inserisci un nome.';
+        if (Object.keys(errs).length) { ephemeral.modalErrors = errs; renderModal(); return; }
+        const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        state.plugins.unshift({
+          id, name, source, projectId: null, policy: 'stable', latestVersion: '1.0.0',
+          targets: state.harnesses.filter(h => h.enabled).map(h => h.id), installed: {}, error: null,
+        });
+        state.drafts.addPluginSource = '';
+        state.drafts.addPluginName = '';
+        pushActivity('sync', `${name} aggiunto a Sync`, source, 'sync');
+        saveState();
+        closeModal();
+        render();
+        toast(`${name} aggiunto. Premi Applica per installarlo sugli harness.`);
+      });
+    }
+
+    else if (m.type === 'add-harness') {
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <h2 class="h2" id="modal-title">Aggiungi harness</h2>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            <div class="field">
+              <label class="field-label" for="ah-name">Nome</label>
+              <input class="input" id="ah-name" placeholder="Pi" aria-invalid="${ephemeral.modalErrors.name ? 'true' : 'false'}">
+              ${ephemeral.modalErrors.name ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.name)}</span>` : ''}
+            </div>
+            <div class="field">
+              <label class="field-label" for="ah-root">Cartella configurazione</label>
+              <input class="input mono" id="ah-root" placeholder="C:\\Users\\alfio\\.pi" aria-invalid="${ephemeral.modalErrors.root ? 'true' : 'false'}">
+              ${ephemeral.modalErrors.root ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.root)}</span>` : ''}
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal>Annulla</button>
+            <button type="button" class="btn btn-primary" id="ah-go">Aggiungi harness</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('ah-go')?.addEventListener('click', () => {
+        const name = document.getElementById('ah-name').value.trim();
+        const root = document.getElementById('ah-root').value.trim();
+        const errs = {};
+        if (!name) errs.name = 'Inserisci un nome.';
+        if (!root || !/^([A-Za-z]:[\\/]|[\\/~])/.test(root)) errs.root = 'Inserisci un percorso assoluto.';
+        if (Object.keys(errs).length) { ephemeral.modalErrors = errs; renderModal(); return; }
+        const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        state.harnesses.push({ id, name, kind: id, root, executable: id, enabled: true, exclusive: false, lastSync: 'Mai' });
+        saveState();
+        closeModal();
+        render();
+        toast(`Harness ${name} aggiunto.`);
+      });
+    }
+
+    else if (m.type === 'new-project') {
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <div class="col-xs">
+              <h2 class="h2" id="modal-title">Nuovo progetto Muro</h2>
+              <p class="muted">Crea un archivio .mp armonizzando i plugin che indichi (usa Claude Code).</p>
+            </div>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            <div class="field">
+              <label class="field-label" for="np-name">Nome progetto</label>
+              <input class="input" id="np-name" placeholder="Atlas" aria-invalid="${ephemeral.modalErrors.name ? 'true' : 'false'}">
+              ${ephemeral.modalErrors.name ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.name)}</span>` : ''}
+            </div>
+            <div class="field">
+              <label class="field-label" for="np-inputs">Sorgenti (una per riga)</label>
+              <textarea class="textarea mono" id="np-inputs" placeholder="https://github.com/owner/skill-repo" aria-invalid="${ephemeral.modalErrors.inputs ? 'true' : 'false'}"></textarea>
+              ${ephemeral.modalErrors.inputs ? `<span class="field-error" role="alert">${esc(ephemeral.modalErrors.inputs)}</span>` : ''}
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal>Annulla</button>
+            <button type="button" class="btn btn-primary" id="np-go">Crea progetto</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('np-go')?.addEventListener('click', () => {
+        const name = document.getElementById('np-name').value.trim();
+        const inputs = document.getElementById('np-inputs').value.split('\n').map(s => s.trim()).filter(Boolean);
+        const errs = {};
+        if (!name) errs.name = 'Inserisci il nome del progetto.';
+        if (!inputs.length) errs.inputs = 'Aggiungi almeno una sorgente.';
+        if (Object.keys(errs).length) { ephemeral.modalErrors = errs; renderModal(); return; }
+        const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        state.projects.unshift({
+          id, name, version: '0.1.0', path: `D:\\Projects\\Packages\\${id}.mp`, builtWithMuro: INSTALLED_MURO,
+          harnessesBuilt: ['claude-code', 'codex', 'antigravity', 'opencode', 'pi'], repo: '', inputsCheckedAt: 'Adesso',
+          inputs: inputs.map((src, i) => ({ id: `input-${i + 1}`, source: src, pinType: 'release', pin: 'v1.0.0', upstream: 'v1.0.0', status: 'current', license: 'MIT', became: `${id}-core` })),
+          graph: [{ entry: `${id}-core`, nodes: [{ id: `${id}-main`, role: 'core', desc: 'Capability principale armonizzata dal nuovo progetto.' }] }],
+          examples: [{ title: 'Esempio iniziale', steps: `${id}-main` }],
+          runs: [{ title: 'Creazione progetto (v0.1.0)', when: 'Adesso', cost: '$0.80 · Claude Code' }],
+        });
+        pushActivity('project', `Creato progetto ${name} (v0.1.0)`, `${inputs.length} sorgenti armonizzate`, `project:${id}`);
+        saveState();
+        closeModal();
+        setView('projects', { openProjectId: id });
+        toast(`Progetto ${name} creato.`);
+      });
+    }
+
+    else if (m.type === 'project-details') {
+      const proj = state.projects.find(p => p.id === m.payload.projectId);
+      if (!proj) { closeModal(); return; }
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <h2 class="h2" id="modal-title">Dettagli · ${esc(proj.name)}</h2>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            <div class="field"><label class="field-label">File archivio (.mp)</label><input class="input mono" readonly value="${esc(proj.path)}"></div>
+            <div class="field"><label class="field-label">Versione exporter Muro usata</label><input class="input mono" readonly value="v${esc(proj.builtWithMuro)} (installata: v${INSTALLED_MURO})"></div>
+            <div class="field"><label class="field-label" for="pd-repo">Repository plugin store (Git)</label><input class="input mono" id="pd-repo" value="${esc(proj.repo)}" placeholder="https://github.com/owner/store"></div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal>Chiudi</button>
+            <button type="button" class="btn btn-primary" id="pdet-save">Salva</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('pdet-save')?.addEventListener('click', () => {
+        proj.repo = document.getElementById('pd-repo').value.trim();
+        saveState();
+        closeModal();
+        render();
+        toast('Dettagli progetto salvati.');
+      });
+    }
+
+    else if (m.type === 'stop-harness') {
+      const h = state.harnesses.find(x => x.id === m.payload.harnessId);
+      if (!h) { closeModal(); return; }
+      bd.innerHTML = `
+        <div class="modal">
+          <div class="modal-head">
+            <h2 class="h2" id="modal-title">Smettere di gestire ${esc(h.name)}?</h2>
+            <button type="button" class="icon-btn" data-close-modal aria-label="Chiudi">${ICONS.x}</button>
+          </div>
+          <div class="modal-body">
+            <p class="soft">I plugin già installati su ${esc(h.name)} restano intatti. Muro smette soltanto di sincronizzarlo.</p>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-outline" data-close-modal data-autofocus>Annulla</button>
+            <button type="button" class="btn btn-danger" id="stop-h-go">Smetti di gestire ${esc(h.name)}</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('stop-h-go')?.addEventListener('click', () => {
+        state.harnesses = state.harnesses.filter(x => x.id !== h.id);
+        state.selectedHarnessId = null;
+        saveState();
+        closeModal();
+        render();
+        toast(`Muro non gestisce più ${h.name}.`);
+      });
+    }
+
+    bd.querySelectorAll('[data-close-modal]').forEach(b => b.addEventListener('click', closeModal));
+    bd.querySelectorAll('input').forEach(inp => {
+      inp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          const primary = bd.querySelector('.modal-foot .btn-primary');
+          if (primary && !primary.disabled) { e.preventDefault(); primary.click(); }
+        }
+      });
+    });
+  }
+
+  function renderActionBar() {
+    const bar = document.getElementById('action-bar');
+    if (state.view === 'sync') {
+      const ops = computeOperations();
+      const removals = ops.filter(o => o.kind === 'remove');
+      const installs = ops.filter(o => o.kind === 'install').length;
+      const updates = ops.filter(o => o.kind === 'update').length;
+      const summary = ops.length
+        ? [
+            updates ? `${updates} aggiornament${updates === 1 ? 'o' : 'i'}` : '',
+            installs ? `${installs} installazion${installs === 1 ? 'e' : 'i'}` : '',
+            removals.length ? `${removals.length} rimozion${removals.length === 1 ? 'e' : 'i'} (richiede conferma)` : 'nessuna rimozione',
+          ].filter(Boolean).join(' · ')
+        : 'Tutti i plugin tracciati sono allineati con gli harness attivi.';
+      bar.classList.remove('hidden');
+      bar.innerHTML = `
+        <div class="cluster">
+          ${ops.length ? `<span class="badge badge-info tabular">${ops.length} pronte</span>` : `<span class="badge badge-success">${ICONS.check} In sync</span>`}
+          <span class="muted">${esc(summary)}</span>
+        </div>
+        <div class="cluster">
+          <button type="button" class="btn ${ops.length ? 'btn-outline' : 'btn-primary'}" id="ab-check" ${ephemeral.checkingAll || ephemeral.applying ? 'disabled' : ''}>
+            <span class="${ephemeral.checkingAll ? 'spinning' : ''}" style="display:inline-flex;">${ICONS.refresh}</span>
+            ${ephemeral.checkingAll ? 'Controllo…' : 'Aggiorna tutto'}
+          </button>
+          ${ops.length ? `<button type="button" class="btn btn-outline" id="ab-review" ${ephemeral.applying || ephemeral.checkingAll ? 'disabled' : ''}>Rivedi</button>` : ''}
+          ${ops.length ? `
+            <button type="button" class="btn btn-primary" id="ab-apply" ${ephemeral.applying || ephemeral.checkingAll ? 'disabled' : ''}>
+              ${ephemeral.applying ? `<span class="spinning" style="display:inline-flex;">${ICONS.refresh}</span> Applicazione…` : (removals.length ? `Rivedi e applica (${ops.length})` : `Applica ${ops.length} ${ops.length === 1 ? 'modifica' : 'modifiche'}`)}
+            </button>
+          ` : ''}
+        </div>
+      `;
+      document.getElementById('ab-check')?.addEventListener('click', runCheckAll);
+      document.getElementById('ab-review')?.addEventListener('click', () => openModal('review', { ops }));
+      document.getElementById('ab-apply')?.addEventListener('click', () => {
+        if (removals.length) openModal('review', { ops });
+        else runApply(ops, false);
+      });
+      return;
+    }
+
+    if (state.view === 'projects' && state.openProjectId) {
+      const proj = state.projects.find(p => p.id === state.openProjectId);
+      if (!proj) { bar.classList.add('hidden'); return; }
+      const link = projectLinkStatus(proj);
+      const oldExp = needsExporterRebuild(proj);
+      const syncLabel = !link.linked
+        ? 'Aggiungi a Sync…'
+        : link.outdatedCount > 0
+          ? `Sincronizza (${link.outdatedCount} harness) →`
+          : 'In sync · Apri Sync';
+      bar.classList.remove('hidden');
+      bar.innerHTML = `
+        <div class="cluster">
+          <span class="badge badge-success">Gratis · No AI</span>
+          <span class="muted">Manutenzione ed esportazione locale (le modifiche AI sono nel riquadro a sinistra).</span>
+        </div>
+        <div class="cluster">
+          <button type="button" class="btn btn-outline" id="ab-ws-inputs" ${ephemeral.checkingInputs ? 'disabled' : ''}>
+            <span class="${ephemeral.checkingInputs ? 'spinning' : ''}" style="display:inline-flex;">${ICONS.refresh}</span>
+            ${ephemeral.checkingInputs ? 'Controllo sorgenti…' : 'Controlla sorgenti'}
+          </button>
+          <button type="button" class="btn btn-outline" id="ab-ws-export">${ICONS.folder} Esporta cartella…</button>
+          <button type="button" class="btn ${oldExp ? 'btn-primary' : 'btn-outline'}" id="ab-ws-rebuild" ${ephemeral.rebuilding ? 'disabled' : ''}>
+            <span class="${ephemeral.rebuilding ? 'spinning' : ''}" style="display:inline-flex;">${ICONS.refresh}</span>
+            ${ephemeral.rebuilding ? 'Riesportazione…' : (oldExp ? `Riesporta con Muro v${INSTALLED_MURO} (No AI)` : 'Riesporta (No AI)')}
+          </button>
+          <button type="button" class="btn ${oldExp ? 'btn-outline' : 'btn-primary'}" id="ab-ws-sync">${esc(syncLabel)}</button>
+        </div>
+      `;
+      document.getElementById('ab-ws-inputs')?.addEventListener('click', () => runCheckProjectInputs(proj.id));
+      document.getElementById('ab-ws-export')?.addEventListener('click', () => openModal('export', { projectId: proj.id }));
+      document.getElementById('ab-ws-rebuild')?.addEventListener('click', () => openModal('rebuild', { projectId: proj.id }));
+      document.getElementById('ab-ws-sync')?.addEventListener('click', () => {
+        if (link.linked) {
+          setView('sync');
+          const pOps = computeOperations().filter(o => o.pluginId === link.linked.id);
+          if (pOps.length) openModal('review', { ops: pOps });
+        } else {
+          linkProjectToSync(proj);
+        }
+      });
+      return;
+    }
+
+    bar.classList.add('hidden');
+    bar.innerHTML = '';
+  }
+
+  function render() {
+    document.documentElement.setAttribute('data-theme', state.theme);
+    renderNav();
+    renderStatusStrip();
+    if (state.view === 'sync') renderSync();
+    else if (state.view === 'projects') renderProjects();
+    else if (state.view === 'activity') renderActivity();
+    else renderSettings();
+    renderActionBar();
+    renderInspector();
+  }
+
+  // ---------- Global Events & Keyboard ----------
+  document.getElementById('theme-toggle').addEventListener('click', () => setTheme(state.theme === 'dark' ? 'light' : 'dark'));
+  document.getElementById('cmd-open').addEventListener('click', openPalette);
+  document.getElementById('reset-demo-foot').addEventListener('click', resetDemo);
+  document.getElementById('modal-backdrop').addEventListener('click', e => { if (e.target === e.currentTarget) closeModal(); });
+  document.getElementById('palette-backdrop').addEventListener('click', e => { if (e.target === e.currentTarget) closePalette(); });
+
+  document.getElementById('palette-input').addEventListener('input', e => {
+    ephemeral.paletteQuery = e.target.value;
+    ephemeral.paletteIndex = 0;
+    renderPalette();
+  });
+
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (ephemeral.paletteOpen) closePalette();
+      else openPalette();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const container = ephemeral.paletteOpen ? document.getElementById('palette-backdrop') : ephemeral.modal ? document.getElementById('modal-backdrop') : null;
+      if (container && !container.classList.contains('hidden')) {
+        const focusables = [...container.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+          .filter(el => el.offsetParent !== null);
+        if (focusables.length) {
+          const first = focusables[0], last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        }
+      }
+    }
+    if (ephemeral.paletteOpen) {
+      const cmds = getCommands();
+      if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); ephemeral.paletteIndex = (ephemeral.paletteIndex + 1) % Math.max(1, cmds.length); renderPalette(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); ephemeral.paletteIndex = (ephemeral.paletteIndex - 1 + Math.max(1, cmds.length)) % Math.max(1, cmds.length); renderPalette(); }
+      else if (e.key === 'Enter' && cmds[ephemeral.paletteIndex]) { e.preventDefault(); const cmd = cmds[ephemeral.paletteIndex]; closePalette(); cmd.run(); }
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (ephemeral.modal) { closeModal(); return; }
+      if (state.selectedHarnessId) { state.selectedHarnessId = null; saveState(); render(); return; }
+      if (state.selectedGraphNodeId) { state.selectedGraphNodeId = null; saveState(); render(); return; }
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+      if (state.view === 'sync') runCheckAll();
+      else if (state.view === 'projects' && state.openProjectId) runCheckProjectInputs(state.openProjectId);
+      else if (state.view === 'projects') runReloadProjects();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

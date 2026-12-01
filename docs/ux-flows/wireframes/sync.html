@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sync — Wireframe</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #e0e0e0; display: flex; justify-content: center; padding: 20px 0; }
+        .wf-screen { width: 375px; min-height: 667px; background: #f5f5f5; border: 2px dashed #ccc; position: relative; display: flex; flex-direction: column; }
+        .wf-header { background: #e8e8e8; border-bottom: 1px dashed #ccc; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; font-size: 16px; font-weight: 600; color: #444; }
+        .wf-nav { background: #efefef; border-bottom: 1px dashed #ccc; padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: #666; gap: 6px; }
+        .wf-content { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+        .wf-button { background: #ccc; border: 1px dashed #888; padding: 10px 12px; font-size: 13px; font-weight: 600; color: #333; text-align: center; border-radius: 4px; cursor: pointer; }
+        .wf-button-secondary { background: #fff; border: 1px dashed #999; padding: 8px 10px; font-size: 12px; color: #555; text-align: center; border-radius: 4px; cursor: pointer; }
+        .wf-card { background: #fff; border: 1px dashed #ccc; border-radius: 4px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+        .wf-list-item { background: #fff; border: 1px dashed #ccc; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: #555; }
+        .wf-list-item + .wf-list-item { border-top: none; }
+        .wf-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .wf-row-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .wf-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; font-size: 11px; color: #555; background: #eee; border: 1px dashed #bbb; border-radius: 4px; }
+        .wf-pill-strong { background: #d8d8d8; border-color: #888; color: #222; font-weight: 600; }
+        .wf-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #666; }
+        .wf-tab-bar { background: #e8e8e8; border-top: 1px dashed #ccc; padding: 8px 0; display: flex; justify-content: space-around; margin-top: auto; }
+        .wf-tab-item { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10px; color: #888; }
+        .wf-tab-item.active { color: #222; font-weight: 600; }
+        .wf-icon-placeholder { width: 20px; height: 20px; background: #ddd; border: 1px dashed #bbb; border-radius: 4px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #666; }
+        .wf-label { font-size: 11px; color: #777; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+        .wf-title { font-size: 14px; font-weight: 600; color: #333; }
+        .wf-subtitle { font-size: 12px; color: #666; }
+        .wf-footer { font-size: 10px; color: #999; text-align: center; padding: 8px; border-top: 1px dashed #ddd; }
+        a.wf-link { color: inherit; text-decoration: none; display: contents; }
+        a.wf-link:hover > * { opacity: 0.72; }
+    </style>
+</head>
+<body>
+    <div class="wf-screen">
+        <div class="wf-header">
+            <span>Muro · Sync</span>
+            <div class="wf-row-wrap">
+                <a href="harness-inspector.html" class="wf-link"><span class="wf-pill">+ Harness</span></a>
+                <a href="plugin-detail.html" class="wf-link"><span class="wf-pill">+ Plugin</span></a>
+            </div>
+        </div>
+
+        <div class="wf-nav">
+            <span>Last check 2m ago · Continuous scan on</span>
+            <a href="sync.html" class="wf-link"><span class="wf-pill wf-pill-strong">&#8635; Check now</span></a>
+        </div>
+
+        <div class="wf-content">
+            <!-- Summary Note & Primary Action -->
+            <div class="wf-card">
+                <div class="wf-title">3 changes ready to apply</div>
+                <div class="wf-subtitle">2 updates · 1 install. Nothing changes until you apply.</div>
+                <div class="wf-row">
+                    <a href="sync-done.html" class="wf-link"><div class="wf-button" style="flex:1;">Apply all 3 changes</div></a>
+                    <a href="sync-review.html" class="wf-link"><div class="wf-button-secondary">Review</div></a>
+                </div>
+            </div>
+
+            <!-- Harnesses (outline table headers on wide; list with mono config root on narrow) -->
+            <div class="wf-label">Your harnesses (opens right overlay inspector)</div>
+            <div>
+                <a href="harness-inspector.html" class="wf-link">
+                    <div class="wf-list-item">
+                        <div class="wf-row"><strong>Claude Code &#9881;</strong><span class="wf-pill wf-pill-strong">2 changes waiting</span></div>
+                        <div class="wf-mono">C:\Users\you\.claude</div>
+                    </div>
+                </a>
+                <a href="harness-inspector.html" class="wf-link">
+                    <div class="wf-list-item">
+                        <div class="wf-row"><strong>Codex &#9881;</strong><span class="wf-pill">In sync</span></div>
+                        <div class="wf-mono">C:\Users\you\.codex</div>
+                    </div>
+                </a>
+            </div>
+
+            <!-- Plugins (full mono source, .mp badge, inline per-row resolveOne refresh) -->
+            <div class="wf-label">Your plugins (inline row refresh)</div>
+            <div>
+                <div class="wf-list-item">
+                    <div class="wf-row">
+                        <a href="plugin-detail.html" class="wf-link">
+                            <span class="wf-title">dreamdiver <span class="wf-pill">.mp</span></span>
+                        </a>
+                        <a href="sync.html" class="wf-link"><span class="wf-pill" title="Check this source for updates">&#8635;</span></a>
+                    </div>
+                    <div class="wf-mono">D:\Projects\dreamdiver\dreamdiver.mp</div>
+                    <div class="wf-row-wrap">
+                        <span class="wf-pill wf-pill-strong">v1.4.1 · Update Claude Code</span>
+                        <a href="project-rebuild.html" class="wf-link"><span class="wf-pill">Not built &rarr; Rebuild (no AI)</span></a>
+                    </div>
+                </div>
+                <div class="wf-list-item">
+                    <div class="wf-row">
+                        <a href="plugin-detail.html" class="wf-link">
+                            <span class="wf-title">marionette <span class="wf-pill">.mp</span></span>
+                        </a>
+                        <a href="sync.html" class="wf-link"><span class="wf-pill" title="Check this source for updates">&#8635;</span></a>
+                    </div>
+                    <div class="wf-mono">github.com/acaprino/marionette</div>
+                    <div class="wf-subtitle">v2.1.0 · In sync on Claude Code, Codex</div>
+                </div>
+            </div>
+
+            <!-- Inline Unlisted Section Link -->
+            <a href="sync-unlisted.html" class="wf-link">
+                <div class="wf-card">
+                    <div class="wf-row">
+                        <span class="wf-title">Installed, not in your list (2)</span>
+                        <span class="wf-pill">3-way rule &rarr;</span>
+                    </div>
+                    <div class="wf-subtitle">Leave alone · Ask first · Remove immediately in realtime</div>
+                </div>
+            </a>
+        </div>
+
+        <div class="wf-tab-bar">
+            <a href="sync.html" class="wf-link">
+                <div class="wf-tab-item active">
+                    <div class="wf-icon-placeholder">&#8635;</div>
+                    Sync
+                </div>
+            </a>
+            <a href="projects.html" class="wf-link">
+                <div class="wf-tab-item">
+                    <div class="wf-icon-placeholder">&#9635;</div>
+                    Projects
+                </div>
+            </a>
+            <a href="activity.html" class="wf-link">
+                <div class="wf-tab-item">
+                    <div class="wf-icon-placeholder">&#9716;</div>
+                    Activity
+                </div>
+            </a>
+            <a href="settings.html" class="wf-link">
+                <div class="wf-tab-item">
+                    <div class="wf-icon-placeholder">&#9881;</div>
+                    Settings
+                </div>
+            </a>
+        </div>
+
+        <div class="wf-footer">Sync (Main Entry — Continuous Scan &amp; Upgraded Table/List) &mdash; UC-001, UC-004</div>
+    </div>
+</body>
+</html>
