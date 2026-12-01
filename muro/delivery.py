@@ -575,19 +575,24 @@ def _hook(wiring: dict[str, Any], package_root: str) -> dict[str, Any]:
     return hook
 
 
-def claude_code_hooks(document: dict[str, Any] | None, slug: str, name: str) -> dict[str, Any] | None:
+def claude_code_hooks(document: dict[str, Any] | None, slug: str, name: str, *,
+                      turn_reminder: bool = False) -> dict[str, Any] | None:
     """The `hooks/hooks.json` a Claude Code plugin registers when enabled, or None when nothing is declared."""
-    if not document:
+    if not document and not turn_reminder:
         return None
     package_root = f"${{CLAUDE_PLUGIN_ROOT}}/skills/{slug}"
     events: dict[str, list] = {}
-    for wiring in document.get("hooks", []):
+    for wiring in (document or {}).get("hooks", []):
         if wiring["host"] != "claude-code":
             continue
         group: dict[str, Any] = {"hooks": [_hook(wiring, package_root)]}
         if wiring["matcher"]:
             group = {"matcher": wiring["matcher"], **group}
         events.setdefault(wiring["event"], []).append(group)
+    if turn_reminder:
+        reminder_hook = {"type": "command", "command": _command(
+            ["python", "<package_root>/muro.py", "turn-reminder", "--hook-event", "UserPromptSubmit"], package_root)}
+        events.setdefault("UserPromptSubmit", []).append({"hooks": [reminder_hook]})
     if not events:
         return None
     return {"description": f"{name}: registered from this release's {DELIVERY_FILE}", "hooks": events}
@@ -622,7 +627,8 @@ def codex_hooks(document: dict[str, Any] | None, slug: str, name: str, injected:
     return {"description": f"{name}: declared delivery", "hooks": events} if events else None
 
 
-def antigravity_hooks(document: dict[str, Any] | None, command: str) -> dict[str, list] | None:
+def antigravity_hooks(document: dict[str, Any] | None, command: str, *,
+                      turn_reminder: bool = False) -> dict[str, list] | None:
     """The declared wirings for Antigravity as its `hooks.json` events: tool events in matcher groups, the rest flat.
 
     agy runs a hook through `cmd /c` or `sh -c` in the plugin folder with `PLUGIN_ROOT` set (live run), so the
@@ -637,6 +643,14 @@ def antigravity_hooks(document: dict[str, Any] | None, command: str) -> dict[str
         if wiring["event"] in ANTIGRAVITY_MATCHED:
             hook = {"matcher": wiring["matcher"] or "*", "hooks": [hook]}
         events.setdefault(wiring["event"], []).append(hook)
+    if turn_reminder:
+        events.setdefault("PreInvocation", []).append({
+            "type": "command",
+            "command": _command(
+                ["python", "<package_root>/muro.py", "turn-reminder", "--hook-event", "PreInvocation"],
+                package_root,
+            ),
+        })
     return events or None
 
 

@@ -15,7 +15,7 @@ from .custom_instructions import DIRECTORY as CUSTOM_DIRECTORY, RECEIPT as CUSTO
 from .entries import ENTRIES_FILE, entry_description
 from .claude_adapter import write_claude_policy
 from .hermes_adapter import write_hermes_adapter, write_hermes_servers
-from .system_section import injected_text
+from .system_section import injected_text, turn_reminder
 from .native_policy import write_opencode_adapter, write_pi_adapter
 
 
@@ -37,6 +37,7 @@ MARKETPLACE_FILES = {"claude-code": ".claude-plugin/marketplace.json", "codex": 
 
 def _skill_description(plugin: dict, capabilities: list | None = None, entries: list | None = None) -> str:
     name = plugin["name"]
+    command = plugin["command"]
     replaces = [r for r in plugin.get("replaces", []) if isinstance(r, str) and r.strip()]
     # A rule the host cannot apply is no rule: name what it absorbs, or say which skills name it (ADR-0019).
     if entries and any(entry.get("absorbs") for entry in entries):
@@ -47,13 +48,25 @@ def _skill_description(plugin: dict, capabilities: list | None = None, entries: 
         never = ""
     # Short, so the AI-authored description before it is not cut to fit the 1024-character limit. It says
     # when to use it, not how it works: a host decides here whether work that comes up inside a larger task
-    # or a later turn goes through the package (owner, 2026-11-27; ADR-0037).
-    suffix = f"{name} AI-routed coordinator: use it also when this work comes up inside a larger task." + never
+    # or a later turn goes through the package (owner, 2026-11-27; ADR-0037). When narrow discovery entries
+    # exist, scope the umbrella strictly to multi-area work so it does not act as a catch-all black-hole skill.
+    if entries:
+        suffix = (
+            f"{name} multi-area coordinator: use only when work spans several {command}-* skills or fits no single "
+            f"area; for one area invoke that {command}-* skill instead." + never
+        )
+    else:
+        suffix = f"{name} AI-routed coordinator: use it also when this work comes up inside a larger task." + never
     custom = str(plugin.get("description") or "").strip().replace(":", ";")
     if custom:
-        if not custom.lower().startswith("use when"):
-            custom = f"Use when {custom[0].lower()}{custom[1:]}" if len(custom) > 1 else custom
-        prefix = custom.rstrip(".") + ". "
+        if entries:
+            core = custom[len("use when "):].strip() if custom.lower().startswith("use when ") else custom
+            core = core.rstrip(".")
+            prefix = f"Use when work spans multiple {name} areas ({core}) or fits no single {command}-* skill. "
+        else:
+            if not custom.lower().startswith("use when"):
+                custom = f"Use when {custom[0].lower()}{custom[1:]}" if len(custom) > 1 else custom
+            prefix = custom.rstrip(".") + ". "
     elif capabilities:
         topics = []
         for cap in capabilities:
@@ -61,7 +74,10 @@ def _skill_description(plugin: dict, capabilities: list | None = None, entries: 
             intents = ", ".join(i["id"] for i in cap.intents if isinstance(i, dict) and "id" in i)
             topics.append(f"{title} ({intents})" if intents else title)
         joined = "; ".join(topics).replace(":", ";")
-        prefix = f"Use when working on {joined}. " if joined else ""
+        if entries and joined:
+            prefix = f"Use when work spans multiple {name} areas ({joined}) or fits no single {command}-* skill. "
+        else:
+            prefix = f"Use when working on {joined}. " if joined else ""
     else:
         prefix = ""
     budget = 1024 - len(suffix)
@@ -337,6 +353,8 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
         # The Muro system section, then the declared session text: every release injects the first by itself
         # (owner, 2026-11-27; ADR-0037), the second only when delivery.json declares it (ADR-0016).
         policy = injected_text(session_text(delivery), plugin, capabilities or [], entries)
+        reminder = turn_reminder(plugin, capabilities or [], entries)
+        opt_in_reminder = bool(plugin.get("turn_reminder")) and bool(capabilities)
         if policy:
             (root / "policy.md").write_text(policy, encoding="utf-8", newline="")
         if capabilities:
@@ -411,7 +429,7 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
                                         "description": plugin_doc["description"], "version": plugin["version"]}]}
             (root / MARKETPLACE_FILES[host]).write_text(json.dumps(marketplace, indent=2), encoding="utf-8", newline="\n")
             # Installing the plugin is the consent: what delivery.json declares is registered when it is enabled.
-            registered = claude_code_hooks(delivery, plugin["command"], plugin["name"])
+            registered = claude_code_hooks(delivery, plugin["command"], plugin["name"], turn_reminder=opt_in_reminder)
             module = write_claude_policy(root, plugin)
             if module:
                 registered = registered or {}
@@ -448,18 +466,18 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             if servers:
                 (root / "mcp.json").write_text(json.dumps(servers, indent=2), encoding="utf-8", newline="\n")
         elif host == "pi":
-            write_pi_adapter(root, plugin, bool(policy), placeholder_launches(delivery))
+            write_pi_adapter(root, plugin, bool(policy), placeholder_launches(delivery), reminder=reminder)
         elif host == "opencode":
-            write_opencode_adapter(root, plugin, bool(policy), placeholder_launches(delivery))
+            write_opencode_adapter(root, plugin, bool(policy), placeholder_launches(delivery), reminder=reminder)
         elif host == "hermes":
-            write_hermes_adapter(root, plugin, bool(policy))
+            write_hermes_adapter(root, plugin, bool(policy), reminder=reminder)
             servers = agent_plugins_mcp(delivery, "${PLUGIN_ROOT}")
             if servers:
                 write_hermes_servers(dist / "adapters" / "hermes-mcp", plugin, servers, dist,
                                      {server["source"] for server in mcp_servers(delivery)})
         elif host == "antigravity":
             write_antigravity_adapter(root, plugin, policy, antigravity_mcp(delivery, plugin["command"]),
-                                      antigravity_hooks(delivery, plugin["command"]))
+                                      antigravity_hooks(delivery, plugin["command"], turn_reminder=opt_in_reminder))
         elif host == "vscode-copilot":
             write_vscode_copilot_adapter(root, plugin, policy, vscode_copilot_mcp(delivery, plugin["command"]))
 

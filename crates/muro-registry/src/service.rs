@@ -1245,6 +1245,10 @@ fn text(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
+/// Soft skill-exposure budget per harness before sync emits a non-blocking surface warning.
+/// Grounded in empirical skill dilution findings (6 -> 25 skills drops compliance by 11.7 pp).
+const SKILL_SURFACE_WARNING_THRESHOLD: usize = 15;
+
 fn read_replaces_file(path: &Path, out: &mut BTreeSet<String>) {
     let Ok(bytes) = fs::read(path) else { return };
     let Ok(doc) = serde_json::from_slice::<Value>(&bytes) else { return };
@@ -1266,6 +1270,64 @@ fn artifact_replaces(artifact_dir: &Path) -> BTreeSet<String> {
         }
     }
     found
+}
+
+fn artifact_skills(artifact_dir: &Path) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let Ok(entries) = fs::read_dir(artifact_dir.join("skills")) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && entry.path().join("SKILL.md").is_file()
+            && let Some(name) = entry.file_name().to_str()
+        {
+            found.insert(name.to_ascii_lowercase());
+        }
+    }
+    found
+}
+
+fn record_target_surface(
+    target: &Value,
+    tid: &str,
+    selected_plugin: Option<&str>,
+    skills_by_plugin: &BTreeMap<&str, (String, BTreeSet<String>)>,
+    blocked_plugins: &BTreeSet<&str>,
+    warnings: &mut Vec<String>,
+    surface_warnings: &mut Vec<Value>,
+) {
+    if selected_plugin.is_some_and(|sel| !skills_by_plugin.contains_key(sel)) {
+        return;
+    }
+    let active: Vec<(&str, &str, usize)> = skills_by_plugin
+        .iter()
+        .filter(|(pid, (_, skills))| !blocked_plugins.contains(**pid) && !skills.is_empty())
+        .map(|(pid, (name, skills))| (*pid, name.as_str(), skills.len()))
+        .collect();
+    let total: usize = active.iter().map(|(_, _, count)| *count).sum();
+    if total <= SKILL_SURFACE_WARNING_THRESHOLD {
+        return;
+    }
+    let target_name = text(&target["name"]);
+    let breakdown = active
+        .iter()
+        .map(|(_, name, count)| format!("{name} ({count})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let by_plugin: Vec<Value> = active
+        .iter()
+        .map(|(pid, name, count)| json!({"plugin_id": pid, "name": name, "skills": count}))
+        .collect();
+    warnings.push(format!(
+        "{target_name}: {total} exposed skills exceed recommended budget of {SKILL_SURFACE_WARNING_THRESHOLD} ({breakdown}); high skill count degrades automatic activation"
+    ));
+    surface_warnings.push(json!({
+        "target_id": tid,
+        "exposed_skills": total,
+        "threshold": SKILL_SURFACE_WARNING_THRESHOLD,
+        "by_plugin": by_plugin,
+    }));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1347,6 +1409,7 @@ fn plan(
     let mut blocked: Vec<Value> = vec![];
     let mut warnings: Vec<String> = vec![];
     let mut overlaps: Vec<Value> = vec![];
+    let mut surface_warnings: Vec<Value> = vec![];
     for target in targets {
         let tid = str_field(target, "id")?;
         let h = str_field(target, "harness")?;
@@ -1366,6 +1429,7 @@ fn plan(
         let mut owners: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
         let mut protected_installs = BTreeSet::new();
         let mut replaces_by_plugin: BTreeMap<&str, (String, BTreeSet<String>)> = BTreeMap::new();
+        let mut skills_by_plugin: BTreeMap<&str, (String, BTreeSet<String>)> = BTreeMap::new();
         for plugin in reg["plugins"]
             .as_array()
             .context("plugins")?
@@ -1402,13 +1466,22 @@ fn plan(
             let hermes_pair = h == "hermes" && artifacts.iter().any(|a| a["component"] == native::HERMES_MCP);
             for artifact in artifacts {
                 if let Some(artifact_path) = artifact["path"].as_str() {
-                    let found = artifact_replaces(Path::new(artifact_path));
+                    let path = Path::new(artifact_path);
+                    let found = artifact_replaces(path);
                     if !found.is_empty() {
                         replaces_by_plugin
                             .entry(pid)
                             .or_insert_with(|| (text(&plugin["name"]), BTreeSet::new()))
                             .1
                             .extend(found);
+                    }
+                    let skills = artifact_skills(path);
+                    if !skills.is_empty() {
+                        skills_by_plugin
+                            .entry(pid)
+                            .or_insert_with(|| (text(&plugin["name"]), BTreeSet::new()))
+                            .1
+                            .extend(skills);
                     }
                 }
                 let native_id = str_field(&artifact, "native_id")?;
@@ -1449,6 +1522,7 @@ fn plan(
         ops.retain(|op| op["target_id"] != tid || !op["plugin_id"].as_str().is_some_and(|id| blocked_plugins.contains(id)));
         if selected_plugin.is_some() {
             record_target_overlaps(target, tid, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &BTreeSet::new(), &mut warnings, &mut overlaps);
+            record_target_surface(target, tid, selected_plugin, &skills_by_plugin, &blocked_plugins, &mut warnings, &mut surface_warnings);
             continue;
         } // Installing one plugin never cleans up the harness.
         // The list is the truth (the owner, 2026-11-25): a marketplace the harness cannot load keeps
@@ -1508,12 +1582,13 @@ fn plan(
             })
             .collect();
         record_target_overlaps(target, tid, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut warnings, &mut overlaps);
+        record_target_surface(target, tid, selected_plugin, &skills_by_plugin, &blocked_plugins, &mut warnings, &mut surface_warnings);
     }
     ops.sort_by_key(|v| v["kind"] == "remove");
     ensure!(instructions::bindings(root, reg)? == instruction_bindings,
             "custom-instructions changed while preparing the plan; calculate a new plan");
     Ok(
-        json!({"id":uuid::Uuid::new_v4().to_string(),"revision":reg["revision"],"operations":ops,"blockers":blockers,"blocked":blocked,"warnings":warnings,"overlaps":overlaps,"inventory_scope":only_target,"inventory_hash":hash(&invs),"custom_instructions_hash":hash(&instruction_bindings),"created":event("plan","ready","")["time"]}),
+        json!({"id":uuid::Uuid::new_v4().to_string(),"revision":reg["revision"],"operations":ops,"blockers":blockers,"blocked":blocked,"warnings":warnings,"overlaps":overlaps,"surface_warnings":surface_warnings,"inventory_scope":only_target,"inventory_hash":hash(&invs),"custom_instructions_hash":hash(&instruction_bindings),"created":event("plan","ready","")["time"]}),
     )
 }
 /// One native package is one operation, including the optional Hermes MCP package.

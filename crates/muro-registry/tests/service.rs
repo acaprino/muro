@@ -2686,3 +2686,81 @@ fn plan_warns_when_listed_plugins_share_an_absorbed_skill_or_an_installed_origin
     assert_eq!(exclusive_plan["overlaps"].as_array().unwrap().len(), 1, "{exclusive_plan}");
     assert_eq!(exclusive_plan["overlaps"][0]["kind"], "shared_replacement", "{exclusive_plan}");
 }
+
+#[test]
+fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
+    let (temp, root, config, _) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+
+    let make_skills = |dir: &Path, prefix: &str, count: usize| {
+        for index in 0..count {
+            let skill = dir.join("skills").join(format!("{prefix}-{index}"));
+            fs::create_dir_all(&skill).unwrap();
+            fs::write(skill.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+        }
+    };
+
+    let suite_a = temp.path().join("suite-a");
+    adapter_at(&suite_a, "suite-a", "1.0.0");
+    // adapter_at already writes 1 skill (`skills/suite-a/SKILL.md`), so +7 yields 8 skills.
+    make_skills(&suite_a, "alpha", 7);
+    // Non-skill folders without SKILL.md must not inflate the exposed skill count.
+    fs::create_dir_all(suite_a.join("skills").join("notes")).unwrap();
+    fs::write(suite_a.join("skills").join("notes").join("README.md"), "not a skill").unwrap();
+
+    let suite_b = temp.path().join("suite-b");
+    adapter_at(&suite_b, "suite-b", "1.0.0");
+    // adapter_at writes 1 skill, so +6 yields 7 skills (8 + 7 = 15 total).
+    make_skills(&suite_b, "beta", 6);
+
+    for (id, name, dir) in [("suite-a", "Suite A", &suite_a), ("suite-b", "Suite B", &suite_b)] {
+        request(
+            &root,
+            "save_plugin",
+            json!({"revision":revision_of(&root),"plugin":{"id":id,"name":name,"source":dir,
+                "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+                "distributions":[{"harness":"antigravity","path":dir,"version":"1.0.0"}]}}),
+        )
+        .unwrap();
+    }
+
+    // Exactly at threshold (8 + 7 = 15): no surface warning.
+    let at_limit = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(at_limit["blockers"], json!([]), "{at_limit}");
+    assert_eq!(at_limit["surface_warnings"], json!([]), "{at_limit}");
+    assert_eq!(at_limit["warnings"], json!([]), "{at_limit}");
+
+    // Crossing threshold (8 + 8 = 16 > 15): non-blocking surface warning with per-plugin breakdown.
+    let extra = suite_b.join("skills").join("beta-7");
+    fs::create_dir_all(&extra).unwrap();
+    fs::write(extra.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+
+    let over = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(over["blockers"], json!([]), "{over}");
+    assert_eq!(
+        over["surface_warnings"],
+        json!([
+            {
+                "target_id": "agy",
+                "exposed_skills": 16,
+                "threshold": 15,
+                "by_plugin": [
+                    {"plugin_id": "suite-a", "name": "Suite A", "skills": 8},
+                    {"plugin_id": "suite-b", "name": "Suite B", "skills": 8}
+                ]
+            }
+        ]),
+        "{over}"
+    );
+    let warn_text = over["warnings"].to_string();
+    assert!(
+        warn_text.contains("16 exposed skills exceed recommended budget of 15")
+            && warn_text.contains("Suite A (8), Suite B (8)"),
+        "{warn_text}"
+    );
+
+    // Single-plugin plan for a contributing plugin still warns about the resulting harness surface.
+    let single = request(&root, "plan", json!({"target_id": "agy", "plugin_id": "suite-b"})).unwrap();
+    assert_eq!(single["surface_warnings"].as_array().unwrap().len(), 1, "{single}");
+    assert_eq!(single["surface_warnings"][0]["exposed_skills"], 16, "{single}");
+}

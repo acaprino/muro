@@ -342,3 +342,25 @@ nothing the intake read changed, a run checks its inputs before it spends, Move 
 takes several inputs, Rebuild builds again with no AI, a missing build is said where it
 is seen, and an AI run shows what it does and what it cost. Proposed: the request is
 the owner's; the text is not separately approved.
+
+Manual note outside the generated index: [ADR-0041: Research-driven harmonization,
+contrastive routing, and Sync replacement overlap detection](ADR-0041-research-driven-harmonization-routing-and-sync-overlaps.md)
+records the five changes implemented in commit `393f20c` from the 54-paper survey
+under `docs/papers/2026-12-01-skill-harmonization-and-routing.md`: `outputs`/`reads`
+in `brief` catalog entries, nearest-neighbor contrast with uniform `entries.json`
+and near-miss evals, compact 1–2 sentence body-to-metadata fidelity with output JSON
+shapes, explicit `when <condition> →` branches in merged capabilities, and
+non-blocking `warnings`/`overlaps` in Muro Sync `plan` for `plugin.replaces`
+collisions and enabled competing originals. Proposed: implemented at the owner's
+request; the text is not separately approved.
+
+Manual note outside the generated index: [ADR-0042: Jump-1 semantic activation,
+anti-black-hole discovery, turn-local reminders, and harness skill-surface budget](ADR-0042-semantic-activation-and-triggering.md)
+records the four Jump-1 activation interventions derived from the 20-paper survey
+under `docs/papers/2026-12-01-semantic-skill-activation-and-triggering.md` and
+confirmed by the owner on 2026-12-01: optional multi-run `trigger-eval-cases.json`
+(`muro eval --trigger --runs N`), anti-black-hole umbrella narrowing and prompt
+rules, concise turn-local reminders (always-on in-process for Pi/OpenCode/Hermes,
+opt-in `plugin.turn_reminder` for Claude Code/Antigravity) with `state_anchor`,
+and non-blocking Sync `surface_warnings` above 15 exposed skills per harness.
+Proposed: decisions are the owner's; the text is not separately approved.

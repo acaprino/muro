@@ -50,6 +50,14 @@ keyword checker, scoring script or fixed checklist to perform it for you.
   `"Use when … Not for …"` pattern without mixing styles, and `eval-cases.json`
   covers close near-miss pairs between confusable neighbors. A missing contrast
   or mixed entry style is a finding.
+- **Anti-black-hole and trigger alignment.** No discovery entry in `entries.json`
+  and no umbrella `plugin.description` uses vague catch-all phrasing ("general
+  helper", "anything related to …") that creates a black-hole skill absorbing
+  unrelated requests; descriptions anchor to concrete user goals and deliverables
+  rather than internal procedure jargon (Task–Skill Misalignment), and when
+  `trigger-eval-cases.json` exists it tests both in-scope skill invocation and
+  topical-overlap out-of-scope abstention. An overly abstract catch-all
+  description or an abstention-free trigger suite is a finding.
 - **Body-to-metadata fidelity and output shapes.** Every distinct user-visible
   operation, input kind or artifact handled in a capability's body,
   `check_conditions` or referenced original appears in its `intents` and parent

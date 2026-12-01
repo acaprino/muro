@@ -1,19 +1,21 @@
-# Papers — Skill Harmonization, Catalog Design & Semantic Intent Routing
+# Papers — Skill Harmonization, Catalog Design, Semantic Routing & Activation
 
-Raccolta di letteratura scientifica (2024–2026) a supporto dell'architettura di Muro su tre assi:
+Raccolta di letteratura scientifica (2024–2026) a supporto dell'architettura di Muro su quattro assi:
 
 1. **Armonizzazione, merge e risoluzione dei conflitti** tra skill, plugin e istruzioni multi-sorgente negli agent harness.
 2. **Ottimizzazione del catalogo, progressive disclosure e descrizioni** (compattezza, anti-smell, tassonomia gerarchica, KV-cache).
 3. **Routing semantico e per intent** (preselezione esplicita vs collasso implicito, composizione multi-step produttore→consumatore, compatibilità di insieme).
+4. **Attivazione semantica automatica, triggering e tenuta multi-turno** (zero-load, black-hole skills, over-triggering/astensione, reminder locali ed eval a stadi).
 
 ## Struttura della cartella
 
-- [`2026-12-01-skill-harmonization-and-routing.md`](2026-12-01-skill-harmonization-and-routing.md) — Rassegna ragionata completa con sintesi metodologica, metriche e 5 proposte di evoluzione per Muro.
+- [`2026-12-01-skill-harmonization-and-routing.md`](2026-12-01-skill-harmonization-and-routing.md) — Rassegna ragionata completa su armonizzazione, catalogo e routing con 5 proposte di evoluzione per Muro.
+- [`2026-12-01-semantic-skill-activation-and-triggering.md`](2026-12-01-semantic-skill-activation-and-triggering.md) — Rassegna dedicata al Salto 1 (attivazione automatica da intento/prompt, falsi positivi, decadimento multi-turno ed eval di trigger) con 4 interventi per Muro.
 - `pdfs/` — PDF originali scaricati localmente con naming `<id>-<slug>.pdf` (**ignorati da Git** tramite [`.gitignore`](.gitignore) per mantenere il repository leggero e conforme ad Apache-2.0).
 
 ---
 
-## Indice completo dei 54 paper
+## Indice completo dei 74 paper
 
 ### A. Armonizzazione, Merge, Consolidamento e Conflitti (20 paper)
 
@@ -83,3 +85,28 @@ Raccolta di letteratura scientifica (2024–2026) a supporto dell'architettura d
 | `2609.32213` | 2026-09-26 | HM-ROUTER: Joint Model and Harness Routing for Agentic Systems | [`pdfs/2609.32213-hm-router.pdf`](pdfs/2609.32213-hm-router.pdf) | [alphaXiv](https://www.alphaxiv.org/abs/2609.32213) | Compatibilità congiunta su 73 modelli × 25 harness (+7.3 pp di accuratezza media). |
 | `2610.04409` | 2026-10-03 | Understanding and Mitigating Hallucination Escape in Tool-Using Agents | [`pdfs/2610.04409-escapeguard-hallucination-escape.pdf`](pdfs/2610.04409-escapeguard-hallucination-escape.pdf) | [alphaXiv](https://www.alphaxiv.org/abs/2610.04409) | `EscapeGuard` riduce di 23.7 pp le allucinazioni di selezione tool al variare della configurazione. |
 | `2610.22688` | 2026-10-15 | Explore Separately, Adopt Selectively: Execution-Guided Tool Use (BRIA) | [`pdfs/2610.22688-bria-execution-guided-tool-use.pdf`](pdfs/2610.22688-bria-execution-guided-tool-use.pdf) | [alphaXiv](https://www.alphaxiv.org/abs/2610.22688) | Esplorazione isolata in branch di tool candidati senza inquinare il contesto principale (-50% input token). |
+
+### D. Attivazione Semantica Automatica, Triggering, Astensione e Decadimento Multi-Turno (20 nuovi paper; vedi anche `2610.18522` in C)
+
+| ID | Data | Titolo | PDF locale | Fonte online | Rilevanza per Muro |
+| --- | --- | --- | --- | --- | --- |
+| `2608.04828` | 2026-08-05 | Skill-Use: Can LLMs Actually Use Skills in Agentic Harnesses? | — | [HF Papers](https://huggingface.co/papers/2608.04828) | Separa Trigger, Compliance e Boundary su Claude Code e Codex (max 0.613 SU); correlazione negativa tra uso *in-scope* ed evitamento *out-of-scope*. |
+| `2605.16508` | 2026-05-15 | The Scaling Laws of Skills in LLM Agent Systems | — | [arXiv](https://arxiv.org/abs/2605.16508) | Decadimento logaritmico (~−3 pp/raddoppio, $R^2>0.97$) e cattura da "black-hole skills"; riscrittura confini + taglio astratte: 71.3% → 91.7%, hijack 22.4% → 4.1%. |
+| `2610.14216` | 2026-10-09 | Cortex: Measurement-Gated Evolution and Pruning of Coding-Agent Skills and Rules | — | [arXiv](https://arxiv.org/abs/2610.14216) | Su Claude Code le regole auto-caricate sui file toccati guidano il comportamento; le skill offerte a ogni turno vengono aperte raramente. |
+| `2608.14036` | 2026-08-14 | Demystifying Agent Skills: Why They Work—Until They Don't | — | [arXiv](https://arxiv.org/abs/2608.14036) | 8.135 trial: le skill ancorano le procedure (65.7%), ma da 5 a 100 skill la precisione d'uso reale crolla da 29.6% a 3.3%. |
+| `2609.26863` | 2026-09-22 | Towards Strategy-Level RSI for Skill-Augmented Agents (SkillApt) | — | [alphaXiv](https://www.alphaxiv.org/abs/2609.26863) | Rilevanza ≠ applicabilità: controller zero-shot carica nel 98.8% degli stati vs 26.3% con gate paired a parità di successo (91.3%). |
+| `2608.11888` | 2026-08-12 | Agent Skills Can Be Harmful: An Empirical Study of Skill-Induced Failures | — | [HF Papers](https://huggingface.co/papers/2608.11888) | 307 fallimenti indotti da skill *apparentemente rilevanti* che rendono obbligatorie verifiche e pipeline pesanti. |
+| `2605.09252` | 2026-05-10 | LLM Agents Already Know When to Call Tools — Even Without Reasoning (When2Tool) | — | [HF Papers](https://huggingface.co/papers/2605.09252) | Istruzioni solo testuali sopprimono anche chiamate utili; gli stati interni separano la necessità con AUROC 0.89–0.96. |
+| `2605.18882` | 2026-05-16 | To Call or Not to Call: Diagnosing Intrinsic Over-Calling Bias in LLM Agents | — | [arXiv](https://arxiv.org/abs/2605.18882) | Identifica un bias intrinseco di over-calling indipendente dall'attivazione su 6 modelli in When2Call. |
+| `2609.16268` | 2026-09-14 | Spurious Tool Use: When RL Agents Learn the Wrong Reason to Act | — | [HF Papers](https://huggingface.co/papers/2609.16268) | Cue superficiali nel prompt alzano le invocazioni spurie fino a +39%, amplificate dall'allineamento semantico col metadato. |
+| `2610.09624` | 2026-10-07 | How Do Agentic LLMs Decide to Call Tools? A Tool-Call Vector Shaped by Suppression | — | [alphaXiv](https://www.alphaxiv.org/abs/2610.09624) | Lo scaffold crea un prior di chiamata soppresso dai verbi di analisi e preservato dai verbi di esecuzione. |
+| `2610.31314` | 2026-10-22 | When LLMs Forget What They Believe: State Integrity Collapse (StateTrack-Bench) | — | [alphaXiv](https://www.alphaxiv.org/abs/2610.31314) | L'88.6% dei fallimenti multi-turno è drift comportamentale pur ricordando la regola; Structured State Anchoring recupera fino a +24.4 pt. |
+| `2611.19275` | 2026-11-14 | Beyond Clumsy Agentic Tool Calling: How Cueing and Spotting Make the Difference (ToolPulse) | — | [alphaXiv](https://www.alphaxiv.org/abs/2611.19275) | Middleware runtime: reminder verbali **concisi** raggiungono il tasso più alto di correzione sostanziale (61.6–90.9%), meglio di istruzioni lunghe. |
+| `2610.21496` | 2026-10-15 | OPRD: On-Policy Reminder Distillation for Long-Horizon Coding Agents | — | [DOI/arXiv](https://doi.org/10.48550/arxiv.2610.21496) | Separare Global Reminder e Turn-local Reminder dimezza gli eventi d'errore (−50.2%) e alza il pass rate (+11.3 pt). |
+| `2609.32520` | 2026-09-26 | When Users Change Their Minds: Measuring and Repairing Intent Drift (IntentFlux / StateForge) | — | [arXiv](https://arxiv.org/abs/2609.32520) | Intenti superati degradano l'esecuzione (0.476 → 0.384); mantenere lo stato attivo esplicito recupera +10 pp. |
+| `2611.layered-skill-coverage-agent-evaluation` | 2026-11-24 | Layered Skill Coverage: Telling "Never Saw It" Apart from "Saw It and Ignored It" | — | [alphaXiv](https://www.alphaxiv.org/abs/2611.layered-skill-coverage-agent-evaluation) | Separa `instantiated` → `retrieved` → `complied` su Claude Code; 6→25 skill = −11.7 pt di compliance; 1 solo run non è affidabile. |
+| `2608.20614` | 2026-08-20 | Evaluating Skills, Not Just Agents: Agentic Continuous Evaluation of Skills (ACES) | — | [DOI/arXiv](https://doi.org/10.48550/arxiv.2608.20614) | Test live paired su 4 harness: scan statici correlano pochissimo col runtime ($\rho = 0.14$); Skill Lift composito medio +0.2134. |
+| `2609.01642` | 2026-08-28 | Imagine Before Acting: Prospective Skill Identification for LLM Agents (SkillDreamer) | — | [DOI/arXiv](https://doi.org/10.48550/arxiv.2609.01642) | Risolve il Task–Skill Misalignment (obiettivi utente vs procedure skill) con identificazione prospettica e rivalutazione per sotto-task. |
+| `2603.29919` | 2026-03-31 | SkillReducer: Optimizing LLM Agent Skills for Token Efficiency | — | [HF Papers](https://huggingface.co/papers/2603.29919) | Su 55.315 skill, 26.4% senza descrizione di routing e >60% body rumore; comprimere (−48% desc / −39% body) aumenta la qualità (+2.8%). |
+| `2606.11543` | 2026-06-10 | SkillJuror: Measuring How Agent Skill Organization Changes Runtime Behavior | — | [HF Papers](https://huggingface.co/papers/2606.11543) | Progressive disclosure triplica l'uso effettivo delle risorse (1.33 → 3.92, +4.1% pass), ma è più debole su soglie numeriche rigide. |
+| `2609.15982` | 2026-09-14 | The Router Within: Eliciting Native Skill Routing from a Frozen LLM (Gavel) | — | [arXiv](https://arxiv.org/abs/2609.15982) | Routing nativo dagli stati intermedi senza testi di skill nel contesto (+13.4 pp su task scritti, +21.9 pp mid-rollout). |

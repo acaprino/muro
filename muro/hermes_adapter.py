@@ -80,8 +80,42 @@ def write_hermes_servers(root: Path, plugin: dict, mcp: dict, release: Path, sou
             shutil.copytree(release / "scripts" / source, root / "scripts" / source)
 
 
-def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool) -> None:
-    """Package existing skills and the declared policy without touching host state."""
+_REMINDER_HOOK = '''
+    reminder = (root / "reminder.md").read_text(encoding="utf-8").strip()
+    _state_folder = %r
+    _plugin_name = %r
+
+    def active_anchor():
+        import json as _json
+        try:
+            state = _json.loads((Path.cwd() / _state_folder / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        if not isinstance(state, dict) or state.get("map_status") != "active":
+            return ""
+        map_id, task, plan = state.get("map_id"), state.get("task"), state.get("plan")
+        if not isinstance(map_id, str) or not isinstance(task, str) or not isinstance(plan, list):
+            return ""
+        excerpt = " ".join(task.split())[:120]
+        steps = ", ".join(s for s in plan if isinstance(s, str))
+        outputs = state.get("outputs") if isinstance(state.get("outputs"), dict) else {}
+        return (f"Active {_plugin_name} map {map_id}: task {excerpt!r}; plan {steps} "
+                f"({len(outputs)} outputs recorded). Run resume or amend before changing plan.")
+
+    def turn_reminder_hook(conversation_history=None, **_):
+        anchor = active_anchor()
+        if not conversation_history and not anchor:
+            return None
+        return {"context": f"{reminder}\\n{anchor}" if anchor else reminder}
+
+    register_hook = getattr(ctx, "register_hook", None)
+    if callable(register_hook):
+        register_hook("pre_llm_call", turn_reminder_hook)
+'''
+
+
+def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool, *, reminder: str = "") -> None:
+    """Package existing skills, declared policy and optional in-process turn reminder without touching host state."""
     manifest = {
         "name": plugin["slug"],
         "version": plugin["version"],
@@ -91,6 +125,8 @@ def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool) -> None:
     # JSON is a YAML subset; generation needs no YAML library or host dependencies.
     (root / "plugin.yaml").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     registration = _REGISTER_SKILLS
+    if reminder:
+        (root / "reminder.md").write_text(reminder, encoding="utf-8", newline="")
     if has_policy:
         section_id = plugin["slug"] + ".always-on"
         if len(section_id) > 128:
@@ -105,11 +141,13 @@ def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool) -> None:
             {plugin["name"] + " always-on policy is not active: upgrade Hermes to a version with " + "register_system_prompt_section, then reload the plugin and start a new session. " + "The packaged skills remain available."!r},
             RuntimeWarning, stacklevel=2,
         )
-        return
-    # The build already bounded the policy (one allowance per contributing source); never cut it here.
-    policy = (root / "policy.md").read_text(encoding="utf-8")
-    if len(policy) <= {_SECTION_LIMIT}:
-        register_section({section_id!r}, policy, position="after_memory", max_chars={_SECTION_LIMIT})
-        return
-''' + _TURN_HOOK
+    else:
+        # The build already bounded the policy (one allowance per contributing source); never cut it here.
+        policy = (root / "policy.md").read_text(encoding="utf-8")
+        if len(policy) <= {_SECTION_LIMIT}:
+            register_section({section_id!r}, policy, position="after_memory", max_chars={_SECTION_LIMIT})
+        else:
+''' + "\n".join(("        " + line if line else "") for line in _TURN_HOOK.splitlines()) + "\n"
+    if reminder:
+        registration += _REMINDER_HOOK % ("." + plugin["slug"], plugin["name"])
     (root / "__init__.py").write_text(registration, encoding="utf-8", newline="\n")

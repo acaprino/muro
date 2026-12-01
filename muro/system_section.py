@@ -11,6 +11,8 @@ delivery document declares, through the same channel on every host.
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 
@@ -58,3 +60,41 @@ def injected_text(session: str, plugin: dict[str, Any], capabilities: list, entr
     if system and session.strip():
         return system + "\n" + session
     return system or session
+
+
+def turn_reminder(plugin: dict[str, Any], capabilities: list, entries: list | None) -> str:
+    """Concise one-line turn-local reminder built purely from package metadata (empty without skills)."""
+    if not capabilities:
+        return ""
+    name, command = plugin["name"], plugin["command"]
+    if entries:
+        listed = ", ".join(entry["name"] for entry in entries)
+        return (
+            f"Muro reminder ({name}): invoke matching skill(s) before covered work "
+            f"({listed}; multi-area: {command}); skip only for trivial user-specified edits."
+        )
+    return (
+        f"Muro reminder ({name}): invoke `{command}` before covered work; "
+        "skip only for trivial user-specified edits."
+    )
+
+
+def active_state_anchor(state_dir: Path, name: str) -> str:
+    """One-line anchor for an active coordinator map in state_dir/state.json, or empty if none is active."""
+    state_path = state_dir / "state.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(state, dict) or state.get("map_status") != "active":
+        return ""
+    map_id, task, plan = state.get("map_id"), state.get("task"), state.get("plan")
+    if not isinstance(map_id, str) or not isinstance(task, str) or not isinstance(plan, list):
+        return ""
+    excerpt = " ".join(task.split())[:120]
+    steps = ", ".join(step for step in plan if isinstance(step, str))
+    outputs = state.get("outputs") if isinstance(state.get("outputs"), dict) else {}
+    return (
+        f"Active {name} map {map_id}: task {excerpt!r}; plan {steps} "
+        f"({len(outputs)} outputs recorded). Run resume or amend before changing plan."
+    )

@@ -134,11 +134,18 @@ one. Maintain `entries.json` as part of harmonization: a few discovery entries,
 each a group of capabilities that serves one kind of user request, with its own
 skill `name` (kebab-case, starting with `<plugin command>-`) and one-line
 `description` of at most 1024 characters. Use one uniform description pattern
-across every entry in `entries.json`: start with "Use when", name the outcomes
-and artifacts in the words a user would use, state how the area differs from its
-closest neighbor entry when overlap is plausible, and end with "Not for …"
-naming the excluded neighbor outcomes (mixing description styles across entries
-degrades host discovery). Group by what users ask for together,
+across every entry in `entries.json`: start with "Use when", name the concrete
+user goals, outcomes and deliverables in the words a user would use (bridging
+Task–Skill Misalignment rather than naming internal procedures), state how the
+area differs from its closest neighbor entry when overlap is plausible, and end
+with "Not for …" naming the excluded neighbor outcomes (mixing description
+styles across entries degrades host discovery). Never write vague catch-all
+phrasing ("general helper", "anything related to …") in any discovery entry or
+in `plugin.description`: overly abstract descriptions act as black-hole skills
+that capture vague or unrelated requests and raise hijack rates. Keep every
+entry narrow and concrete, and when `entries.json` exists scope
+`plugin.description` to multi-area coordination rather than repeating single-area
+triggers. Group by what users ask for together,
 not by source repository. Every capability belongs to at least one entry: the
 package's scope is what its intake absorbed, so nothing absorbed is kept out of
 discovery. Narrowing the scope means removing a source, never hiding a
@@ -327,6 +334,13 @@ and cases for `no_match` and `needs_clarification`. Write them as a user would, 
 with capability or intent names. They are scored against a real model's decisions;
 when a case fails, decide whether the catalog wording or the expectation is wrong
 and record which.
+
+Optionally maintain `trigger-eval-cases.json` beside `eval-cases.json` to test
+outer-turn skill activation (Jump 1, before `plan` is called): include in-scope
+user requests expecting `action: "invoke"` with the right discovery skill(s) and
+topical-overlap out-of-scope near-misses (trivial edits, pure questions) expecting
+`action: "abstain"` with `skills: []`, scored across multiple runs so both
+zero-load and over-triggering are measured.
 
 ## Preserve source coverage
 
