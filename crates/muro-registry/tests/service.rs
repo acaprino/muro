@@ -2608,3 +2608,81 @@ fn listed_plugins_whose_antigravity_names_differ_only_in_case_are_both_held_back
     assert_eq!(plan["operations"], json!([]), "{plan}");
     assert_eq!(plan["blocked"].as_array().unwrap().len(), 2, "{plan}");
 }
+
+#[test]
+fn plan_warns_when_listed_plugins_share_an_absorbed_skill_or_an_installed_original_remains() {
+    let (temp, root, config, _) = antigravity_fixture();
+    let original = config.join("plugins").join("story-kit");
+    adapter_at(&original, "story-kit", "1.0.0");
+    antigravity_target(&root, &config, false);
+
+    let pressroom = temp.path().join("pressroom");
+    adapter_at(&pressroom, "pressroom", "1.0.0");
+    fs::create_dir_all(pressroom.join("skills").join("pressroom")).unwrap();
+    fs::write(
+        pressroom.join("skills").join("pressroom").join("sources.json"),
+        r#"{"plugin":{"slug":"pressroom","replaces":["Style-Polish","story-kit"]}}"#,
+    )
+    .unwrap();
+    let copy_desk = temp.path().join("copy-desk");
+    adapter_at(&copy_desk, "copy-desk", "1.0.0");
+    fs::create_dir_all(copy_desk.join("skills").join("copy-desk")).unwrap();
+    fs::write(
+        copy_desk.join("skills").join("copy-desk").join("sources.json"),
+        r#"{"plugin":{"slug":"copy-desk","replaces":["style-polish"]}}"#,
+    )
+    .unwrap();
+
+    for (id, name, dir) in [("pressroom", "Pressroom", &pressroom), ("copy-desk", "Copy Desk", &copy_desk)] {
+        request(
+            &root,
+            "save_plugin",
+            json!({"revision":revision_of(&root),"plugin":{"id":id,"name":name,"source":dir,
+                "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+                "distributions":[{"harness":"antigravity","path":dir,"version":"1.0.0"}]}}),
+        )
+        .unwrap();
+    }
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["blockers"], json!([]), "{plan}");
+    assert_eq!(
+        plan["overlaps"],
+        json!([
+            {
+                "target_id": "agy",
+                "replaced": "style-polish",
+                "plugin_ids": ["copy-desk", "pressroom"],
+                "kind": "shared_replacement"
+            },
+            {
+                "target_id": "agy",
+                "replaced": "story-kit",
+                "plugin_ids": ["pressroom"],
+                "installed_id": "story-kit",
+                "kind": "installed_original"
+            }
+        ]),
+        "{plan}"
+    );
+    let warnings = plan["warnings"].to_string();
+    assert!(warnings.contains("style-polish") && warnings.contains("story-kit"), "{warnings}");
+
+    // Single-plugin plan scopes overlap warnings to that plugin only.
+    let single_plan = request(&root, "plan", json!({"target_id": "agy", "plugin_id": "copy-desk"})).unwrap();
+    assert_eq!(single_plan["overlaps"].as_array().unwrap().len(), 1, "{single_plan}");
+    assert_eq!(single_plan["overlaps"][0]["replaced"], "style-polish", "{single_plan}");
+
+    // Switching off the original plugin resolves the `installed_original` competition warning.
+    fs::write(config.join("disabled.txt"), "story-kit\n").unwrap();
+    let disabled_plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(disabled_plan["overlaps"].as_array().unwrap().len(), 1, "{disabled_plan}");
+    assert_eq!(disabled_plan["overlaps"][0]["kind"], "shared_replacement", "{disabled_plan}");
+    fs::remove_file(config.join("disabled.txt")).unwrap();
+
+    // On an exclusive harness, `story-kit` is scheduled for removal, so only the co-authoritative overlap remains.
+    antigravity_target(&root, &config, true);
+    let exclusive_plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(exclusive_plan["overlaps"].as_array().unwrap().len(), 1, "{exclusive_plan}");
+    assert_eq!(exclusive_plan["overlaps"][0]["kind"], "shared_replacement", "{exclusive_plan}");
+}

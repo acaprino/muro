@@ -72,6 +72,13 @@ Every relation you find gets a decision, in a form the catalog already has:
 - beside: nothing but the exclusions that tell them apart;
 - none: the relation was considered and left unwired, with the reason.
 
+For every capability and intent in the catalog, identify its closest confusable
+neighbor (within the same capability or across capabilities, when a confusable
+neighbor exists in the catalog) and ensure its description and `excludes` state
+three things plainly: what the body supports, how its user-visible outcome or
+input differs from that closest confusable neighbor, and what related work it
+excludes.
+
 A link adds a handoff. It never changes a rule, number, condition or limit of
 either source, never makes a second producer of an output and never runs two
 capability bodies in one step. Where a link cannot be made without changing what
@@ -126,9 +133,12 @@ Hosts choose a skill from its description, and a narrow description beats a broa
 one. Maintain `entries.json` as part of harmonization: a few discovery entries,
 each a group of capabilities that serves one kind of user request, with its own
 skill `name` (kebab-case, starting with `<plugin command>-`) and one-line
-`description` of at most 1024 characters. Start with "Use when", name the outcomes
-and artifacts in the words a user would use, and add a short "Not for …" when an
-exclusion prevents a likely false trigger. Group by what users ask for together,
+`description` of at most 1024 characters. Use one uniform description pattern
+across every entry in `entries.json`: start with "Use when", name the outcomes
+and artifacts in the words a user would use, state how the area differs from its
+closest neighbor entry when overlap is plausible, and end with "Not for …"
+naming the excluded neighbor outcomes (mixing description styles across entries
+degrades host discovery). Group by what users ask for together,
 not by source repository. Every capability belongs to at least one entry: the
 package's scope is what its intake absorbed, so nothing absorbed is kept out of
 discovery. Narrowing the scope means removing a source, never hiding a
@@ -310,7 +320,8 @@ installed original competes with the coordinator for the same requests.
 Maintain `eval-cases.json`: representative requests in the users' own language
 with the expected `status` and ordered capabilities. For operations sharing a
 capability, declare the expected intent in `expect.selections`. Include close
-pairs where one change in the request changes the operation, an applicable
+contrastive near-miss pairs for confusable neighbor capabilities and intents
+where one change in the request changes the operation, an applicable
 and an inapplicable conditional prerequisite, repeated steps when supported,
 and cases for `no_match` and `needs_clarification`. Write them as a user would, never
 with capability or intent names. They are scored against a real model's decisions;
@@ -348,8 +359,14 @@ still require your analysis and the host's checks.
 
 1. **Merge:** combine capabilities when their actual responsibilities form one
    coherent workflow. Explain the synthesis and any resolved contradictions. Preserve
-   specialized rules, applicability boundaries, provenance and supported intents.
-   Do not force a specialized landing-page workflow onto generic application UI.
+   specialized rules, applicability boundaries, provenance and supported intents:
+   when merged sources or sub-cases differ in procedure, format or thresholds,
+   never average, blend or generalize them into vague advice — write explicit
+   `when <condition> → <source/section method>` branches in `## Behavior`, keep
+   each constituent's checks in `intent_checks` or `check_conditions`, and spell
+   out intermediate transitions rather than leaving implicit glue steps that
+   smaller host models omit. Do not force a specialized landing-page workflow
+   onto generic application UI.
 2. **Variant:** retain separate implementations of the same role/outcome when
    stack requirements differ. Share the outcome intent where appropriate; put
    technology constraints in `when`. The runtime AI selects one compatible

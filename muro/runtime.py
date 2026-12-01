@@ -91,10 +91,11 @@ def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
 
     Nothing is hidden: every capability is either in full or named in the index, so the classifier
     can see that it exists and ask for it with --focus. With discovery entries the index has one
-    group per entry (its AI-authored description, the names it absorbs and the ids of its
-    capabilities outside the focus), so it grows with the entries, not with the capabilities.
-    A package without entries, and a capability no entry lists, keep one line per capability
-    with its role and intent descriptions.
+    group per entry (its AI-authored description, the names it absorbs, the ids of its capabilities
+    outside the focus and any non-empty `outputs`/`reads` maps per capability), so it grows with
+    the entries, not with the capabilities. A package without entries, and a capability no entry
+    lists, keep one line per capability with its role, intent descriptions and non-empty
+    `outputs`/`reads`.
     """
     known = {entry["id"] for entry in catalog}
     # A discovery entry's name stands for its capabilities: the host names the areas the result needs
@@ -106,12 +107,20 @@ def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
         raise ValueError("--focus names unknown capability or entry: " + ", ".join(unknown))
 
     def line(entry: dict[str, Any]) -> dict[str, Any]:
-        return {"id": entry["id"], "role": entry["role"], "brief": True,
-                "intents": [{"id": i["id"], "description": i["description"]} for i in entry["intents"]]}
+        item: dict[str, Any] = {
+            "id": entry["id"], "role": entry["role"], "brief": True,
+            "intents": [{"id": i["id"], "description": i["description"]} for i in entry["intents"]],
+        }
+        if entry.get("outputs"):
+            item["outputs"] = entry["outputs"]
+        if entry.get("reads"):
+            item["reads"] = entry["reads"]
+        return item
 
     compact = compact_catalog(catalog)
     if not entries:
         return [entry if entry["id"] in focus else line(entry) for entry in compact]
+    by_id = {entry["id"]: entry for entry in compact}
     result = [entry for entry in compact if entry["id"] in focus]
     indexed: set[str] = set()
     for item in entries:
@@ -119,9 +128,15 @@ def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
         if not outside:
             continue
         # No skill name here: a group is part of this catalog, not another skill's work (live run, 2026-11-14).
-        group = {"brief": True, "description": item["description"], "capabilities": outside}
+        group: dict[str, Any] = {"brief": True, "description": item["description"], "capabilities": outside}
         if item.get("absorbs"):
             group["absorbs"] = item["absorbs"]
+        outputs = {cap: by_id[cap]["outputs"] for cap in outside if by_id[cap].get("outputs")}
+        reads = {cap: by_id[cap]["reads"] for cap in outside if by_id[cap].get("reads")}
+        if outputs:
+            group["outputs"] = outputs
+        if reads:
+            group["reads"] = reads
         result.append(group)
         indexed.update(outside)
     return result + [line(entry) for entry in compact if entry["id"] not in focus and entry["id"] not in indexed]

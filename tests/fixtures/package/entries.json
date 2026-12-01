@@ -16,7 +16,7 @@
     },
     {
       "name": "pressroom-scroll",
-      "description": "Use when deciding what moves while a reader scrolls a story, or implementing that movement with GSAP ScrollTrigger or with CSS scroll timelines only.",
+      "description": "Use when deciding what moves while a reader scrolls a story, or implementing that movement with GSAP ScrollTrigger or with CSS scroll timelines only. Not for planning a story's angle, outline or newsletter, or editing manuscript prose.",
       "capabilities": [
         "pacing-spec",
         "scroll-build-gsap",
@@ -30,7 +30,7 @@
     },
     {
       "name": "pressroom-desk",
-      "description": "Use when reading, editing or converting an existing manuscript file, or checking the factual claims of a draft against its sources. Not for planning a new story.",
+      "description": "Use when reading, editing, renaming/moving or converting an existing manuscript file, or checking the factual claims of a draft against its sources. Not for planning a new story.",
       "capabilities": [
         "manuscript-files",
         "fact-check"

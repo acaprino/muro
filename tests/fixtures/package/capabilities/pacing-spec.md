@@ -26,7 +26,11 @@ Writes the scroll pacing of a story as a specification for a later build, or on 
 
 ## Output handoff
 
-Return every required output key as a JSON string. For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
+Return every required output key as a JSON string:
+- `pacing-plan`: `{"movements": [{"section": "<id or heading>", "kind": "reveal | pin | scrub | horizontal", "duration_ms": 600, "purpose": "<what it shows and why>"}]}`
+- `reduced-motion`: `{"alternatives": [{"section": "<id or heading>", "static_state": "<what renders instead>"}]}`
+
+For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
 
 ## Checks
 

@@ -85,7 +85,14 @@ def test_compact_plan_fits_inline_and_keeps_what_the_ai_needs(tmp_path):
         source = authored[group["description"]]
         # Live run of 2026-11-14: a group that carried its entry's skill name was read as "another skill's
         # work" and left out of the plan. A group is part of this catalog and names no skill.
-        assert group["brief"] is True and set(group) == {"brief", "description", "capabilities", "absorbs"}
+        assert group["brief"] is True and "name" not in group
+        assert {"brief", "description", "capabilities", "absorbs"} <= set(group) <= {
+            "brief", "description", "capabilities", "absorbs", "outputs", "reads"
+        }
+        assert group.get("outputs", {}) == {c: entries[c]["outputs"] for c in group["capabilities"]
+                                            if entries[c].get("outputs")}
+        assert group.get("reads", {}) == {c: entries[c]["reads"] for c in group["capabilities"]
+                                          if entries[c].get("reads")}
         assert group["absorbs"] == source["absorbs"] and "pressroom-" not in json.dumps(group["capabilities"])
         assert group["capabilities"] == [cap for cap in source["capabilities"] if cap not in in_focus]
     index = json.loads(brief_all)["catalog"]
@@ -170,8 +177,10 @@ def test_skill_embeds_rules_uses_one_line_calls_and_preapproves_them_on_claude_c
 def test_index_without_entries_or_for_a_capability_no_entry_lists_stays_per_capability():
     from muro.runtime import focused_catalog
     catalog = [{"id": name, "role": "r-" + name, "when": "—", "after": [], "outputs": ["o-" + name],
+                "reads": ["o-a"] if name == "c" else [],
                 "intents": [{"id": "i." + name, "description": "d " + name, "excludes": ["x"]}]} for name in "abc"]
-    line = {"id": "c", "role": "r-c", "brief": True, "intents": [{"id": "i.c", "description": "d c"}]}
+    line = {"id": "c", "role": "r-c", "brief": True, "outputs": ["o-c"], "reads": ["o-a"],
+            "intents": [{"id": "i.c", "description": "d c"}]}
     # A package that declares no discovery entries keeps the index of ADR-0015.
     plain = focused_catalog(catalog, {"a"})
     assert [e["id"] for e in plain] == ["a", "b", "c"] and plain[2] == line and "brief" not in plain[0]
@@ -179,5 +188,6 @@ def test_index_without_entries_or_for_a_capability_no_entry_lists_stays_per_capa
     entries = [{"name": "pkg-ab", "description": "Use when a or b.", "capabilities": ["a", "b"]}]
     mixed = focused_catalog(catalog, {"a"}, entries)
     assert mixed[0]["id"] == "a" and mixed[-1] == line
-    assert mixed[1] == {"brief": True, "description": "Use when a or b.", "capabilities": ["b"]}
+    assert mixed[1] == {"brief": True, "description": "Use when a or b.", "capabilities": ["b"],
+                        "outputs": {"b": ["o-b"]}}
 

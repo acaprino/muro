@@ -1244,6 +1244,90 @@ fn check_plan(
 fn text(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
+
+fn read_replaces_file(path: &Path, out: &mut BTreeSet<String>) {
+    let Ok(bytes) = fs::read(path) else { return };
+    let Ok(doc) = serde_json::from_slice::<Value>(&bytes) else { return };
+    for entry in doc["plugin"]["replaces"].as_array().into_iter().flatten() {
+        if let Some(name) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            out.insert(name.to_ascii_lowercase());
+        }
+    }
+}
+
+fn artifact_replaces(artifact_dir: &Path) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    read_replaces_file(&artifact_dir.join("sources.json"), &mut found);
+    if let Ok(entries) = fs::read_dir(artifact_dir.join("skills")) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                read_replaces_file(&entry.path().join("sources.json"), &mut found);
+            }
+        }
+    }
+    found
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_target_overlaps(
+    target: &Value,
+    tid: &str,
+    selected_plugin: Option<&str>,
+    replaces_by_plugin: &BTreeMap<&str, (String, BTreeSet<String>)>,
+    blocked_plugins: &BTreeSet<&str>,
+    installed: &[Value],
+    desired_native: &[Value],
+    removed_native: &BTreeSet<&str>,
+    warnings: &mut Vec<String>,
+    overlaps: &mut Vec<Value>,
+) {
+    let mut claimers: BTreeMap<String, Vec<(&str, &str)>> = BTreeMap::new();
+    for (&pid, (pname, names)) in replaces_by_plugin {
+        if !blocked_plugins.contains(pid) {
+            for name in names {
+                claimers.entry(name.clone()).or_default().push((pid, pname.as_str()));
+            }
+        }
+    }
+    let target_name = text(&target["name"]);
+    for (replaced, owners) in &claimers {
+        if owners.len() > 1 && selected_plugin.is_none_or(|sel| owners.iter().any(|(pid, _)| *pid == sel)) {
+            let ids: Vec<&str> = owners.iter().map(|(pid, _)| *pid).collect();
+            let names: Vec<&str> = owners.iter().map(|(_, name)| *name).collect();
+            let subject = if names.len() == 2 {
+                format!("{} both absorb", names.join(" and "))
+            } else {
+                format!("{} all absorb", names.join(", "))
+            };
+            warnings.push(format!("{target_name}: {subject} '{replaced}' (co-authoritative skill overlap)"));
+            overlaps.push(json!({"target_id":tid,"replaced":replaced,"plugin_ids":ids,"kind":"shared_replacement"}));
+        }
+    }
+    for old in installed {
+        if old["present"] == false
+            || old["enabled"] == false
+            || desired_native.contains(&old["id"])
+            || old["id"].as_str().is_some_and(|id| removed_native.contains(id))
+        {
+            continue;
+        }
+        let candidates: BTreeSet<String> = [old["name"].as_str(), old["plugin_name"].as_str()]
+            .into_iter().flatten().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+        for candidate in candidates {
+            if let Some(owners) = claimers.get(&candidate) {
+                if selected_plugin.is_some_and(|sel| !owners.iter().any(|(pid, _)| *pid == sel)) {
+                    continue;
+                }
+                let ids: Vec<&str> = owners.iter().map(|(pid, _)| *pid).collect();
+                let names: Vec<&str> = owners.iter().map(|(_, name)| *name).collect();
+                let verb = if names.len() == 1 { "absorbs" } else { "absorb" };
+                warnings.push(format!("{target_name}: installed '{candidate}' competes with {} which {verb} it", names.join(", ")));
+                overlaps.push(json!({"target_id":tid,"replaced":candidate,"plugin_ids":ids,"installed_id":old["id"],"kind":"installed_original"}));
+            }
+        }
+    }
+}
+
 fn plan(
     root: &Path,
     reg: &Value,
@@ -1261,6 +1345,8 @@ fn plan(
     // The same blockers, by the pair they hold back (`target_id`, `plugin_id`, `reason`), so a cell can say
     // it is not ready instead of what the snapshot shows. A harness that cannot be read has none: its column says so.
     let mut blocked: Vec<Value> = vec![];
+    let mut warnings: Vec<String> = vec![];
+    let mut overlaps: Vec<Value> = vec![];
     for target in targets {
         let tid = str_field(target, "id")?;
         let h = str_field(target, "harness")?;
@@ -1279,6 +1365,7 @@ fn plan(
         let mut desired_native = vec![];
         let mut owners: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
         let mut protected_installs = BTreeSet::new();
+        let mut replaces_by_plugin: BTreeMap<&str, (String, BTreeSet<String>)> = BTreeMap::new();
         for plugin in reg["plugins"]
             .as_array()
             .context("plugins")?
@@ -1314,6 +1401,16 @@ fn plan(
             };
             let hermes_pair = h == "hermes" && artifacts.iter().any(|a| a["component"] == native::HERMES_MCP);
             for artifact in artifacts {
+                if let Some(artifact_path) = artifact["path"].as_str() {
+                    let found = artifact_replaces(Path::new(artifact_path));
+                    if !found.is_empty() {
+                        replaces_by_plugin
+                            .entry(pid)
+                            .or_insert_with(|| (text(&plugin["name"]), BTreeSet::new()))
+                            .1
+                            .extend(found);
+                    }
+                }
                 let native_id = str_field(&artifact, "native_id")?;
                 let key = native::id_key(h, native_id);
                 owners.entry(key.clone()).or_default().insert(pid);
@@ -1350,7 +1447,10 @@ fn plan(
             }
         }
         ops.retain(|op| op["target_id"] != tid || !op["plugin_id"].as_str().is_some_and(|id| blocked_plugins.contains(id)));
-        if selected_plugin.is_some() { continue; } // Installing one plugin never cleans up the harness.
+        if selected_plugin.is_some() {
+            record_target_overlaps(target, tid, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &BTreeSet::new(), &mut warnings, &mut overlaps);
+            continue;
+        } // Installing one plugin never cleans up the harness.
         // The list is the truth (the owner, 2026-11-25): a marketplace the harness cannot load keeps
         // the harness from listing anything, so one that holds no plugin of the list goes, with the
         // plugins configured from it, whatever `exclusive` says. One that holds a plugin of the list
@@ -1398,12 +1498,22 @@ fn plan(
                 }
             }
         }
+        let removed_native: BTreeSet<&str> = ops
+            .iter()
+            .filter(|op| op["target_id"] == tid)
+            .flat_map(|op| match op["kind"].as_str() {
+                Some("remove") => op["native_id"].as_str().into_iter().collect::<Vec<_>>(),
+                Some("remove-marketplace") => op["plugins"].as_array().into_iter().flatten().filter_map(Value::as_str).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        record_target_overlaps(target, tid, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut warnings, &mut overlaps);
     }
     ops.sort_by_key(|v| v["kind"] == "remove");
     ensure!(instructions::bindings(root, reg)? == instruction_bindings,
             "custom-instructions changed while preparing the plan; calculate a new plan");
     Ok(
-        json!({"id":uuid::Uuid::new_v4().to_string(),"revision":reg["revision"],"operations":ops,"blockers":blockers,"blocked":blocked,"inventory_scope":only_target,"inventory_hash":hash(&invs),"custom_instructions_hash":hash(&instruction_bindings),"created":event("plan","ready","")["time"]}),
+        json!({"id":uuid::Uuid::new_v4().to_string(),"revision":reg["revision"],"operations":ops,"blockers":blockers,"blocked":blocked,"warnings":warnings,"overlaps":overlaps,"inventory_scope":only_target,"inventory_hash":hash(&invs),"custom_instructions_hash":hash(&instruction_bindings),"created":event("plan","ready","")["time"]}),
     )
 }
 /// One native package is one operation, including the optional Hermes MCP package.

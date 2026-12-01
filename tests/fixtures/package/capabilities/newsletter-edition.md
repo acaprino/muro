@@ -20,14 +20,16 @@ Writes one edition of a newsletter and checks it in a rendered preview.
 ## Behavior
 
 1. **Read the story.** Use `audience`, `angle` and `voice` from `recorded_outputs` when they are recorded; otherwise what the user supplied.
-2. **Write the lead** on one story, then at most four supporting items and the sign-off.
+2. **Write the lead and supporting items by edition kind:**
+   - When `angle` is recorded or supplied for one new story: write the opening lead from that `angle` in the recorded `voice` for that `audience`, then add at most four supporting items and the sign-off.
+   - When writing a digest of already-published stories: choose the strongest single published story to open the lead (so `one_story_leads` holds), place the remaining published stories (at most four) as the supporting items, and close with the sign-off.
 3. **Offer subject lines:** three, each under 60 characters, that differ in approach.
 4. **Preview** the edition with the mail preview tool and fix what breaks.
 5. **Record** `edition_draft` and `subject_lines` for the handoff below.
 
 ## Output handoff
 
-Return every required output key as a JSON string. For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
+Return every required output key as a JSON string: `edition_draft` (`{"lead_story", "lead", "supporting_items", "sign_off"}`) and `subject_lines` (`[{"line", "approach"}]`, three items under 60 characters). For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
 
 ## Checks
 

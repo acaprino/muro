@@ -113,7 +113,7 @@ def test_eval_cases_are_valid_and_cover_every_status_and_kind_of_route(tmp_path)
     document = json.loads((FIXTURE / CASES_FILE).read_text(encoding="utf-8"))
     assert validate_cases(document, list(capabilities().values())) == []
     out = prepare_eval(FIXTURE, tmp_path / "eval")   # validates every authored route against the catalog
-    assert len(json.loads((out / "contexts.json").read_text(encoding="utf-8"))) == len(document["cases"]) == 8
+    assert len(json.loads((out / "contexts.json").read_text(encoding="utf-8"))) == len(document["cases"]) == 14
     cases = {case["id"]: case["expect"] for case in document["cases"]}
     assert {expect["status"] for expect in cases.values()} == {"selected", "no_match", "needs_clarification"}
     assert "selections" not in cases["check-facts"]                                      # capability-only gold

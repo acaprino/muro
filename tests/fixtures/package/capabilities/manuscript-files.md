@@ -7,7 +7,7 @@ outputs: ["file_reading", "file_result"]
 checks: ["structure_read_before_edit", "edit_verified", "original_preserved", "conversion_loss_reported"]
 intent_checks: {"files.editing": ["structure_read_before_edit", "edit_verified", "original_preserved"], "files.conversion": ["original_preserved", "conversion_loss_reported"], "files.extraction": ["original_preserved", "conversion_loss_reported"]}
 check_conditions: {"structure_read_before_edit": "The step changes the content of the file. A change of its name or place alone reads no structure.", "conversion_loss_reported": "The target format cannot hold everything the source file holds."}
-intents: [{"id": "files.editing", "description": "Apply changes to a manuscript file that already exists: text, headings, notes or tracked changes.", "excludes": ["Writing a whole new manuscript is not editing.", "A file supplied only as reference material must not be modified."]}, {"id": "files.conversion", "description": "Turn an existing manuscript file into another format without changing its content.", "excludes": ["Content changes are an edit made before the conversion."]}, {"id": "files.extraction", "description": "Read the structure or the text of an existing manuscript file, to use it as source material, without changing it.", "excludes": ["Summarising text that is already in the conversation needs no file to be read."]}]
+intents: [{"id": "files.editing", "description": "Apply changes to a manuscript file that already exists: its text, headings, notes, tracked changes, or its file name or place.", "excludes": ["Writing a whole new manuscript is not editing.", "A file supplied only as reference material must not be modified."]}, {"id": "files.conversion", "description": "Turn an existing manuscript file into another format without changing its content.", "excludes": ["Content changes are an edit made before the conversion."]}, {"id": "files.extraction", "description": "Read the structure or the text of an existing manuscript file, to use it as source material, without changing it.", "excludes": ["Summarising text that is already in the conversation needs no file to be read."]}]
 tools: []
 hooks: []
 conflicts: []
@@ -27,7 +27,7 @@ Reads, edits or converts an existing manuscript file, one operation per step.
 
 ## Output handoff
 
-Return every required output key as a JSON string. For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
+Return every required output key as a JSON string: `file_reading` (`{"path", "sections"}` or `{"path", "structure": null}` when only renamed/moved) and `file_result` (`{"operation", "output_path", "extracted_text", "lost"}`). For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
 
 ## Checks
 

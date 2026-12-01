@@ -96,15 +96,31 @@ def test_the_first_call_names_every_area_the_result_needs():
 
 def test_an_entry_name_in_focus_stands_for_its_capabilities():
     catalog = [{"id": name, "role": "r-" + name, "when": "—", "after": [], "outputs": ["o-" + name],
+                "reads": ["o-a"] if name == "d" else [],
                 "intents": [{"id": "i." + name, "description": "d " + name, "excludes": ["x"]}]} for name in "abcd"]
     entries = [{"name": "pkg-ab", "description": "Use when a or b.", "capabilities": ["a", "b"]},
                {"name": "pkg-cd", "description": "Use when c or d.", "capabilities": ["c", "d"]}]
     both = focused_catalog(catalog, {"pkg-ab", "c"}, entries)
     assert [e.get("id") for e in both] == ["a", "b", "c", None]
-    assert both[3] == {"brief": True, "description": "Use when c or d.", "capabilities": ["d"]}
+    assert both[3] == {"brief": True, "description": "Use when c or d.", "capabilities": ["d"],
+                       "outputs": {"d": ["o-d"]}, "reads": {"d": ["o-a"]}}
     assert focused_catalog(catalog, {"pkg-ab", "pkg-cd"}, entries) == focused_catalog(catalog, set("abcd"), entries)
     with pytest.raises(ValueError, match="unknown capability or entry: pkg-zz"):
         focused_catalog(catalog, {"pkg-zz"}, entries)
+
+
+def test_brief_groups_surface_cross_entry_producers_and_consumers_from_fixture():
+    from muro.core import parse_router
+    from muro.routing import catalog_entries
+    caps = {c.id: c for c in parse_capabilities(FIXTURE / "capabilities")}
+    rows = parse_router(FIXTURE / "ROUTER.md")
+    entries = json.loads((FIXTURE / "entries.json").read_text(encoding="utf-8"))["entries"]
+    focused = focused_catalog(catalog_entries(rows, caps), {"pressroom-scroll"}, entries)
+    stories_group = next(item for item in focused if item.get("brief") and "story-brief" in item["capabilities"])
+    assert stories_group["outputs"]["story-brief"] == ["audience", "angle", "outline", "voice"]
+    assert stories_group["reads"] == {"newsletter-edition": ["audience", "angle", "voice"]}
+    classify = _flat((ROOT / "prompts" / "classify.md").read_text(encoding="utf-8"))
+    assert "Brief entries also list `outputs` and `reads`" in classify
 
 
 def test_session_text_draws_its_boundary_with_the_capabilities_it_reaches():
