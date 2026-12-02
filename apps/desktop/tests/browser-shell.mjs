@@ -123,26 +123,26 @@ await test('from 250px up nothing sticks out sideways: the tabs go under the bar
 });
 
 // ---------- the theme ----------
-await test('with nothing chosen the window is dark, whatever Windows says: Muro\'s accent is #68ddb8, the focus ring is the accent, and the window is told', 'default', { colorScheme: 'light' }, async app => {
+await test('with nothing chosen the window is dark, whatever Windows says: Muro\'s accent is #71ddaf, the focus ring is the accent, and the window is told', 'default', { colorScheme: 'light' }, async app => {
   const { page } = app;
   await ready(page);
   await themed(page);
   await page.waitForFunction(() => window.native.some(([command]) => command === 'plugin:imago-shell|ready'));
   const p = await painted(page);
   assert.equal(p.scheme, 'dark');
-  assert.ok(near(p.accent, '#68ddb8'), `the accent ${p.accent} is oklch(0.82 0.12 170)`);
+  assert.ok(near(p.accent, '#71ddaf'), `the accent ${p.accent} is oklch(0.82 0.12 170)`);
   assert.equal(p.ring, p.accent, 'the focus ring is the accent');
   assert.deepEqual(p.told, { theme: 'dark', resolved: 'dark' });
   await page.screenshot({ path: shots + '/shell-dark.png' });
 });
 
-await test('a theme kept by the earlier window under muro.theme stays: light, with Muro\'s accent #00714f', 'default', { theme: 'light' }, async app => {
+await test('a theme kept by the earlier window under muro.theme stays: light, with Muro\'s accent #006c4b', 'default', { theme: 'light' }, async app => {
   const { page } = app;
   await ready(page);
   await themed(page);
   const p = await painted(page);
   assert.equal(p.scheme, 'light');
-  assert.ok(near(p.accent, '#00714f'), `the accent ${p.accent} is oklch(0.47 0.13 170)`);
+  assert.ok(near(p.accent, '#006c4b'), `the accent ${p.accent} is oklch(0.47 0.13 170)`);
   await page.screenshot({ path: shots + '/shell-light.png' });
 });
 
