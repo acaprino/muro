@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Button, Column, Input, Text, Textarea, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
 import { Dialog, FormField, Note } from '@acaprino/sigrid/components';
+import { focusInvalid } from '@acaprino/sigrid';
 import type { ChangeOperation, ProjectInfo, VersionStep } from '../../../types.ts';
 import { engineOf, modelLine, text } from '../../../model.ts';
 import { useRegistry } from '../../../state/registry.tsx';
@@ -79,12 +80,11 @@ export function useRunForm({ id, info, open, onOpenChange }: ChangeDialogProps, 
   const refusal = agentRefusal(snapshot?.registry.settings);
   const stop = refusal ?? (busy || sent.current ? null : busyReason(jobs.running));
 
-  const focusInvalid = () => requestAnimationFrame(() => document.getElementById(formId)?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
   async function run(own: Partial<ChangeForm> | null, digest: string = info.digest): Promise<void> {
     if (pending.current) return;
     const bad = { budget: checkBudget(budget) ?? undefined, request: checkText(request, 'The request', true) ?? undefined };
     setErrors(bad);
-    if (bad.budget || bad.request || own === null) { focusInvalid(); return; }
+    if (bad.budget || bad.request || own === null) { requestAnimationFrame(() => focusInvalid()); return; }
     if (stop) return;
     pending.current = true;
     setBusy(true);
