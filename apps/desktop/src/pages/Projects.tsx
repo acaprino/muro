@@ -101,7 +101,7 @@ function ProjectList({ list, error, loadList, showOpened }: {
   const [rebuilding, setRebuilding] = React.useState<{ open: boolean; target: ProjectSummary | null }>({ open: false, target: null });
   const newButton = React.useRef<HTMLButtonElement>(null);
   /** The heading of the page: where focus goes when the button it was on is gone (a project deleted) or off (a run started). */
-  const heading = React.useRef<HTMLSpanElement>(null);
+  const heading = React.useRef<HTMLHeadingElement>(null);
   const latest = React.useRef(snapshot);
   latest.current = snapshot;
   // One AI run goes at a time: while one does, a new project is not offered, and the button says why.
@@ -179,14 +179,12 @@ function ProjectList({ list, error, loadList, showOpened }: {
     <Page>
       <Split>
         <Column gap="xs">
-          <Heading level={1}><span ref={heading} tabIndex={-1}>Projects</span></Heading>
+          <Heading ref={heading} tabIndex={-1} level={1}>Projects</Heading>
           <Text as="p" variant="muted">A project turns plugins and skills into one plugin, harmonized by the AI, for every harness.</Text>
         </Column>
         <Cluster>
           {list && !list.length ? null : openButton}
-          <span title={busy ?? undefined}>
-            <Button ref={newButton} disabled={busy !== null} onClick={() => setMaking(true)}><Icon name="plus" />New project…</Button>
-          </span>
+          <Button ref={newButton} disabled={busy !== null} disabledReason={busy ?? undefined} onClick={() => setMaking(true)}><Icon name="plus" />New project…</Button>
         </Cluster>
       </Split>
       <JobCard projectId={null} />

@@ -20,7 +20,7 @@ export function RecordsPanel({ data }: { data: ProjectData }) {
     <Section level={3} title={<span ref={heading} tabIndex={-1}>Decision records</span>} icon={<Icon name="archive" />} end={<Count value={data.records.length} label={data.records.length === 1 ? 'record' : 'records'} />}>
       <Text as="p" variant="note">Why the project is the way it is. Muro writes a record when a harmonization takes a decision that shapes the project. A binding record is a rule the next harmonization has to follow.</Text>
       <Cluster>
-        <span title={blocked ?? undefined}><Button variant="outline" size="sm" disabled={blocked !== null || !id} onClick={() => setTarget({ kind: 'add' })}><Icon name="plus" />Add record…</Button></span>
+        <Button variant="outline" size="sm" disabled={blocked !== null || !id} disabledReason={blocked ?? undefined} onClick={() => setTarget({ kind: 'add' })}><Icon name="plus" />Add record…</Button>
       </Cluster>
       {blocked ? <Text as="p" variant="note" role="status">{blocked}</Text> : null}
       {data.records.length ? (
@@ -37,8 +37,8 @@ export function RecordsPanel({ data }: { data: ProjectData }) {
                 </Cluster>
                 <Text as="p" variant="soft" pre>{r.text}</Text>
                 <Split gap="sm">
-                  <span title={blocked ?? undefined}><Button variant="outline" size="sm" aria-label={`Edit ${named}`} disabled={blocked !== null} onClick={() => setTarget({ kind: 'edit', id: r.id })}>Edit</Button></span>
-                  <span title={blocked ?? undefined}><Button variant="ghost" size="sm" aria-label={`Delete ${named}`} disabled={blocked !== null} onClick={() => setTarget({ kind: 'delete', id: r.id })}>Delete</Button></span>
+                  <Button variant="outline" size="sm" aria-label={`Edit ${named}`} disabled={blocked !== null} disabledReason={blocked ?? undefined} onClick={() => setTarget({ kind: 'edit', id: r.id })}>Edit</Button>
+                  <Button variant="ghost" size="sm" aria-label={`Delete ${named}`} disabled={blocked !== null} disabledReason={blocked ?? undefined} onClick={() => setTarget({ kind: 'delete', id: r.id })}>Delete</Button>
                 </Split>
               </Column>
             );

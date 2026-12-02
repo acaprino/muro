@@ -33,10 +33,10 @@ export function since(seconds: number): string {
   return m < 60 ? `${m} min ${s % 60} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-/** A button of a change of the project: off, with the reason as its tooltip (on the span around it, since a disabled button takes no pointer), while `off` says why. */
+/** A button of a change of the project: off, with the reason as its hint (Sigrid's `disabledReason`: still reached and hovered), while `off` says why. */
 export function GatedButton({ off, disabled, title, ...props }: ButtonProps & { off: string | null }) {
   const why = off ?? undefined;
-  return <span title={why}><Button {...props} disabled={off !== null || disabled} title={why ?? title} /></span>;
+  return <Button {...props} disabled={off !== null || disabled} disabledReason={why} title={why === undefined ? title : undefined} />;
 }
 
 /** The runs a card is about: the project's (`projectId`), or, with null, the ones that make a new project. */
