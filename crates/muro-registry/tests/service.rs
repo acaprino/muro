@@ -2764,3 +2764,116 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
     assert_eq!(single["surface_warnings"].as_array().unwrap().len(), 1, "{single}");
     assert_eq!(single["surface_warnings"][0]["exposed_skills"], 16, "{single}");
 }
+
+#[test]
+fn single_plugin_plan_for_blocked_plugin_omits_surface_warning_and_sync_status_records_warnings() {
+    let (temp, root, config, _) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    // Unmanaged plugin colliding case-insensitively with `demo` blocks `demo`.
+    adapter_at(&config.join("plugins").join("DEMO"), "DEMO", "1.0.0");
+
+    let suite_a = temp.path().join("suite-a");
+    adapter_at(&suite_a, "suite-a", "1.0.0");
+    for index in 0..15 {
+        let skill = suite_a.join("skills").join(format!("alpha-{index}"));
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+    }
+    let demo = temp.path().join("demo");
+    adapter_at(&demo, "demo", "1.0.0");
+
+    for (id, name, dir) in [("suite-a", "Suite A", &suite_a), ("demo", "Demo", &demo)] {
+        request(
+            &root,
+            "save_plugin",
+            json!({"revision":revision_of(&root),"plugin":{"id":id,"name":name,"source":dir,
+                "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+                "distributions":[{"harness":"antigravity","path":dir,"version":"1.0.0"}]}}),
+        )
+        .unwrap();
+    }
+
+    // Full plan records surface warnings and persists them into sync status.
+    let full = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(full["surface_warnings"].as_array().unwrap().len(), 1, "{full}");
+    let sync = snapshot(&root)["sync"].clone();
+    assert_eq!(sync["surface_warnings"], full["surface_warnings"], "{sync}");
+    assert_eq!(sync["warnings"], full["warnings"], "{sync}");
+
+    // Single-plugin plan for the blocked plugin must not emit a surface warning for unrelated plugins.
+    let blocked_single = request(&root, "plan", json!({"target_id": "agy", "plugin_id": "demo"})).unwrap();
+    assert_eq!(blocked_single["surface_warnings"], json!([]), "{blocked_single}");
+}
+
+#[test]
+fn plan_counts_unmanaged_installed_skills_on_non_exclusive_harness() {
+    let (temp, root, config, _) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+
+    let unmanaged = config.join("plugins").join("unmanaged-kit");
+    adapter_at(&unmanaged, "unmanaged-kit", "1.0.0");
+    for index in 0..7 {
+        let skill = unmanaged.join("skills").join(format!("ext-{index}"));
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+    }
+
+    let managed = temp.path().join("managed-kit");
+    adapter_at(&managed, "managed-kit", "1.0.0");
+    for index in 0..7 {
+        let skill = managed.join("skills").join(format!("own-{index}"));
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+    }
+    request(
+        &root,
+        "save_plugin",
+        json!({"revision":revision_of(&root),"plugin":{"id":"managed-kit","name":"Managed Kit","source":managed,
+            "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+            "distributions":[{"harness":"antigravity","path":managed,"version":"1.0.0"}]}}),
+    )
+    .unwrap();
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["surface_warnings"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["surface_warnings"][0]["exposed_skills"], 16, "{plan}");
+    assert_eq!(plan["surface_warnings"][0]["unmanaged_skills"], 8, "{plan}");
+}
+
+#[test]
+fn opencode_plan_detects_installed_original_by_package_json_and_path_leaf() {
+    let (temp, root, profile, artifact) = fixture();
+    let s = snapshot(&root);
+    request(
+        &root,
+        "save_target",
+        json!({"revision":s["registry"]["revision"],"target":{"id":"oc","harness":"opencode","name":"OpenCode","root":profile,"executable":"","exclusive":false,"enabled":true}}),
+    )
+    .unwrap();
+
+    // Unmanaged OpenCode plugin whose folder is generic but package.json names `@vendor/story-kit`.
+    let ext_dir = temp.path().join("external-plugin");
+    fs::create_dir_all(&ext_dir).unwrap();
+    fs::write(
+        ext_dir.join("package.json"),
+        r#"{"name":"@vendor/story-kit","version":"1.0.0","type":"module"}"#,
+    )
+    .unwrap();
+    fs::write(
+        profile.join("opencode.json"),
+        json!({"plugins": [ext_dir.to_string_lossy()]}).to_string(),
+    )
+    .unwrap();
+
+    fs::write(
+        artifact.join("sources.json"),
+        r#"{"plugin":{"slug":"example","replaces":["story-kit"]}}"#,
+    )
+    .unwrap();
+    plugin(&root, &artifact);
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["overlaps"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["overlaps"][0]["kind"], "installed_original", "{plan}");
+    assert_eq!(plan["overlaps"][0]["replaced"], "story-kit", "{plan}");
+}

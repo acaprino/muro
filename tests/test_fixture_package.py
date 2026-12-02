@@ -18,7 +18,7 @@ from muro.runtime import Coordinator
 from routing_helpers import FIXTURE, copy_fixture, response
 
 FILES = {"ROUTER.md", "capabilities", "custom-instructions", "delivery.json", "entries.json", "eval-cases.json",
-         "guide-examples.json", "sources.json"}
+         "guide-examples.json", "sources.json", "trigger-eval-cases.json"}
 CAPABILITIES = ["story-brief", "series-concept", "pacing-spec", "scroll-build-gsap", "scroll-build-css",
                 "newsletter-edition", "manuscript-files", "fact-check"]
 

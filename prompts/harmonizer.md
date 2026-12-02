@@ -144,8 +144,13 @@ phrasing ("general helper", "anything related to …") in any discovery entry or
 in `plugin.description`: overly abstract descriptions act as black-hole skills
 that capture vague or unrelated requests and raise hijack rates. Keep every
 entry narrow and concrete, and when `entries.json` exists scope
-`plugin.description` to multi-area coordination rather than repeating single-area
-triggers. Group by what users ask for together,
+`plugin.description` to multi-area coordination (the build appends the short
+coordinator/routing suffix automatically, so do not repeat "for one area invoke
+that `<command>-*` skill" inside `plugin.description`). Keep the total number of
+discovery entries parsimonious — a host degrades once total exposed skills across
+installed packages grow past ~15, so group cohesive user workflows cleanly rather
+than proliferating narrow single-skill entries, and leave headroom below 1024
+characters when an entry carries many `absorbs` names. Group by what users ask for together,
 not by source repository. Every capability belongs to at least one entry: the
 package's scope is what its intake absorbed, so nothing absorbed is kept out of
 discovery. Narrowing the scope means removing a source, never hiding a
@@ -339,8 +344,9 @@ Optionally maintain `trigger-eval-cases.json` beside `eval-cases.json` to test
 outer-turn skill activation (Jump 1, before `plan` is called): include in-scope
 user requests expecting `action: "invoke"` with the right discovery skill(s) and
 topical-overlap out-of-scope near-misses (trivial edits, pure questions) expecting
-`action: "abstain"` with `skills: []`, scored across multiple runs so both
-zero-load and over-triggering are measured.
+`action: "abstain"` with `skills: []`, scored across multiple independent fresh
+sessions (never all runs in one response) so zero-load, wrong-skill/umbrella-hijack
+and over-triggering are measured separately.
 
 ## Preserve source coverage
 
@@ -428,7 +434,7 @@ satisfy the usual catalog shape. Review the policy against the same source
 coverage and authority rules as a mixed package.
 
 Return changed capability files, reviewed `guide-examples.json`, `entries.json`,
-`eval-cases.json` and `delivery.json`, and one `ROUTER.md` whose text stays within 80 lines (the catalog table's rows are not counted). Write them in the package
+`eval-cases.json`, optional `trigger-eval-cases.json` and `delivery.json`, and one `ROUTER.md` whose text stays within 80 lines (the catalog table's rows are not counted). Write them in the package
 directory, beside `sources.json`: capabilities under `capabilities/`. Each capability must have exactly one row with
 these six columns in this order:
 

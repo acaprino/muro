@@ -51,10 +51,7 @@ def _skill_description(plugin: dict, capabilities: list | None = None, entries: 
     # or a later turn goes through the package (owner, 2026-11-27; ADR-0037). When narrow discovery entries
     # exist, scope the umbrella strictly to multi-area work so it does not act as a catch-all black-hole skill.
     if entries:
-        suffix = (
-            f"{name} multi-area coordinator: use only when work spans several {command}-* skills or fits no single "
-            f"area; for one area invoke that {command}-* skill instead." + never
-        )
+        suffix = f"{name} multi-area coordinator; for one area invoke that {command}-* skill instead." + never
     else:
         suffix = f"{name} AI-routed coordinator: use it also when this work comes up inside a larger task." + never
     custom = str(plugin.get("description") or "").strip().replace(":", ";")
@@ -62,7 +59,15 @@ def _skill_description(plugin: dict, capabilities: list | None = None, entries: 
         if entries:
             core = custom[len("use when "):].strip() if custom.lower().startswith("use when ") else custom
             core = core.rstrip(".")
-            prefix = f"Use when work spans multiple {name} areas ({core}) or fits no single {command}-* skill. "
+            lowered = core.lower()
+            already_scoped = (
+                lowered.startswith(("work spans ", "the task spans ", "requests span ", "spanning ", "coordinating "))
+                or f"{command}-*" in lowered
+            )
+            if already_scoped:
+                prefix = f"Use when {core}. "
+            else:
+                prefix = f"Use when work spans multiple {name} areas ({core}) or fits no single {command}-* skill. "
         else:
             if not custom.lower().startswith("use when"):
                 custom = f"Use when {custom[0].lower()}{custom[1:]}" if len(custom) > 1 else custom
@@ -354,7 +359,7 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
         # (owner, 2026-11-27; ADR-0037), the second only when delivery.json declares it (ADR-0016).
         policy = injected_text(session_text(delivery), plugin, capabilities or [], entries)
         reminder = turn_reminder(plugin, capabilities or [], entries)
-        opt_in_reminder = bool(plugin.get("turn_reminder")) and bool(capabilities)
+        opt_in_reminder = (plugin.get("turn_reminder") is True) and bool(capabilities)
         if policy:
             (root / "policy.md").write_text(policy, encoding="utf-8", newline="")
         if capabilities:

@@ -98,7 +98,7 @@ def _check_source(src: dict[str, Any], base_dir: Path) -> dict[str, Any]:
             row["pinned"] = commit[:12]
             lines = _ls_remote(base_dir, remote, "HEAD")
 
-            head = next((p[0] for p in (l.split() for l in lines.splitlines())
+            head = next((p[0] for p in (line.split() for line in lines.splitlines())
                          if len(p) == 2 and p[1] == "HEAD"), None)
             if head is None:
                 row["status"] = "unknown"

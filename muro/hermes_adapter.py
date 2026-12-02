@@ -87,26 +87,49 @@ _REMINDER_HOOK = '''
 
     def active_anchor():
         import json as _json
+        import re as _re
         try:
             state = _json.loads((Path.cwd() / _state_folder / "state.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return ""
-        if not isinstance(state, dict) or state.get("map_status") != "active":
+        if not isinstance(state, dict) or state.get("schema_version") != 2 or state.get("map_status") != "active":
             return ""
-        map_id, task, plan = state.get("map_id"), state.get("task"), state.get("plan")
-        if not isinstance(map_id, str) or not isinstance(task, str) or not isinstance(plan, list):
+        map_id, plan = state.get("map_id"), state.get("plan")
+        if not isinstance(map_id, str) or not _re.fullmatch(r"[0-9a-f]{32}", map_id):
             return ""
-        excerpt = " ".join(task.split())[:120]
-        steps = ", ".join(s for s in plan if isinstance(s, str))
-        outputs = state.get("outputs") if isinstance(state.get("outputs"), dict) else {}
-        return (f"Active {_plugin_name} map {map_id}: task {excerpt!r}; plan {steps} "
+        if (not isinstance(plan, list) or not (1 <= len(plan) <= 25)
+                or any(not isinstance(s, str) or not _re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*(?:#[1-9][0-9]*)?", s) for s in plan)):
+            return ""
+        outputs = state.get("outputs", {})
+        if not isinstance(outputs, dict):
+            return ""
+        steps = ", ".join(plan)
+        return (f"Active {_plugin_name} map {map_id}: plan {steps} "
                 f"({len(outputs)} outputs recorded). Run resume or amend before changing plan.")
+
+    def _recent_has(needle, history, tail):
+        if not history:
+            return False
+        for message in list(history)[-tail:]:
+            if not isinstance(message, dict):
+                continue
+            for value in (message.get("api_content"), message.get("content")):
+                parts = value if isinstance(value, list) else [value]
+                for part in parts:
+                    text = part.get("text") if isinstance(part, dict) else part
+                    if isinstance(text, str) and needle in text:
+                        return True
+        return False
 
     def turn_reminder_hook(conversation_history=None, **_):
         anchor = active_anchor()
-        if not conversation_history and not anchor:
+        if anchor:
+            if _recent_has(anchor, conversation_history, 4):
+                return None
+            return {"context": f"{reminder}\\n{anchor}"}
+        if not conversation_history or _recent_has(reminder, conversation_history, 6):
             return None
-        return {"context": f"{reminder}\\n{anchor}" if anchor else reminder}
+        return {"context": reminder}
 
     register_hook = getattr(ctx, "register_hook", None)
     if callable(register_hook):

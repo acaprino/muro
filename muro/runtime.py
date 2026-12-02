@@ -121,6 +121,8 @@ def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
     if not entries:
         return [entry if entry["id"] in focus else line(entry) for entry in compact]
     by_id = {entry["id"]: entry for entry in compact}
+    read_keys = {key for entry in compact for key in entry.get("reads", [])}
+    focused_outputs = {key for cid in focus for key in by_id[cid].get("outputs", [])}
     result = [entry for entry in compact if entry["id"] in focus]
     indexed: set[str] = set()
     for item in entries:
@@ -131,8 +133,19 @@ def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
         group: dict[str, Any] = {"brief": True, "description": item["description"], "capabilities": outside}
         if item.get("absorbs"):
             group["absorbs"] = item["absorbs"]
-        outputs = {cap: by_id[cap]["outputs"] for cap in outside if by_id[cap].get("outputs")}
-        reads = {cap: by_id[cap]["reads"] for cap in outside if by_id[cap].get("reads")}
+        outputs = {
+            cap: used
+            for cap in outside
+            if (used := [key for key in by_id[cap].get("outputs", []) if key in read_keys])
+        }
+        reads = (
+            {
+                cap: matched
+                for cap in outside
+                if (matched := [key for key in by_id[cap].get("reads", []) if key in focused_outputs])
+            }
+            if focus else {}
+        )
         if outputs:
             group["outputs"] = outputs
         if reads:
@@ -974,22 +987,38 @@ def _load_cli_json(file_arg: str | None, inline_arg: str | None, label: str, std
     return json.loads(Path(file_arg).read_text(encoding="utf-8"))
 
 
-def _resolve_hook_project(project_arg: Path | None, hook_event: str | None) -> Path:
+def _read_hook_payload(hook_event: str | None) -> dict[str, Any]:
     import sys
 
+    if hook_event not in ("PreInvocation", "UserPromptSubmit") or sys.stdin.isatty():
+        return {}
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _resolve_hook_project(project_arg: Path | None, payload: dict[str, Any]) -> Path:
     if project_arg is not None:
         return project_arg
-    if hook_event in ("PreInvocation", "UserPromptSubmit") and not sys.stdin.isatty():
-        try:
-            payload = json.loads(sys.stdin.read() or "{}")
-            cwd = payload.get("cwd") if isinstance(payload, dict) else None
-            if isinstance(cwd, str) and cwd.strip():
-                candidate = Path(cwd)
-                if candidate.is_dir():
-                    return candidate
-        except (OSError, ValueError):
-            pass
+    cwd = payload.get("cwd")
+    if isinstance(cwd, str) and cwd.strip():
+        candidate = Path(cwd)
+        if candidate.is_dir():
+            return candidate
     return Path.cwd()
+
+
+def _should_emit_pre_invocation(payload: dict[str, Any], has_anchor: bool) -> bool:
+    """Throttle PreInvocation injectSteps so repeated tool-call rounds do not bloat trajectory permanently."""
+    invocation = payload.get("invocationNum")
+    if type(invocation) is not int or invocation < 1:
+        return True
+    if invocation == 1:
+        return has_anchor
+    interval = 3 if has_anchor else 6
+    return (invocation - 1) % interval == 0
 
 
 def _run_turn_reminder(package_dir: Path, project_arg: Path | None, hook_event: str | None) -> int:
@@ -1004,12 +1033,15 @@ def _run_turn_reminder(package_dir: Path, project_arg: Path | None, hook_event: 
             raise ValueError("sources.json plugin must be an object")
         plugin = {"name": "Muro", "command": "muro", "slug": "muro", **(raw_plugin or {})}
         cap_dir = package_dir / "capabilities"
-        capabilities = [parse_capability(path) for path in sorted(cap_dir.glob("*.md"))] if cap_dir.is_dir() else []
+        has_caps = cap_dir.is_dir() and any(cap_dir.glob("*.md"))
         entries = (load_entries(package_dir) or {}).get("entries")
-        parts = [turn_reminder(plugin, capabilities, entries)]
-        project_dir = _resolve_hook_project(project_arg, hook_event)
+        payload = _read_hook_payload(hook_event)
+        project_dir = _resolve_hook_project(project_arg, payload)
         slug = str(plugin.get("slug") or plugin["command"])
         anchor = active_state_anchor(project_dir / f".{slug}", str(plugin["name"]))
+        if hook_event == "PreInvocation" and not _should_emit_pre_invocation(payload, bool(anchor)):
+            return 0
+        parts = [turn_reminder(plugin, [True] if has_caps else [], entries)]
         if anchor:
             parts.append(anchor)
         text = "\n".join(part for part in parts if part)

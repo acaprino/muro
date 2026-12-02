@@ -22,7 +22,7 @@ def resolve_pin(base_dir: Path, remote: str, release: str | None, head: bool) ->
     """The pin fields for a new source: release tag + commit, or HEAD commit."""
     if head:
         lines = _ls_remote(base_dir, remote, "HEAD")
-        sha = next((p[0] for p in (l.split() for l in lines.splitlines())
+        sha = next((p[0] for p in (line.split() for line in lines.splitlines())
                     if len(p) == 2 and p[1] == "HEAD"), None)
         if not sha:
             raise ValueError("upstream reports no HEAD")

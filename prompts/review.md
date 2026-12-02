@@ -54,10 +54,14 @@ keyword checker, scoring script or fixed checklist to perform it for you.
   and no umbrella `plugin.description` uses vague catch-all phrasing ("general
   helper", "anything related to …") that creates a black-hole skill absorbing
   unrelated requests; descriptions anchor to concrete user goals and deliverables
-  rather than internal procedure jargon (Task–Skill Misalignment), and when
-  `trigger-eval-cases.json` exists it tests both in-scope skill invocation and
-  topical-overlap out-of-scope abstention. An overly abstract catch-all
-  description or an abstention-free trigger suite is a finding.
+  rather than internal procedure jargon (Task–Skill Misalignment), the total
+  number of discovery entries stays parsimonious rather than inflating a host's
+  skill surface unnecessarily (flag a single package approaching or exceeding ~15
+  exposed skills), any opt-in `plugin.turn_reminder: true` carries a clear
+  rationale, and when `trigger-eval-cases.json` exists it tests both in-scope
+  skill invocation and topical-overlap out-of-scope abstention. An overly
+  abstract catch-all description, an unnecessary entry sprawl or an
+  abstention-free trigger suite is a finding.
 - **Body-to-metadata fidelity and output shapes.** Every distinct user-visible
   operation, input kind or artifact handled in a capability's body,
   `check_conditions` or referenced original appears in its `intents` and parent

@@ -22,18 +22,25 @@ def _servers_js(servers: list[dict], package_url: str) -> str:
             % (json.dumps(package_url), json.dumps(list(servers), ensure_ascii=True, indent=2)))
 
 
-_ANCHOR_JS = '''function activeAnchor(slug, name) {
+_ANCHOR_JS = '''const _MAP_ID_RE = /^[0-9a-f]{32}$/;
+const _STEP_REF_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:#[1-9][0-9]*)?$/;
+
+function activeAnchor(slug, name) {
   try {
     const raw = readFileSync(path.join(process.cwd(), "." + slug, "state.json"), "utf8");
     const state = JSON.parse(raw);
-    if (!state || state.map_status !== "active" || typeof state.map_id !== "string"
-        || typeof state.task !== "string" || !Array.isArray(state.plan)) {
+    if (!state || typeof state !== "object" || state.schema_version !== 2 || state.map_status !== "active"
+        || typeof state.map_id !== "string" || !_MAP_ID_RE.test(state.map_id)
+        || !Array.isArray(state.plan) || state.plan.length === 0 || state.plan.length > 25
+        || !state.plan.every((s) => typeof s === "string" && _STEP_REF_RE.test(s))) {
       return "";
     }
-    const excerpt = state.task.trim().replace(/\\s+/g, " ").slice(0, 120);
-    const steps = state.plan.filter((s) => typeof s === "string").join(", ");
-    const count = state.outputs && typeof state.outputs === "object" ? Object.keys(state.outputs).length : 0;
-    return `Active ${name} map ${state.map_id}: task ${JSON.stringify(excerpt)}; plan ${steps} (${count} outputs recorded). Run resume or amend before changing plan.`;
+    const outputs = state.outputs === undefined ? {} : state.outputs;
+    if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
+      return "";
+    }
+    const count = Object.keys(outputs).length;
+    return `Active ${name} map ${state.map_id}: plan ${state.plan.join(", ")} (${count} outputs recorded). Run resume or amend before changing plan.`;
   } catch {
     return "";
   }
@@ -53,6 +60,7 @@ def write_pi_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[d
         (root / "extensions").mkdir(exist_ok=True)
         section = json.dumps("muro_policy_" + plugin["slug"])
         rem_section = json.dumps("muro_reminder_" + plugin["slug"])
+        anchor_section = json.dumps("muro_anchor_" + plugin["slug"])
         if reminder:
             imports = 'import { readFileSync } from "node:fs";\nimport path from "node:path";\n\n'
             reads = (('const policy = readFileSync(new URL("../policy.md", import.meta.url), "utf8");\n' if has_policy else '')
@@ -60,8 +68,9 @@ def write_pi_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[d
                      + _ANCHOR_JS + '\n')
             body = (
                 (f'    event.systemPromptOptions.sections[{section}] = policy;\n' if has_policy else '')
+                + f'    event.systemPromptOptions.sections[{rem_section}] = reminder;\n'
                 + f'    const anchor = activeAnchor({json.dumps(plugin["slug"])}, {json.dumps(plugin["name"])});\n'
-                + f'    event.systemPromptOptions.sections[{rem_section}] = anchor ? reminder + "\\n" + anchor : reminder;\n'
+                + f'    if (anchor) {{\n      event.systemPromptOptions.sections[{anchor_section}] = anchor;\n    }} else {{\n      delete event.systemPromptOptions.sections[{anchor_section}];\n    }}\n'
             )
         else:
             imports = 'import { readFileSync } from "node:fs";\n\n'
@@ -137,12 +146,15 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
     reminder_hooks = f'''    const appendReminder = (event) => {{
       const anchor = activeAnchor({json.dumps(plugin["slug"])}, {json.dumps(plugin["name"])});
       const text = anchor ? reminder + "\\n" + anchor : reminder;
-      event.system = event.system.filter((part) => !(part.type === "text" && part.text.startsWith(reminder)));
+      for (let i = event.system.length - 1; i >= 0; i--) {{
+        const part = event.system[i];
+        if (part && part.type === "text" && typeof part.text === "string" && part.text.startsWith(reminder)) {{
+          event.system.splice(i, 1);
+        }}
+      }}
       event.system.push({{type: "text", text}});
     }};
-    for (const kind of ["context", "generate"]) {{
-      await ctx.session.hook(kind, appendReminder);
-    }}
+    await ctx.session.hook("generate", appendReminder);
 ''' if reminder else ""
     server_data = _servers_js(servers, "./skills/" + plugin["command"]) if servers else ""
     server_setup = '''    await ctx.mcp.transform((editor) => {

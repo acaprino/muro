@@ -81,6 +81,8 @@ def test_compact_plan_fits_inline_and_keeps_what_the_ai_needs(tmp_path):
     assert set(listed) | set(in_focus) == set(entries)       # nothing is hidden from the classifier
     assert not set(listed) & set(in_focus) and len(listed) == len(set(listed))
     assert len(groups) == len(authored) - 1                  # the entry wholly in focus leaves nothing to index
+    read_keys = {k for e in entries.values() for k in e.get("reads", [])}
+    focused_outputs = {k for cid in in_focus for k in entries[cid].get("outputs", [])}
     for group in groups:
         source = authored[group["description"]]
         # Live run of 2026-11-14: a group that carried its entry's skill name was read as "another skill's
@@ -89,10 +91,16 @@ def test_compact_plan_fits_inline_and_keeps_what_the_ai_needs(tmp_path):
         assert {"brief", "description", "capabilities", "absorbs"} <= set(group) <= {
             "brief", "description", "capabilities", "absorbs", "outputs", "reads"
         }
-        assert group.get("outputs", {}) == {c: entries[c]["outputs"] for c in group["capabilities"]
-                                            if entries[c].get("outputs")}
-        assert group.get("reads", {}) == {c: entries[c]["reads"] for c in group["capabilities"]
-                                          if entries[c].get("reads")}
+        assert group.get("outputs", {}) == {
+            c: used
+            for c in group["capabilities"]
+            if (used := [k for k in entries[c].get("outputs", []) if k in read_keys])
+        }
+        assert group.get("reads", {}) == {
+            c: matched
+            for c in group["capabilities"]
+            if (matched := [k for k in entries[c].get("reads", []) if k in focused_outputs])
+        }
         assert group["absorbs"] == source["absorbs"] and "pressroom-" not in json.dumps(group["capabilities"])
         assert group["capabilities"] == [cap for cap in source["capabilities"] if cap not in in_focus]
     index = json.loads(brief_all)["catalog"]
@@ -159,7 +167,7 @@ def test_skill_embeds_rules_uses_one_line_calls_and_preapproves_them_on_claude_c
             assert discouraged not in body, (host, discouraged)
         assert len(text.splitlines()) < 500 and len(text) < 20000
         if host == "claude-code":
-            line = next(l for l in front.splitlines() if l.startswith("allowed-tools:"))
+            line = next(ln for ln in front.splitlines() if ln.startswith("allowed-tools:"))
             assert "Bash(python ${CLAUDE_PLUGIN_ROOT}/skills/muro/muro.py *)" in line
             # Live run of 2026-11-14: the host quoted the launcher path and the unquoted rule denied the call.
             assert 'Bash(python "${CLAUDE_PLUGIN_ROOT}/skills/muro/muro.py" *)' in line
@@ -188,6 +196,5 @@ def test_index_without_entries_or_for_a_capability_no_entry_lists_stays_per_capa
     entries = [{"name": "pkg-ab", "description": "Use when a or b.", "capabilities": ["a", "b"]}]
     mixed = focused_catalog(catalog, {"a"}, entries)
     assert mixed[0]["id"] == "a" and mixed[-1] == line
-    assert mixed[1] == {"brief": True, "description": "Use when a or b.", "capabilities": ["b"],
-                        "outputs": {"b": ["o-b"]}}
+    assert mixed[1] == {"brief": True, "description": "Use when a or b.", "capabilities": ["b"]}
 

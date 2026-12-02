@@ -14,7 +14,7 @@ import re
 from typing import Any, NamedTuple
 
 from .adapters import _skill_description
-from .core import parse_router
+from .core import parse_router, validate_plugin_identity
 from .delivery import load_delivery, session_text, unregistered_active_hooks, validate_delivery
 from .entries import entry_description, load_entries, validate_entries
 from .factory import _fresh_workbench, prompts_dir
@@ -311,7 +311,12 @@ def _exposed_skills(plugin: dict[str, Any], capabilities: list, entries: list[di
 def trigger_material(project_root: Path) -> TriggerMaterial:
     """Build the exact outer-turn surface a host exposes before invoking any skill."""
     manifest = json.loads((project_root / "sources.json").read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("plugin"), dict):
+        raise ValueError("sources.json must be an object with a plugin object")
     plugin = manifest["plugin"]
+    plugin_errors = validate_plugin_identity(plugin)
+    if plugin_errors:
+        raise ValueError("Invalid plugin: " + "; ".join(plugin_errors))
     capabilities = parse_capabilities(project_root / "capabilities")
     entries_doc = load_entries(project_root)
     if entries_doc is not None:
@@ -365,6 +370,8 @@ def validate_trigger_cases(document: Any, known_skills: frozenset[str]) -> list[
         seen.add(identifier)
         if not isinstance(case["task"], str) or not case["task"].strip():
             errors.append(f"trigger case {identifier}: task must be nonempty")
+        if "why" in case and (not isinstance(case["why"], str) or not case["why"].strip()):
+            errors.append(f"trigger case {identifier}: why must be nonempty text")
         errors.extend(_validate_trigger_expect(case["expect"], known_skills, f"trigger case {identifier}"))
         if "alternatives" in case:
             alts = case["alternatives"]
@@ -404,18 +411,23 @@ def prepare_trigger_eval(project_root: Path, output_dir: Path, *, runs: int = 1)
     contexts = _trigger_contexts(cases, material.digest, blind=True)
     _fresh_workbench(output_dir, {"PROMPT.md", "contexts.json"})
     shape = (
-        '`{"runs": [{"<case id>": {"task": "...", "surface_digest": "...", "action": "invoke|abstain", '
-        '"skills": ["<skill name>"], "reason": "..."}}]}`'
-        if runs > 1 else
         '`{"decisions": {"<case id>": {"task": "...", "surface_digest": "...", "action": "invoke|abstain", '
         '"skills": ["<skill name>"], "reason": "..."}}}`'
     )
+    run_guidance = (
+        f"Run this prompt in {runs} SEPARATE, FRESH sessions with zero shared history between trials "
+        f"(never generate multiple runs inside one response — autoregressive self-conditioning invalidates variance). "
+        f"Save each independent run as `run-1.json` .. `run-{runs}.json` in one directory (each using {shape}) and pass "
+        "that directory to `muro eval score --trigger`, or assemble those separate outputs into `{\"runs\": [...]}`.\n"
+        if runs > 1 else
+        f"Write `decisions.json` in the shape {shape}, copying each case's `task` and `surface_digest` exactly.\n"
+    )
     prompt = (
         "# Trigger eval (Jump 1 — outer-turn activation)\n\n"
-        f"Decide independently for each request across {runs} run(s) whether the host should invoke one or more "
+        "Decide independently for each request whether the host should invoke one or more "
         "listed skills or abstain (handle directly without invoking any skill). You see only the host system prompt "
         "and skill descriptions — do not inspect internal capability bodies.\n"
-        f"Write `decisions.json` in the shape {shape}, copying each case's `task` and `surface_digest` exactly.\n\n"
+        f"{run_guidance}\n"
         + (f"## System prompt\n\n{material.system_prompt}\n\n" if material.system_prompt else "")
         + "## Exposed skills\n\n```json\n"
         + json.dumps(material.skills, ensure_ascii=False, indent=2)
@@ -425,7 +437,10 @@ def prepare_trigger_eval(project_root: Path, output_dir: Path, *, runs: int = 1)
     )
     (output_dir / "PROMPT.md").write_text(prompt, encoding="utf-8")
     (output_dir / "contexts.json").write_text(
-        json.dumps({"runs": runs, "surface_digest": material.digest, "cases": contexts}, ensure_ascii=False, indent=1),
+        json.dumps(
+            {"runs": runs, "independent_runs_required": runs > 1, "surface_digest": material.digest, "cases": contexts},
+            ensure_ascii=False, indent=1,
+        ),
         encoding="utf-8",
     )
     return output_dir
@@ -442,6 +457,23 @@ def _extract_trigger_runs(document: Any) -> list[dict]:
     if "decisions" in document and isinstance(document["decisions"], dict):
         return [document["decisions"]]
     raise ValueError("trigger decisions file must contain either runs (array of maps) or decisions (map)")
+
+
+def _load_trigger_runs(decisions_path: Path) -> list[dict]:
+    """Load either a single JSON file (`decisions` or `runs`) or a directory of independent `run-*.json` files."""
+    if decisions_path.is_dir():
+        def sort_key(path: Path) -> tuple[int, str]:
+            match = re.search(r"(\d+)", path.stem)
+            return (int(match.group(1)) if match else 0, path.name)
+
+        files = sorted(decisions_path.glob("run-*.json"), key=sort_key)
+        if not files:
+            raise ValueError(f"trigger decisions directory contains no run-*.json files: {decisions_path}")
+        runs: list[dict] = []
+        for path in files:
+            runs.extend(_extract_trigger_runs(json.loads(path.read_text(encoding="utf-8"))))
+        return runs
+    return _extract_trigger_runs(json.loads(decisions_path.read_text(encoding="utf-8")))
 
 
 def _validate_trigger_decision(decision: Any, context: dict[str, str], known_skills: frozenset[str]) -> tuple[str, list[str], str]:
@@ -474,10 +506,12 @@ def _score_trigger_case(
     decision_id: str,
     context: dict[str, str],
     known_skills: frozenset[str],
-) -> tuple[int, int, int, list[dict[str, Any]]]:
+    umbrella: str,
+) -> tuple[int, int, int, int, int, list[dict[str, Any]]]:
     expected_options = _expectations(case)
     is_in_scope = case["expect"]["action"] == "invoke"
-    pass_count = zero_load = over_trigger = 0
+    allows_umbrella = any(umbrella in cand["skills"] for cand in expected_options)
+    pass_count = zero_load = wrong_skill = umbrella_hijack = over_trigger = 0
     run_errors: list[dict[str, Any]] = []
     for run_index, run in enumerate(runs, 1):
         if decision_id not in run:
@@ -492,17 +526,20 @@ def _score_trigger_case(
             pass_count += 1
         else:
             zero_load += int(is_in_scope and action == "abstain")
+            is_wrong_skill = is_in_scope and action == "invoke"
+            wrong_skill += int(is_wrong_skill)
+            umbrella_hijack += int(is_wrong_skill and (not allows_umbrella) and (umbrella in skills))
             over_trigger += int((not is_in_scope) and action == "invoke")
             run_errors.append({"run": run_index, "got": {"action": action, "skills": skills}, "reason": reason})
-    return pass_count, zero_load, over_trigger, run_errors
+    return pass_count, zero_load, wrong_skill, umbrella_hijack, over_trigger, run_errors
 
 
 def score_trigger_eval(project_root: Path, decisions_path: Path) -> dict[str, Any]:
-    """Score single-run or multi-run Jump-1 trigger decisions, separating zero-load and over-triggering."""
+    """Score single-run or multi-run Jump-1 trigger decisions, separating zero-load, wrong-skill/hijack and over-triggering."""
     material, cases = _trigger_package(project_root)
     contexts = _trigger_contexts(cases, material.digest)
     blind_contexts = _trigger_contexts(cases, material.digest, blind=True)
-    runs = _extract_trigger_runs(json.loads(decisions_path.read_text(encoding="utf-8")))
+    runs = _load_trigger_runs(decisions_path)
     all_keys = {key for run in runs for key in run}
     if all_keys and all_keys <= set(blind_contexts):
         decision_ids = dict(zip(contexts, blind_contexts))
@@ -512,18 +549,22 @@ def score_trigger_eval(project_root: Path, decisions_path: Path) -> dict[str, An
         raise ValueError("decision IDs must use one known namespace: prepared opaque IDs or legacy authored IDs; mixed or unknown IDs are not allowed")
 
     failures, unstable_cases = [], []
-    in_scope_total = out_of_scope_total = in_scope_passed = out_of_scope_passed = zero_load_count = over_trigger_count = 0
+    in_scope_total = out_of_scope_total = in_scope_passed = out_of_scope_passed = 0
+    zero_load_count = wrong_skill_count = umbrella_hijack_count = over_trigger_count = 0
+    umbrella = material.plugin["command"]
     for case in cases:
         identifier, expect = case["id"], case["expect"]
         is_in_scope = expect["action"] == "invoke"
         in_scope_total += int(is_in_scope)
         out_of_scope_total += int(not is_in_scope)
-        pass_count, zero_load, over_trigger, run_errors = _score_trigger_case(
-            case, runs, decision_ids[identifier], contexts[identifier], material.skill_names,
+        pass_count, zero_load, wrong_skill, umbrella_hijack, over_trigger, run_errors = _score_trigger_case(
+            case, runs, decision_ids[identifier], contexts[identifier], material.skill_names, umbrella,
         )
         in_scope_passed += pass_count if is_in_scope else 0
         out_of_scope_passed += 0 if is_in_scope else pass_count
         zero_load_count += zero_load
+        wrong_skill_count += wrong_skill
+        umbrella_hijack_count += umbrella_hijack
         over_trigger_count += over_trigger
         if 0 < pass_count < len(runs):
             unstable_cases.append(identifier)
@@ -540,7 +581,10 @@ def score_trigger_eval(project_root: Path, decisions_path: Path) -> dict[str, An
         "surface_digest": material.digest,
         "in_scope_total": in_scope_total,
         "in_scope_trigger_rate": round(in_scope_passed / in_scope_denom, 4) if in_scope_denom else None,
+        "in_scope_any_trigger_rate": round((in_scope_denom - zero_load_count) / in_scope_denom, 4) if in_scope_denom else None,
         "zero_load_count": zero_load_count,
+        "wrong_skill_count": wrong_skill_count,
+        "umbrella_hijack_count": umbrella_hijack_count,
         "out_of_scope_total": out_of_scope_total,
         "out_of_scope_avoidance_rate": round(out_of_scope_passed / out_of_scope_denom, 4) if out_of_scope_denom else None,
         "over_trigger_count": over_trigger_count,

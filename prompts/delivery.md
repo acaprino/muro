@@ -169,8 +169,11 @@ you name, also when it comes up inside a larger task or as a later change. A
 section's rule for the size of its own work (the smallest change, the shortest
 reply) is not a rule for how much of a capability's work the result gets.
 Without that line the session text does the capability's work its own way, and
-the capability is never used. Record each such line with the collision it
-resolves, as for any coexistence line.
+the capability is never used. When the package may be installed alongside sibling
+packages on the same host, phrase broad-work boundaries cleanly (for example
+deferring to any active specialist skill for that domain) so permanent session
+text does not hijack another installed package's work either. Record each such
+line with the collision it resolves, as for any coexistence line.
 
 A source can contribute only permanent guidance. If the resulting package has
 valid always-on delivery and no procedures, write no capability and no discovery
@@ -178,6 +181,16 @@ entry: keep ROUTER.md's table header, omit entries.json, and author nonempty
 guide examples with no_match and empty selections. Do not invent a capability
 or skill just to carry the policy. The runtime still requires an AI decision
 before any procedural work and has no automatic fallback.
+
+## Turn-local reminder
+
+`plugin.turn_reminder` in `sources.json` is an opt-in boolean (default `false`)
+controlling whether subprocess hosts (Claude Code `UserPromptSubmit`, Antigravity
+`PreInvocation`) register a turn-local reminder hook generated from package
+metadata plus an active-map structural anchor. In-process hosts (Pi, OpenCode,
+Hermes) emit the same concise reminder natively without spawning a subprocess.
+Keep `plugin.turn_reminder` off by default unless multi-turn drift on subprocess
+hosts justifies the per-turn hook overhead; record the rationale when enabling it.
 
 ## Active hooks
 
@@ -369,7 +382,7 @@ Tools of a child that the package server leaves out get one `dropped` decision t
 
 A capability body keeps naming a tool as its source does, which is also its name
 in the package server. What changes on the host is the server it appears under,
-so a tool's id changes. Only Claude Code registers the package server for now;
+so a tool's id changes. Claude Code and Antigravity register the package server for now;
 every other host registers the absorbed servers as it does without one.
 
 ## The server review

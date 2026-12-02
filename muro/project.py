@@ -55,7 +55,7 @@ MISMATCH = "The plugin inside this project does not match the project: it was no
 MAX_FIELD = 200
 # What a package folder carries into a project file; anything else in the folder stays out.
 _PACKAGE_FILES = ("sources.json", "delivery.json", "ROUTER.md", "entries.json", "guide-examples.json",
-                  "eval-cases.json", "project.json", "records.json", "history.json", "CHANGELOG.md")
+                  "eval-cases.json", "trigger-eval-cases.json", "project.json", "records.json", "history.json", "CHANGELOG.md")
 _PACKAGE_FOLDERS = ("capabilities", "custom-instructions", "prompts")
 # The top level of a project file: the package's own files and folders, the copies of the inputs and the built
 # release. Nothing else is unpacked, whatever its name.

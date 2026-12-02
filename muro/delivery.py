@@ -59,7 +59,7 @@ _TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _FORWARDED_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")   # a forwarded tool keeps the child's name, whatever its spelling
 PACKAGE_SERVER_FILE = "package-server.json"   # the two sections the server reads at start, beside `muro.py`
 PACKAGE_SERVER_ACTION = "tools-server"
-PACKAGE_SERVER_HOSTS = ("claude-code",)   # registered there before its live run; the other hosts keep what they register today
+PACKAGE_SERVER_HOSTS = ("claude-code", "antigravity")   # hosts that register the package server in place of its children
 _CHOICE_KEYS = {"asked_on", "answer", "given_on"}
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _COMMIT = re.compile(r"[0-9a-fA-F]{7,}")
@@ -675,7 +675,7 @@ def _package_server_note(declaration: dict[str, Any], host: str, absorbed: bool)
     if host not in PACKAGE_SERVER_HOSTS:
         lead = "This host registers the absorbed servers as they are" if absorbed \
             else "This host registers no server of this package"
-        return (f"{lead}: the package server `{name}` is registered only on Claude Code for now; "
+        return (f"{lead}: the package server `{name}` is registered only on Claude Code and Antigravity for now; "
                 "this host is added after a live run on it.")
     children = ", ".join(f"`{child}`" for child in declaration["children"])
     served = (f"starts {children} itself, on the first call that needs it, and serves the tools this package declares"

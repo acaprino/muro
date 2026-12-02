@@ -462,7 +462,7 @@ def test_a_release_without_a_package_server_writes_no_such_file(portable_project
 # --- The installed plugin end to end, and what INSTALL.md says ------------------------------------------------
 
 SCRIPT = "<package_root>/scripts/demo/tool.py"   # packaged by `scripted_project`: it prints its arguments as JSON
-LIVE = "the package server `pack` is registered only on Claude Code for now; this host is added after a live run on it."
+LIVE = "the package server `pack` is registered only on Claude Code and Antigravity for now; this host is added after a live run on it."
 
 
 @pytest.fixture
@@ -509,6 +509,27 @@ def test_the_emitted_entry_serves_a_run_tool_from_a_root_with_spaces(scripted_pr
 def test_the_entry_starts_the_launcher_of_the_commands_skill_folder():
     entry = claude_code_mcp(packaged(), "crane")["mcpServers"]["pack"]
     assert entry["args"] == ["${CLAUDE_PLUGIN_ROOT}/skills/crane/muro.py", "tools-server"]
+
+
+def test_antigravity_adapter_registers_and_runs_package_server(scripted_project, tmp_path):
+    declare_packaged(scripted_project, children=[], tools=({**RUN, "run": ["python", SCRIPT, "{q}"]},))
+    release = build(scripted_project, tmp_path)
+    root = tmp_path / "agy root è"
+    shutil.copytree(release / "adapters/antigravity", root)
+    entry = json.loads((root / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]["pack"]
+    assert entry["args"] == ["${PLUGIN_ROOT}/skills/muro/muro.py", "tools-server"]
+
+    def expand(text):
+        return text.replace("${PLUGIN_ROOT}", str(root))
+
+    env = {**os.environ, **{name: expand(value) for name, value in entry["env"].items()}}
+    host = Host([sys.executable, *map(expand, entry["args"])], tmp_path, env)
+    try:
+        assert host.ask("initialize", {"capabilities": {}})["result"]["serverInfo"]["name"] == "pack"
+        assert [t["name"] for t in host.ask("tools/list")["result"]["tools"]] == ["lookup"]
+        assert host.call("lookup", {"q": "hello"}) == tool_result('["hello"]')
+    finally:
+        host.close()
 
 
 def test_install_notes_say_where_the_package_server_is_registered(portable_project, tmp_path):
