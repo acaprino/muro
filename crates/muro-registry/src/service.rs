@@ -1,4 +1,4 @@
-use crate::{ai, instructions, native, projects, sources, storage::*, sync_status};
+use crate::{ai, holds, instructions, native, projects, sources, storage::*, sync_status};
 use anyhow::{Context, Result, bail, ensure};
 use fs2::FileExt;
 use serde_json::{Value, json};
@@ -1499,6 +1499,8 @@ fn plan(
     let targets = planned_targets(reg, only_target)?;
     let instruction_bindings = instructions::bindings(root, reg)?;
     let invs = scan_inventories(root, &targets, receipts)?;
+    // A record that cannot be read holds nothing back: the plan tries again.
+    let held = holds::read(root).unwrap_or_default();
     let currency = projects::Currency::new(reg);
     let mut ops: Vec<Value> = vec![];
     let mut blockers = vec![];
@@ -1618,6 +1620,21 @@ fn plan(
             }
         }
         ops.retain(|op| op["target_id"] != tid || !op["plugin_id"].as_str().is_some_and(|id| blocked_plugins.contains(id)));
+        // A plugin that a running session of the harness had in use at the last try waits for that
+        // session instead of being tried again (`holds`); the rest of the plan goes on.
+        for (pid, reason) in holds::live(&held, tid) {
+            if !ops.iter().any(|op| op["target_id"] == tid && op["plugin_id"] == pid.as_str()) {
+                continue;
+            }
+            let name = reg["plugins"].as_array().into_iter().flatten()
+                .find(|p| p["id"] == pid.as_str())
+                .map_or_else(|| pid.clone(), |p| text(&p["name"]));
+            if selected_plugin.is_none_or(|selected| selected == pid) {
+                blockers.push(format!("{} / {name}: {reason}", text(&target["name"])));
+            }
+            blocked.push(json!({"target_id":tid,"plugin_id":pid,"reason":reason}));
+            ops.retain(|op| op["target_id"] != tid || op["plugin_id"] != pid.as_str());
+        }
         if selected_plugin.is_some() {
             let empty_removed = BTreeSet::new();
             record_target_overlaps(target, tid, h, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &empty_removed, &mut warnings, &mut overlaps);
@@ -2090,6 +2107,16 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             Ok(())
         })();
         if let Err(e) = result {
+            // A plugin a running session has in use: the error says why, what stays as it was and what
+            // to do, and the next plan holds it back while that session runs (`holds`).
+            let e = match e.downcast_ref::<native::InUse>() {
+                Some(busy) => {
+                    // A hold that cannot be written leaves the next plan trying again; the message stands.
+                    let _ = holds::record(root, op, busy);
+                    anyhow::anyhow!(busy.message(executed.len() - done.len() - 1))
+                }
+                None => e,
+            };
             write(
                 &journal,
                 &json!({"plan_id":pid,"status":"failed","completed":done,"error":format!("{e:#}")}),
@@ -2098,6 +2125,8 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             return Err(e);
         }
         done.push(op.clone());
+        // A hold left behind only waits for sessions that end; it never fails an operation that went through.
+        let _ = holds::release(root, op);
         write(
             &journal,
             &json!({"plan_id":pid,"status":"running","completed":done}),

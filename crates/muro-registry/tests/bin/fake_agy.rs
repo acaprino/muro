@@ -10,6 +10,13 @@
 //! refused with exit code 1; and an `import_manifest.json` that is not JSON makes the list fail. The names
 //! turned off are the lines of `config/disabled.txt`.
 //!
+//! Installing over an installed plugin first moves the installed copy aside, as agy does, and a refusal
+//! of Windows is said in agy's words (seen on 2026-12-02): "failed to copy plugin: moving the installed
+//! plugin <folder> aside: rename <folder> <plugins>/.install-<n>/previous: <reason>". `--hub` stands for a
+//! session that Antigravity IDE starts (`agy --hub ... --add-dir=<project>`): it writes the file of
+//! `--ready=<file>` and waits, 60 seconds at most, in the folder it was started in, as the MCP server of an
+//! installed plugin did that day.
+//!
 //! One difference: agy names a plugin by its folder (a hand-made folder lists under the folder's name, agy
 //! 1.5.20), while this stand-in lists the manifest's name, so that a name that is no folder name can be tried.
 //! The two agree for every plugin agy installs itself.
@@ -23,6 +30,14 @@ use std::{
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if args.first() == Some(&"--hub") {
+        // Its folder is held from its start: `--ready=<file>` tells the test it runs.
+        if let Some(ready) = args.iter().find_map(|a| a.strip_prefix("--ready=")) {
+            fs::write(ready, "").expect("ready file");
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return;
+    }
     let home = PathBuf::from(env::var_os("USERPROFILE").expect("USERPROFILE"));
     assert_eq!(env::var_os("HOME"), Some(home.clone().into_os_string()), "Muro sets both variables");
     let config = home.join(".gemini").join("config");
@@ -71,8 +86,24 @@ fn main() {
             let manifest: Value = serde_json::from_slice(&text).expect("plugin.json");
             let Some(name) = manifest["name"].as_str() else { fail("plugin.json missing name") };
             let target = plugins.join(name);
-            let _ = fs::remove_dir_all(&target);
+            if !target.exists() {
+                copy(source, &target);
+                return;
+            }
+            let staging = plugins.join(format!(".install-{}", std::process::id()));
+            fs::create_dir_all(&staging).expect("staging folder");
+            let previous = staging.join("previous");
+            if let Err(error) = fs::rename(&target, &previous) {
+                let _ = fs::remove_dir_all(&staging);
+                fail(&format!(
+                    "failed to copy plugin: moving the installed plugin {} aside: rename {} {}: {error}",
+                    target.display(),
+                    target.display(),
+                    previous.display()
+                ));
+            }
             copy(source, &target);
+            let _ = fs::remove_dir_all(&staging);
         }
         ["plugin", "uninstall", name] => {
             let _ = fs::remove_dir_all(plugins.join(name));
