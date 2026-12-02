@@ -174,8 +174,8 @@ export function ExamplesPanel({ data, onChosen }: ExamplesPanelProps) {
                   key={i}
                   current={sim.example === i}
                   onClick={() => choose(i)}
-                  title={<span title={e.title}>{e.title}</span>}
-                  description={asked ? <span title={asked}>{asked}</span> : undefined}
+                  title={e.title}
+                  description={asked || undefined}
                   facts={[
                     ...(intents.length ? [{ text: <Text truncate title={`Intent ${intents.join(' → ')}`}>Intent <Text mono>{intents.join(' → ')}</Text></Text> }] : []),
                     ...(outs.length ? [{ text: <Text truncate title={`Output ${outs.join(', ')}`}>Output {outs.join(', ')}</Text> }] : []),

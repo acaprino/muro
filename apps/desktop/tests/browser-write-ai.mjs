@@ -290,7 +290,7 @@ await test('Records: while a run changes the project the panel offers no edit, A
   const names = ['Add record…', 'Edit the record of 2026-11-10 about design-taste', 'Delete the record of 2026-11-10 about design-taste', 'Edit the record of 2026-11-12 about office-docs', 'Delete the record of 2026-11-12 about office-docs'];
   for (const name of names) {
     assert.equal(await button(page, name).isDisabled(), true, `${name} waits for the run`);
-    assert.equal(await button(page, name).locator('xpath=..').getAttribute('title'), reason, `${name} says why`);
+    assert.equal(await button(page, name).getAttribute('title'), reason, `${name} says why`);
   }
   await page.getByRole('status').filter({ hasText: reason }).first().waitFor();
   await finish(page);

@@ -105,6 +105,160 @@ const REFUSED: &str = "Harness command failed: ";
 fn refused(error: &anyhow::Error) -> bool {
     error.to_string().starts_with(REFUSED)
 }
+/// A harness program running beside Muro: its process id and the project folders it was started on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub pid: u32,
+    pub projects: Vec<String>,
+}
+/// agy refused to replace an installed plugin because Windows had its folder in use: agy moves the
+/// installed copy aside before it copies the new one. `sessions` are the agy processes running at that
+/// moment. On 2026-12-02 the holders were the MCP servers that two Antigravity IDE sessions had started
+/// with the plugin's folder as their working folder; the plugin stayed as it was.
+#[derive(Debug)]
+pub struct InUse {
+    pub plugin: String,
+    /// The name Windows lists the harness's processes under (`agy.exe`).
+    pub image: String,
+    pub sessions: Vec<Session>,
+}
+impl InUse {
+    /// What happened, what stays as it was and what to do. `others` counts the changes of the same
+    /// apply that did not run because this one stopped it: the next plan holds this plugin back
+    /// (`holds`) and lets them through, but only while a session is there to wait for.
+    pub fn message(&self, others: usize) -> String {
+        let plugin = &self.plugin;
+        if self.sessions.is_empty() {
+            return format!(
+                "Windows did not let agy replace {plugin}: a program is using its folder. {plugin} stays as it was. Close that program, then apply again."
+            );
+        }
+        let said = format!(
+            "Windows did not let agy replace {plugin}: its folder is in use, and {}. {plugin} stays as it was.",
+            sessions_phrase(&self.sessions, false)
+        );
+        match others {
+            0 => format!("{said} Close Antigravity, then apply again."),
+            1 => format!(
+                "{said} Close Antigravity to update it. 1 other change was not applied: apply again now, and {plugin} waits until those sessions are closed."
+            ),
+            n => format!(
+                "{said} Close Antigravity to update it. {n} other changes were not applied: apply again now, and {plugin} waits until those sessions are closed."
+            ),
+        }
+    }
+}
+impl std::fmt::Display for InUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message(0))
+    }
+}
+impl std::error::Error for InUse {}
+/// Why a plan holds `plugin` back: the sessions that had it in use at the last try are still running.
+pub fn held(plugin: &str, sessions: &[Session]) -> String {
+    format!(
+        "Windows did not let agy replace {plugin} at the last try: its folder was in use, and {}. Close Antigravity, then apply again.",
+        sessions_phrase(sessions, true)
+    )
+}
+/// "1 Antigravity session is open (alpha)", "2 Antigravity sessions are still open (alpha, beta)".
+fn sessions_phrase(sessions: &[Session], still: bool) -> String {
+    let (noun, verb) = if sessions.len() == 1 { ("session", "is") } else { ("sessions", "are") };
+    let still = if still { " still" } else { "" };
+    let mut projects: Vec<&str> = vec![];
+    for project in sessions.iter().flat_map(|s| &s.projects) {
+        if !projects.contains(&project.as_str()) {
+            projects.push(project);
+        }
+    }
+    let named = if projects.is_empty() { String::new() } else { format!(" ({})", projects.join(", ")) };
+    format!("{} Antigravity {noun} {verb}{still} open{named}", sessions.len())
+}
+/// Whether agy failed because it could not move the installed copy aside: agy's own words, which Windows
+/// does not translate, unlike the reason it appends (seen on 2026-12-02).
+fn moved_aside_refused(error: &anyhow::Error) -> bool {
+    let said = format!("{error:#}");
+    refused(error) && said.contains("moving the installed plugin") && said.contains(" aside")
+}
+/// The file name Windows lists a harness's processes under: the executable's own, with `.exe` when it
+/// names none. None for a name that is not a plain file name.
+fn image_name(executable: &str) -> Option<String> {
+    let name = Path::new(executable).file_name()?.to_str()?;
+    let name = if Path::new(name).extension().is_some() { name.to_owned() } else { format!("{name}.exe") };
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .then_some(name)
+}
+/// The folders a command line names with `--add-dir=`, as Antigravity IDE starts its agy sessions, each
+/// by its last name.
+// shortcut: a folder whose path holds " --" is cut there, enough for the folders Antigravity IDE passes;
+// read the process's own arguments if one ever is.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn projects(command_line: &str) -> Vec<String> {
+    command_line
+        .split("--add-dir=")
+        .skip(1)
+        .filter_map(|rest| {
+            let path = rest.split(" --").next()?.trim().trim_matches('"');
+            let name = path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next()?;
+            (!name.is_empty()).then(|| name.to_owned())
+        })
+        .collect()
+}
+/// The processes of `image` running now, with the projects each was started on. Asked of Windows once,
+/// when agy refuses; one that cannot be asked gives the running ids alone.
+#[cfg(windows)]
+pub fn sessions(image: &str) -> Vec<Session> {
+    let script = format!(
+        "try {{ [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) }} catch {{}}; ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process -Filter \"Name='{image}'\" | Select-Object ProcessId,CommandLine)"
+    );
+    let args = ["-NoProfile", "-NonInteractive", "-Command", script.as_str()].map(String::from);
+    let listed = command("powershell", &args, &[], None)
+        .ok()
+        .and_then(|out| serde_json::from_str::<Value>(out.trim()).ok());
+    match listed.as_ref().and_then(Value::as_array) {
+        Some(listed) => listed
+            .iter()
+            .filter_map(|p| {
+                let pid = u32::try_from(p["ProcessId"].as_u64()?).ok()?;
+                Some(Session { pid, projects: projects(p["CommandLine"].as_str().unwrap_or("")) })
+            })
+            .collect(),
+        None => running(image).into_iter().map(|pid| Session { pid, projects: vec![] }).collect(),
+    }
+}
+#[cfg(not(windows))]
+pub fn sessions(_image: &str) -> Vec<Session> {
+    vec![]
+}
+/// The ids of the processes of `image` running now, from `tasklist`, which is quick: every plan with a
+/// hold asks it. Its text is read leniently, since Windows writes it in the console's code page.
+#[cfg(windows)]
+pub fn running(image: &str) -> std::collections::BTreeSet<u32> {
+    use std::os::windows::process::CommandExt;
+    let filter = format!("IMAGENAME eq {image}");
+    let Ok(out) = Command::new("tasklist")
+        .args(["/FO", "CSV", "/NH", "/FI", filter.as_str()])
+        .stdin(Stdio::null())
+        .creation_flags(0x08000000)
+        .output()
+    else {
+        return Default::default();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split("\",\"");
+            let name = fields.next()?.trim_start_matches('"');
+            let pid = fields.next()?;
+            if name.eq_ignore_ascii_case(image) { pid.parse().ok() } else { None }
+        })
+        .collect()
+}
+#[cfg(not(windows))]
+pub fn running(_image: &str) -> std::collections::BTreeSet<u32> {
+    Default::default()
+}
 fn native_arg(value: &str) -> String {
     if let Some(rest) = value.strip_prefix("\\\\?\\UNC\\") {
         return format!("\\\\{rest}");
@@ -764,7 +918,15 @@ pub fn install(
     } else if h == "antigravity" {
         // agy copies the folder itself and replaces a plugin of the same name without a word (agy 1.5.19): the
         // plan never asks it to over a copy that is not Muro's.
-        run(target, &["plugin".into(), "install".into(), artifact.to_string_lossy().into_owned()])?;
+        let installed = run(target, &["plugin".into(), "install".into(), artifact.to_string_lossy().into_owned()]);
+        if let Err(error) = installed {
+            if !moved_aside_refused(&error) {
+                return Err(error);
+            }
+            let image = image_name(str_field(target, "executable")?).unwrap_or_default();
+            let open = if image.is_empty() { vec![] } else { sessions(&image) };
+            return Err(InUse { plugin: name.to_owned(), image, sessions: open }.into());
+        }
         // The replaced name goes, unless it is the same folder as the new one. As in `install_commands`, a failed
         // removal does not fail the install.
         if let Some(old) = previous.filter(|old| id_key(h, old) != id_key(h, &id)) {
@@ -1414,6 +1576,61 @@ enabled = true
         let tables = json!({"plugins":{"b@lost":{},"a@lost":{"enabled":false},"c@kept":{},"nomarket":{}}});
         assert_eq!(codex_plugins_of(&tables, "lost"), ["a@lost", "b@lost"]);
         assert_eq!(codex_plugins_of(&json!({}), "lost"), Vec::<String>::new());
+    }
+    fn session(pid: u32, projects: &[&str]) -> Session {
+        Session { pid, projects: projects.iter().map(|p| (*p).to_owned()).collect() }
+    }
+    #[test]
+    fn a_plugin_in_use_says_why_what_stays_and_what_to_do() {
+        let open = vec![session(17836, &["alpha"]), session(17928, &["beta"])];
+        let busy = InUse { plugin: "gallery".into(), image: "agy.exe".into(), sessions: open.clone() };
+        let said = "Windows did not let agy replace gallery: its folder is in use, and 2 Antigravity sessions are open (alpha, beta). gallery stays as it was.";
+        assert_eq!(busy.message(0), format!("{said} Close Antigravity, then apply again."));
+        assert_eq!(busy.to_string(), busy.message(0));
+        assert_eq!(
+            busy.message(1),
+            format!("{said} Close Antigravity to update it. 1 other change was not applied: apply again now, and gallery waits until those sessions are closed.")
+        );
+        assert_eq!(
+            busy.message(10),
+            format!("{said} Close Antigravity to update it. 10 other changes were not applied: apply again now, and gallery waits until those sessions are closed.")
+        );
+        // With no session to wait for, nothing promises that the others go through on their own.
+        let unknown = InUse { plugin: "gallery".into(), image: "agy.exe".into(), sessions: vec![] };
+        let alone = "Windows did not let agy replace gallery: a program is using its folder. gallery stays as it was. Close that program, then apply again.";
+        assert_eq!((unknown.message(0), unknown.message(3)), (alone.to_owned(), alone.to_owned()));
+        assert_eq!(
+            held("gallery", &open),
+            "Windows did not let agy replace gallery at the last try: its folder was in use, and 2 Antigravity sessions are still open (alpha, beta). Close Antigravity, then apply again."
+        );
+        // One session, a project named twice, a session started on none.
+        assert_eq!(sessions_phrase(&[session(1, &[])], false), "1 Antigravity session is open");
+        assert_eq!(
+            sessions_phrase(&[session(1, &["a"]), session(2, &["a", "b"])], true),
+            "2 Antigravity sessions are still open (a, b)"
+        );
+    }
+    #[test]
+    fn only_agys_own_words_about_moving_the_copy_aside_mean_in_use() {
+        let refusal = format!(
+            "{REFUSED}Error: failed to copy plugin: moving the installed plugin C:\\Users\\a\\.gemini\\config\\plugins\\gallery aside: rename C:/Users/a/.gemini/config/plugins/gallery C:/Users/a/.gemini/config/plugins/.install-2216294680/previous: Impossibile accedere al file."
+        );
+        assert!(moved_aside_refused(&anyhow::anyhow!(refusal)));
+        assert!(!moved_aside_refused(&anyhow::anyhow!("{REFUSED}Error: install target must be a directory: x")));
+        // The same words that agy did not say, after it ran and failed, are no refusal of agy.
+        assert!(!moved_aside_refused(&anyhow::anyhow!("moving the installed plugin x aside: rename x y")));
+    }
+    #[test]
+    fn a_session_is_named_by_the_projects_it_was_started_on() {
+        let hub = r"C:\Users\a\.gemini\bin\agy.exe --hub --hub-port=49302 --app_data_dir=antigravity --add-dir=d:\Projects\alpha";
+        assert_eq!(projects(hub), ["alpha"]);
+        assert_eq!(projects(r#"agy.exe "--add-dir=C:\My Projects\x y\" --add-dir=/srv/two/"#), ["x y", "two"]);
+        assert_eq!(projects("agy.exe --hub"), Vec::<String>::new());
+        assert_eq!(image_name("agy").as_deref(), Some("agy.exe"));
+        assert_eq!(image_name("/home/a/.gemini/bin/agy.exe").as_deref(), Some("agy.exe"));
+        assert_eq!(image_name("fake-agy.exe").as_deref(), Some("fake-agy.exe"));
+        assert_eq!(image_name("a b"), None);
+        assert_eq!(image_name("x'y.exe"), None);
     }
     #[test]
     fn only_a_command_the_harness_ran_and_failed_is_a_refusal() {

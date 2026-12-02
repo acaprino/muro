@@ -4,7 +4,7 @@ import { Dialog, Disclosure, FormField, Note } from '@acaprino/sigrid/components
 import type { Distribution, Plan, Plugin, ResolvedProject, Snapshot, Target, Transport } from '../../types.ts';
 import { engineOf, harnessNames, modelLine, versionOf } from '../../model.ts';
 import type { Engine } from '../../model.ts';
-import { useNotify } from '@acaprino/imago';
+import { focusContent, useNotify } from '@acaprino/imago';
 import { useRegistry } from '../../state/registry.tsx';
 import { message, plural, unknownTo } from '../../words.ts';
 import { NotSaved } from '../project/write/DetailsDialog.tsx';
@@ -545,9 +545,7 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
     footer = (
       <React.Fragment key="adapt">
         <Button variant="outline" disabled={working !== null} onClick={back}>Cancel</Button>
-        <span title={stop ?? undefined}>
-          <Button type="submit" form={adaptId} disabled={stop !== null} title={stop ?? undefined} loading={working === 'adapt'} loadingText="Starting…">Start</Button>
-        </span>
+        <Button type="submit" form={adaptId} disabled={stop !== null} disabledReason={stop ?? undefined} loading={working === 'adapt'} loadingText="Starting…">Start</Button>
       </React.Fragment>
     );
   } else if (ui.view === 'remove') {
@@ -626,7 +624,7 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
         // The row the drawer came from is gone with the plugin (removed here or somewhere else): the page takes the focus. Otherwise `restoreFocusTo` gives it back to the row.
         if (after.current === 'removed' || !restoreFocusTo.current?.isConnected) {
           event.preventDefault();
-          document.querySelector<HTMLElement>('[data-slot="app-shell-content"]')?.focus();
+          focusContent();
         }
       }}
       title={title}

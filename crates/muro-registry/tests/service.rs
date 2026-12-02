@@ -2486,6 +2486,87 @@ fn antigravity_installs_updates_and_uninstalls_through_agy() {
     assert_eq!(snapshot(&root)["inventory"][0]["plugins"], json!([]));
 }
 
+/// A stand-in Antigravity session (`fake-agy --hub`), ended with the test even when an assertion fails.
+#[cfg(windows)]
+struct Hub(std::process::Child);
+#[cfg(windows)]
+impl Drop for Hub {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+// On 2026-12-02 two Antigravity IDE sessions ran a plugin's MCP server in the plugin's folder, and Windows
+// refused agy the move of that folder: Muro said only agy's words, and its automatic sync tried again on
+// every change. Here a session stands in the installed folder, as that server did.
+#[cfg(windows)]
+#[test]
+fn antigravity_says_which_sessions_hold_a_plugin_and_waits_for_them() {
+    let (temp, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    apply_planned(&root, &["install"]);
+    let installed = config.join("plugins").join("demo");
+    let version = || {
+        serde_json::from_str::<Value>(&fs::read_to_string(installed.join("plugin.json")).unwrap()).unwrap()["version"].clone()
+    };
+    adapter_at(&adapter, "demo", "1.1.0");
+    antigravity_plugin(&root, &adapter, "1.1.0");
+    let project = temp.path().join("demo-project");
+    fs::create_dir_all(&project).unwrap();
+    let ready = project.join("ready");
+    let hub = Hub(
+        std::process::Command::new(env!("CARGO_BIN_EXE_fake-agy"))
+            .args(["--hub".to_owned(), format!("--add-dir={}", project.display()), format!("--ready={}", ready.display())])
+            .current_dir(&installed)
+            .spawn()
+            .unwrap(),
+    );
+    // A running process holds its working folder from its start; the ready file says it runs.
+    let started = std::time::Instant::now();
+    while !ready.exists() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "the stand-in session did not start");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    // The refusal says why, what stays as it was and what to do.
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&plan), ["update"], "{plan}");
+    let error = request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap_err().to_string();
+    for said in [
+        "Windows did not let agy replace demo: its folder is in use, and ",
+        "Antigravity session",
+        "demo-project",
+        "demo stays as it was. Close Antigravity",
+    ] {
+        assert!(error.contains(said), "{said}: {error}");
+    }
+    assert!(!error.contains("Harness command failed"), "{error}");
+    assert_eq!(version(), "1.0.0");
+    let holds = fs::read_to_string(root.join("holds.json")).unwrap();
+    assert!(holds.contains(&hub.0.id().to_string()), "{holds}");
+
+    // While that session runs, the plan holds the plugin back and says why instead of trying again.
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "{plan}");
+    let blocker = plan["blockers"][0].as_str().unwrap_or_default();
+    assert!(
+        blocker.starts_with("Antigravity CLI / Demo: Windows did not let agy replace demo at the last try: its folder was in use, and ")
+            && blocker.contains("demo-project")
+            && blocker.contains("still open"),
+        "{plan}"
+    );
+    assert_eq!((&plan["blocked"][0]["target_id"], &plan["blocked"][0]["plugin_id"]), (&json!("agy"), &json!("demo")), "{plan}");
+
+    // Once the session ends, the update goes through and the hold is forgotten.
+    drop(hub);
+    apply_planned(&root, &["update"]);
+    assert_eq!(version(), "1.1.0");
+    let holds: Value = serde_json::from_str(&fs::read_to_string(root.join("holds.json")).unwrap()).unwrap();
+    assert_eq!(holds, json!({}));
+}
+
 // agy replaces a plugin of the same name without a word (agy 1.5.19), so Muro must not ask it to.
 #[test]
 fn antigravity_never_replaces_a_copy_that_is_not_muros() {

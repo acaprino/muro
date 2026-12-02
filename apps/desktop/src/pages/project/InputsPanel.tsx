@@ -47,8 +47,8 @@ export function InputsPanel({ data, onChosen, onPin, onInstructions, onSystemPro
                   <ItemRow
                     current={selected?.kind === 'input' && selected.id === input.id}
                     onClick={() => choose(input.id)}
-                    title={<span title={input.id}>{input.id}</span>}
-                    description={<span title={source}>{source}</span>}
+                    title={input.id}
+                    description={source}
                     facts={[
                       { text: <Text pre>{`${pin.title} · ${pin.line} · ${input.license || 'No license named'}`}</Text> },
                       { text: <Text pre>{parts.length ? `Became ${parts.join(' · ')}` : 'Not harmonized yet'}</Text> },
