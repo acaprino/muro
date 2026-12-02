@@ -1,0 +1,64 @@
+name: Lockfile
+
+# Temporary. Sigrid v1.0.0 was released again under the same version on 2026-12-01 (17:53 UTC), so the integrity that
+# package-lock.json records for its tarball no longer matches what GitHub serves and `npm ci` fails on a cold cache (the
+# release run of 2026-12-02). This workflow reads the published tarball again, writes the lockfile and uploads it as the
+# artifact `package-lock`: no repository write, no script of any dependency runs. The result is taken with
+# `gh run download` and committed in place of the old lockfile, and this file is deleted in that commit (AGENTS.md,
+# "Desktop UI ownership").
+on:
+  push:
+    branches: [develop]
+    paths: [".github/workflows/lockfile.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    env:
+      SIGRID_URL: https://github.com/acaprino/sigrid/releases/download/v1.0.0/acaprino-sigrid-1.0.0.tgz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: The published tarball
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/sigrid.tgz" "$SIGRID_URL"
+          echo "sha256 $(sha256sum "$RUNNER_TEMP/sigrid.tgz" | cut -d' ' -f1)"
+          echo "sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/sigrid.tgz" | openssl base64 -A)" > "$RUNNER_TEMP/published.txt"
+          echo "sha512 $(cat "$RUNNER_TEMP/published.txt")"
+      - name: Forget the entry of Sigrid, so npm resolves it again
+        run: |
+          node -e "
+          const fs = require('fs');
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          delete lock.packages['node_modules/@acaprino/sigrid'];
+          fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
+          "
+      - name: Write the lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Check it against the tarball
+        run: |
+          node -e "
+          const fs = require('fs');
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const entry = lock.packages['node_modules/@acaprino/sigrid'];
+          const published = fs.readFileSync(process.env.RUNNER_TEMP + '/published.txt', 'utf8').trim();
+          console.log('lockfile ', entry && entry.integrity);
+          console.log('published', published);
+          if (!entry || entry.integrity !== published) { console.error('the lockfile does not record the published tarball'); process.exit(1); }
+          "
+          echo '--- package.json, changed by this run (must be empty)'
+          git diff --stat -- package.json
+          echo '--- package-lock.json, changed by this run'
+          git diff --stat -- package-lock.json
+          git diff -- package-lock.json | head -150
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-lock
+          path: package-lock.json
+          if-no-files-found: error
