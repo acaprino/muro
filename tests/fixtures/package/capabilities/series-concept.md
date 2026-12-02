@@ -24,7 +24,11 @@ Plans a series as one premise and a list of episodes, and tries the frame on one
 
 ## Output handoff
 
-Return every required output key as a JSON string. For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
+Return every required output key as a JSON string:
+- `series_concept`: `{"premise": "<two-sentence frame>", "episodes": [{"title": "<episode>", "adds": "<distinct contribution>"}]}`
+- `series_sample`: `{"opening": "<sample opening>", "user_review": "<accepted | revised: summary>"}`
+
+For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
 
 ## Checks
 

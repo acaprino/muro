@@ -31,12 +31,44 @@ keyword checker, scoring script or fixed checklist to perform it for you.
 - **Harmonization records.** Merges, alternatives, handoffs and conflicts still
   describe the capabilities as they stand; a graph edge whose reason is gone is
   a finding. Role labels and manifest order still confer no authority.
+- **Merged capabilities and explicit steps.** Every merged capability routes
+  differing sub-cases or source methods through explicit `when <condition> →
+  <source/section>` branches rather than flattened or averaged prose, preserves
+  the checks of every merged constituent, and states intermediate transitions
+  explicitly without implicit glue steps between referenced source sections. A
+  flattened merge or unstated glue step is a finding.
 - **Relations.** The study of how the sources stand to each other is on record:
   every capability's `## Sources` has its `- Relations:` lines, and every pair of
   sources was judged. A recorded link still has something behind it in both
   bodies. A source whose capabilities nothing else uses or meets is a finding:
   say what it could supply to the others, in which order, and what would have to
   change.
+- **Contrastive boundaries and uniform discovery.** Every intent and every
+  `entries.json` description states what its body supports, how its outcome
+  differs from its closest confusable neighbor in the catalog (when one exists),
+  and what related work it excludes; discovery entries follow one uniform
+  `"Use when … Not for …"` pattern without mixing styles, and `eval-cases.json`
+  covers close near-miss pairs between confusable neighbors. A missing contrast
+  or mixed entry style is a finding.
+- **Anti-black-hole and trigger alignment.** No discovery entry in `entries.json`
+  and no umbrella `plugin.description` uses vague catch-all phrasing ("general
+  helper", "anything related to …") that creates a black-hole skill absorbing
+  unrelated requests; descriptions anchor to concrete user goals and deliverables
+  rather than internal procedure jargon (Task–Skill Misalignment), the total
+  number of discovery entries stays parsimonious rather than inflating a host's
+  skill surface unnecessarily (flag a single package approaching or exceeding ~15
+  exposed skills), any opt-in `plugin.turn_reminder: true` carries a clear
+  rationale, and when `trigger-eval-cases.json` exists it tests both in-scope
+  skill invocation and topical-overlap out-of-scope abstention. An overly
+  abstract catch-all description, an unnecessary entry sprawl or an
+  abstention-free trigger suite is a finding.
+- **Body-to-metadata fidelity and output shapes.** Every distinct user-visible
+  operation, input kind or artifact handled in a capability's body,
+  `check_conditions` or referenced original appears in its `intents` and parent
+  `entries.json` description while keeping each intent description compact (1–2
+  sentences, no bloated filler), and `## Output handoff` states the minimal JSON
+  shape or fields of every declared output key. A hidden body operation, a
+  bloated description or a shapeless output handoff is a finding.
 - **Session text against capabilities.** A section of the always-on text that
   governs a kind of work a capability also does inside it (an interface built in
   code, an explanation given in a reply) has its marked boundary line naming the

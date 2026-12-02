@@ -22,21 +22,66 @@ def _servers_js(servers: list[dict], package_url: str) -> str:
             % (json.dumps(package_url), json.dumps(list(servers), ensure_ascii=True, indent=2)))
 
 
-def write_pi_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[dict] = ()) -> None:
-    """Expose the skills and, when declared, one structured Pi system-prompt section and the MCP servers."""
+_ANCHOR_JS = '''const _MAP_ID_RE = /^[0-9a-f]{32}$/;
+const _STEP_REF_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:#[1-9][0-9]*)?$/;
+
+function activeAnchor(slug, name) {
+  try {
+    const raw = readFileSync(path.join(process.cwd(), "." + slug, "state.json"), "utf8");
+    const state = JSON.parse(raw);
+    if (!state || typeof state !== "object" || state.schema_version !== 2 || state.map_status !== "active"
+        || typeof state.map_id !== "string" || !_MAP_ID_RE.test(state.map_id)
+        || !Array.isArray(state.plan) || state.plan.length === 0 || state.plan.length > 25
+        || !state.plan.every((s) => typeof s === "string" && _STEP_REF_RE.test(s))) {
+      return "";
+    }
+    const outputs = state.outputs === undefined ? {} : state.outputs;
+    if (!outputs || typeof outputs !== "object" || Array.isArray(outputs)) {
+      return "";
+    }
+    const count = Object.keys(outputs).length;
+    return `Active ${name} map ${state.map_id}: plan ${state.plan.join(", ")} (${count} outputs recorded). Run resume or amend before changing plan.`;
+  } catch {
+    return "";
+  }
+}
+'''
+
+
+def write_pi_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[dict] = (), *,
+                     reminder: str = "") -> None:
+    """Expose the skills and, when declared, one structured Pi system-prompt section, turn reminder and MCP servers."""
     manifest = {"name": plugin["slug"], "version": plugin["version"], "type": "module",
                 "pi": {"skills": ["./skills"], "extensions": []}}
-    if has_policy:
+    if reminder:
+        (root / "reminder.md").write_text(reminder, encoding="utf-8", newline="")
+    if has_policy or reminder:
         manifest["pi"]["extensions"] = ["./extensions/policy.js"]
         (root / "extensions").mkdir(exist_ok=True)
         section = json.dumps("muro_policy_" + plugin["slug"])
+        rem_section = json.dumps("muro_reminder_" + plugin["slug"])
+        anchor_section = json.dumps("muro_anchor_" + plugin["slug"])
+        if reminder:
+            imports = 'import { readFileSync } from "node:fs";\nimport path from "node:path";\n\n'
+            reads = (('const policy = readFileSync(new URL("../policy.md", import.meta.url), "utf8");\n' if has_policy else '')
+                     + 'const reminder = readFileSync(new URL("../reminder.md", import.meta.url), "utf8");\n\n'
+                     + _ANCHOR_JS + '\n')
+            body = (
+                (f'    event.systemPromptOptions.sections[{section}] = policy;\n' if has_policy else '')
+                + f'    event.systemPromptOptions.sections[{rem_section}] = reminder;\n'
+                + f'    const anchor = activeAnchor({json.dumps(plugin["slug"])}, {json.dumps(plugin["name"])});\n'
+                + f'    if (anchor) {{\n      event.systemPromptOptions.sections[{anchor_section}] = anchor;\n    }} else {{\n      delete event.systemPromptOptions.sections[{anchor_section}];\n    }}\n'
+            )
+        else:
+            imports = 'import { readFileSync } from "node:fs";\n\n'
+            reads = 'const policy = readFileSync(new URL("../policy.md", import.meta.url), "utf8");\n'
+            body = f'    event.systemPromptOptions.sections[{section}] = policy;\n'
         (root / "extensions" / "policy.js").write_text(
-            'import { readFileSync } from "node:fs";\n\n'
-            'const policy = readFileSync(new URL("../policy.md", import.meta.url), "utf8");\n'
-            'export default function packagePolicy(pi) {\n'
+            imports + reads
+            + 'export default function packagePolicy(pi) {\n'
             '  pi.on("before_agent_start", (event) => {\n'
-            f'    event.systemPromptOptions.sections[{section}] = policy;\n'
-            '  });\n'
+            + body
+            + '  });\n'
             '}\n', encoding="utf-8", newline="\n")
     if servers:
         manifest["pi"]["extensions"].append("./extensions/mcp.js")
@@ -74,13 +119,21 @@ def _packaged_skills(root: Path) -> list[dict]:
     return skills
 
 
-def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[dict] = ()) -> None:
-    """A dependency-free OpenCode V2 plugin: skills, optional outgoing system text and the declared MCP servers."""
+def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[dict] = (), *,
+                           reminder: str = "") -> None:
+    """A dependency-free OpenCode V2 plugin: skills, optional outgoing system text, turn reminder and MCP servers."""
     _write_json(root / "package.json", {"name": plugin["slug"], "version": plugin["version"],
                                        "type": "module", "exports": {".": "./index.js"}})
     _write_json(root / "skills.json", _packaged_skills(root))
+    if reminder:
+        (root / "reminder.md").write_text(reminder, encoding="utf-8", newline="")
     policy_read = ('const policy = readFileSync(new URL("./policy.md", import.meta.url), "utf8");\n'
                    if has_policy else "")
+    reminder_read = (
+        'const reminder = readFileSync(new URL("./reminder.md", import.meta.url), "utf8");\n'
+        + _ANCHOR_JS
+        if reminder else ""
+    )
     policy_hooks = '''    const appendPolicy = (event) => {
       if (!event.system.some((part) => part.type === "text" && part.text === policy)) {
         event.system.push({type: "text", text: policy});
@@ -90,6 +143,19 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
       await ctx.session.hook(kind, appendPolicy);
     }
 ''' if has_policy else ""
+    reminder_hooks = f'''    const appendReminder = (event) => {{
+      const anchor = activeAnchor({json.dumps(plugin["slug"])}, {json.dumps(plugin["name"])});
+      const text = anchor ? reminder + "\\n" + anchor : reminder;
+      for (let i = event.system.length - 1; i >= 0; i--) {{
+        const part = event.system[i];
+        if (part && part.type === "text" && typeof part.text === "string" && part.text.startsWith(reminder)) {{
+          event.system.splice(i, 1);
+        }}
+      }}
+      event.system.push({{type: "text", text}});
+    }};
+    await ctx.session.hook("generate", appendReminder);
+''' if reminder else ""
     server_data = _servers_js(servers, "./skills/" + plugin["command"]) if servers else ""
     server_setup = '''    await ctx.mcp.transform((editor) => {
       for (const {name, command, args, env} of servers) {
@@ -97,11 +163,13 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
       }
     });
 ''' if servers else ""
+    path_import = 'import path from "node:path";\n' if reminder else ''
     (root / "index.js").write_text(
         'import { readFileSync } from "node:fs";\n'
-        'import { fileURLToPath } from "node:url";\n\n'
+        + path_import
+        + 'import { fileURLToPath } from "node:url";\n\n'
         'const skills = JSON.parse(readFileSync(new URL("./skills.json", import.meta.url), "utf8"));\n'
-        + policy_read + server_data + '\nexport default {\n'
+        + policy_read + reminder_read + server_data + '\nexport default {\n'
         f'  id: {json.dumps(plugin["slug"])},\n'
         '  async setup(ctx) {\n'
         '    await ctx.skill.transform((editor) => {\n'
@@ -109,4 +177,4 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
         '        editor.add({...skill, path: fileURLToPath(new URL(skill.path, import.meta.url))});\n'
         '      }\n'
         '    });\n'
-        + policy_hooks + server_setup + '  },\n};\n', encoding="utf-8", newline="\n")
+        + policy_hooks + reminder_hooks + server_setup + '  },\n};\n', encoding="utf-8", newline="\n")

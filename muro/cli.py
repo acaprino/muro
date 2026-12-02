@@ -117,13 +117,16 @@ def _run_build(manifest_path: Path, project_root: Path, out: Path | None, host_r
         return 1
 
 
-def _run_eval(project_root: Path, prepare: bool, decisions: Path | None) -> int:
-    from .evals import prepare_eval, score_eval
+def _run_eval(project_root: Path, prepare: bool, decisions: Path | None, *, trigger: bool = False, runs: int = 1) -> int:
+    from .evals import prepare_eval, prepare_trigger_eval, score_eval, score_trigger_eval
     try:
         if prepare:
-            print(prepare_eval(project_root, project_root / ".muro" / "factory" / "eval"))
+            if trigger:
+                print(prepare_trigger_eval(project_root, project_root / ".muro" / "factory" / "trigger-eval", runs=runs))
+            else:
+                print(prepare_eval(project_root, project_root / ".muro" / "factory" / "eval"))
             return 0
-        report = score_eval(project_root, decisions.resolve())
+        report = score_trigger_eval(project_root, decisions.resolve()) if trigger else score_eval(project_root, decisions.resolve())
     except (OSError, ValueError) as e:
         print(f"Eval failed: {e}", file=sys.stderr)
         return 1
@@ -453,12 +456,12 @@ def _run_agent(step: str, source_id: str | None, manifest: dict, project_root: P
     except ValueError as e:
         print(e, file=sys.stderr)
         return 1
-    if step == "intake":
-        validate = lambda: _intake_check(manifest, project_root)
-    else:
+    def validate() -> tuple[int, str]:
+        if step == "intake":
+            return _intake_check(manifest, project_root)
         # `release`: the build's checks that need no owner, so a missing server review comes back to the model as an
         # error it can repair, and not as a refusal of the build that follows `absorb` with no round left.
-        validate = lambda: _captured(lambda: _run_validate(manifest, project_root, release=True))
+        return _captured(lambda: _run_validate(manifest, project_root, release=True))
     try:
         return run_step(step, source_id, manifest, project_root,
                         api_base, model, api_key, rounds, validate)
@@ -645,11 +648,17 @@ def _modern_main(argv: list[str]) -> int:
     p.add_argument("--out", type=Path, help="Stage the release under this folder instead of dist/")
     p = sub.add_parser("eval", help="Routing eval for the host AI")
     eval_sub = p.add_subparsers(dest="eval_command", metavar="prepare|score", required=True)
-    eval_sub.add_parser("prepare", parents=[common],
-                        help="Prepare the eval prompt and cases, without the expectations")
+    p = eval_sub.add_parser("prepare", parents=[common],
+                            help="Prepare the eval prompt and cases, without the expectations")
+    p.add_argument("--trigger", action="store_true",
+                   help="Prepare Jump-1 outer-turn skill trigger eval from trigger-eval-cases.json")
+    p.add_argument("--runs", type=int, default=1,
+                   help="With --trigger: number of independent runs per case (default 1)")
     p = eval_sub.add_parser("score", parents=[common],
                             help="Score the host AI's decisions against eval-cases.json")
     p.add_argument("decisions", type=Path, help="The host AI's decisions JSON")
+    p.add_argument("--trigger", action="store_true",
+                   help="Score Jump-1 trigger decisions against trigger-eval-cases.json")
     p = sub.add_parser("project", help="The .mp project file: one zip with a package, its inputs and its release")
     project_sub = p.add_subparsers(dest="project_command", required=True,
                                    metavar="pack|unpack|extract|info|verify|new|edit|commit|release|simulate|simulate-prepare|simulate-check")
@@ -818,8 +827,10 @@ def _modern_main(argv: list[str]) -> int:
                           args.api_base, args.model, args.api_key_env, args.rounds)
     if args.command == "eval":
         if args.eval_command == "prepare":
-            return _run_eval(project_root, True, None)
-        return _run_eval(project_root, False, args.decisions)
+            if args.runs != 1 and not args.trigger:
+                parser.error("--runs requires --trigger")
+            return _run_eval(project_root, True, None, trigger=args.trigger, runs=args.runs)
+        return _run_eval(project_root, False, args.decisions, trigger=args.trigger)
     parser.print_help()
     return 0
 

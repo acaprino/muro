@@ -28,7 +28,13 @@ Fixes the reader, the angle, the outline and the voice of one story before any d
 
 ## Output handoff
 
-Return every required output key as a JSON string. For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
+Return every required output key as a JSON string:
+- `audience`: `{"reader": "<named group>", "prior_knowledge": "<what they already know>"}`
+- `angle`: `{"committed": "<chosen angle>", "rejected": [{"angle": "<option>", "reason": "<why dropped>"}]}`
+- `outline`: `{"sections": [{"title": "<section>", "question": "<question answered>"}]}` (or `{"sections": [], "note": "none asked"}` when stopping at the angle)
+- `voice`: `{"adjectives": ["<adj1>", "<adj2>", "<adj3>"], "sample": "<one sentence>"}`
+
+For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
 
 ## Checks
 

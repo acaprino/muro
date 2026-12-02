@@ -30,7 +30,8 @@ def main():
         destination = args.out / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo / relative, destination)
-    shutil.copytree(repo / "examples/desktop", args.out / "examples/desktop")
+    if (repo / "examples/desktop").is_dir():
+        shutil.copytree(repo / "examples/desktop", args.out / "examples/desktop")
     (args.out / "LICENSES").mkdir()
     shutil.copy2(args.tools / "mukade-LICENSE.txt", args.out / "LICENSES/Mukade-LICENSE.txt")
     hashes = {str(p.relative_to(args.out)).replace("\\", "/"): hashlib.sha256(p.read_bytes()).hexdigest()

@@ -132,6 +132,18 @@ export function ReviewSheet() {
             </Column>
           </Column>
         ) : null}
+        {(plan.warnings?.length ?? 0) > 0 && !running ? (
+          <Column as="section" aria-labelledby={`${uid}-warnings`}>
+            <Heading size="small" id={`${uid}-warnings`} icon={<Icon name="alert" />}>Activation warnings</Heading>
+            <Column as="ul" gap="sm">
+              {(plan.warnings ?? []).map((warning, k) => (
+                <Column key={k} as="li" gap="xs">
+                  <Text variant="note" pre>{warning}</Text>
+                </Column>
+              ))}
+            </Column>
+          </Column>
+        ) : null}
         {gone.total > 0 && !running ? <Text variant="note" as="p">{removalNote(gone)}</Text> : null}
         {sync.error && !running ? <RefusalLine>{sync.error}</RefusalLine> : null}
       </Column>

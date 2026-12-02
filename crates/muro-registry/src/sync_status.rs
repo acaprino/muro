@@ -53,6 +53,9 @@ pub fn record_check(
         state["revision"] = plan["revision"].clone();
         state["pending"] = json!(plan["operations"].as_array().context("operations")?.len());
         state["blockers"] = json!(plan["blockers"].as_array().context("blockers")?.len());
+        state["warnings"] = plan.get("warnings").cloned().unwrap_or_else(|| json!([]));
+        state["overlaps"] = plan.get("overlaps").cloned().unwrap_or_else(|| json!([]));
+        state["surface_warnings"] = plan.get("surface_warnings").cloned().unwrap_or_else(|| json!([]));
         if let Some(errors) = errors {
             state["errors"] = json!(errors);
         }
@@ -95,6 +98,11 @@ pub fn invalidate_counts(root: &Path) -> Result<()> {
     let mut state = load(root)?;
     if state["revision"].is_null() { return Ok(()); }
     for field in ["revision", "pending", "blockers"] { state[field] = Value::Null; }
+    if let Some(entry) = state.as_object_mut() {
+        for field in ["warnings", "overlaps", "surface_warnings"] {
+            entry.remove(field);
+        }
+    }
     state["installed_since"] = json!(true);
     write(&root.join(FILE), &state)
 }

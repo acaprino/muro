@@ -154,6 +154,9 @@ def validate_plugin_identity(plugin: dict[str, Any], installed_roots: list[Path]
     if not isinstance(install_policy, str) or install_policy not in {"auto", "confirm"}:
         errors.append("plugin.install_policy must be auto or confirm")
 
+    if "turn_reminder" in plugin and not isinstance(plugin["turn_reminder"], bool):
+        errors.append("plugin.turn_reminder must be a boolean")
+
     language = plugin.get("language", "en")
     if not isinstance(language, str) or language not in {"en", "it"}:
         errors.append("plugin.language must be en or it")

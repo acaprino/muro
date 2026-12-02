@@ -80,8 +80,65 @@ def write_hermes_servers(root: Path, plugin: dict, mcp: dict, release: Path, sou
             shutil.copytree(release / "scripts" / source, root / "scripts" / source)
 
 
-def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool) -> None:
-    """Package existing skills and the declared policy without touching host state."""
+_REMINDER_HOOK = '''
+    reminder = (root / "reminder.md").read_text(encoding="utf-8").strip()
+    _state_folder = %r
+    _plugin_name = %r
+
+    def active_anchor():
+        import json as _json
+        import re as _re
+        try:
+            state = _json.loads((Path.cwd() / _state_folder / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        if not isinstance(state, dict) or state.get("schema_version") != 2 or state.get("map_status") != "active":
+            return ""
+        map_id, plan = state.get("map_id"), state.get("plan")
+        if not isinstance(map_id, str) or not _re.fullmatch(r"[0-9a-f]{32}", map_id):
+            return ""
+        if (not isinstance(plan, list) or not (1 <= len(plan) <= 25)
+                or any(not isinstance(s, str) or not _re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*(?:#[1-9][0-9]*)?", s) for s in plan)):
+            return ""
+        outputs = state.get("outputs", {})
+        if not isinstance(outputs, dict):
+            return ""
+        steps = ", ".join(plan)
+        return (f"Active {_plugin_name} map {map_id}: plan {steps} "
+                f"({len(outputs)} outputs recorded). Run resume or amend before changing plan.")
+
+    def _recent_has(needle, history, tail):
+        if not history:
+            return False
+        for message in list(history)[-tail:]:
+            if not isinstance(message, dict):
+                continue
+            for value in (message.get("api_content"), message.get("content")):
+                parts = value if isinstance(value, list) else [value]
+                for part in parts:
+                    text = part.get("text") if isinstance(part, dict) else part
+                    if isinstance(text, str) and needle in text:
+                        return True
+        return False
+
+    def turn_reminder_hook(conversation_history=None, **_):
+        anchor = active_anchor()
+        if anchor:
+            if _recent_has(anchor, conversation_history, 4):
+                return None
+            return {"context": f"{reminder}\\n{anchor}"}
+        if not conversation_history or _recent_has(reminder, conversation_history, 6):
+            return None
+        return {"context": reminder}
+
+    register_hook = getattr(ctx, "register_hook", None)
+    if callable(register_hook):
+        register_hook("pre_llm_call", turn_reminder_hook)
+'''
+
+
+def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool, *, reminder: str = "") -> None:
+    """Package existing skills, declared policy and optional in-process turn reminder without touching host state."""
     manifest = {
         "name": plugin["slug"],
         "version": plugin["version"],
@@ -91,6 +148,8 @@ def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool) -> None:
     # JSON is a YAML subset; generation needs no YAML library or host dependencies.
     (root / "plugin.yaml").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     registration = _REGISTER_SKILLS
+    if reminder:
+        (root / "reminder.md").write_text(reminder, encoding="utf-8", newline="")
     if has_policy:
         section_id = plugin["slug"] + ".always-on"
         if len(section_id) > 128:
@@ -105,11 +164,13 @@ def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool) -> None:
             {plugin["name"] + " always-on policy is not active: upgrade Hermes to a version with " + "register_system_prompt_section, then reload the plugin and start a new session. " + "The packaged skills remain available."!r},
             RuntimeWarning, stacklevel=2,
         )
-        return
-    # The build already bounded the policy (one allowance per contributing source); never cut it here.
-    policy = (root / "policy.md").read_text(encoding="utf-8")
-    if len(policy) <= {_SECTION_LIMIT}:
-        register_section({section_id!r}, policy, position="after_memory", max_chars={_SECTION_LIMIT})
-        return
-''' + _TURN_HOOK
+    else:
+        # The build already bounded the policy (one allowance per contributing source); never cut it here.
+        policy = (root / "policy.md").read_text(encoding="utf-8")
+        if len(policy) <= {_SECTION_LIMIT}:
+            register_section({section_id!r}, policy, position="after_memory", max_chars={_SECTION_LIMIT})
+        else:
+''' + "\n".join(("        " + line if line else "") for line in _TURN_HOOK.splitlines()) + "\n"
+    if reminder:
+        registration += _REMINDER_HOOK % ("." + plugin["slug"], plugin["name"])
     (root / "__init__.py").write_text(registration, encoding="utf-8", newline="\n")

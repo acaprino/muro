@@ -73,6 +73,7 @@ export function Sync({ openHarness, entry }: SyncProps) {
         </Card>
       ) : <SyncNote snapshot={snapshot} />}
       <HarnessWarnings snapshot={snapshot} />
+      <PlanWarnings snapshot={snapshot} />
       {availableProjects.length > 0 ? (
         <Card pad="lg" gap="md">
           <Section
@@ -163,6 +164,29 @@ function HarnessWarnings({ snapshot }: { snapshot: Snapshot }) {
       items={warnings.map(w => <><Text variant="strong">{w.target.name}</Text>: {w.message}</>)}
     >
       <Text>Muro read what is installed there from the harness's own files, and still installs, updates and removes its plugins. The next sync repairs it: what is not in your list is removed from the harness, and what is in your list is installed again.</Text>
+    </Note>
+  );
+}
+
+/** Non-blocking activation warnings from the latest full plan (co-authoritative skill overlaps and harness skill-surface budget). */
+function PlanWarnings({ snapshot }: { snapshot: Snapshot }) {
+  const sync = useSync();
+  const rev = snapshot.registry.revision;
+  const warnings = sync.plan && sync.plan.revision === rev
+    ? (sync.plan.warnings ?? [])
+    : snapshot.sync.revision === rev
+      ? (snapshot.sync.warnings ?? [])
+      : [];
+  if (!warnings.length) return null;
+  return (
+    <Note
+      id="plan-warnings"
+      tone="warning"
+      announce={false}
+      title={<Text>{plural(warnings.length, 'activation warning')}</Text>}
+      items={warnings.map(message => <Text pre>{message}</Text>)}
+    >
+      <Text>Sync is not blocked. Review overlaps or exposed skill counts to keep automatic activation reliable.</Text>
     </Note>
   );
 }

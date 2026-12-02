@@ -26,7 +26,11 @@ Builds the scroll movement of a story with GSAP ScrollTrigger in a project that 
 
 ## Output handoff
 
-Return every required output key as a JSON string. For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
+Return every required output key as a JSON string:
+- `scroll-patch`: `{"files_changed": ["<path>"], "triggers": ["<section>"]}`
+- `scroll-verified`: `{"status": "verified | not-tested", "detail": "<what was checked or reason>"}`
+
+For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
 
 ## Checks
 

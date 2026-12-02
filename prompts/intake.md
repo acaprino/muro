@@ -205,8 +205,12 @@ case does not hold. A check written as "not applicable when..." in `## Checks`
 needs this entry, or the runtime cannot accept that status.
 
 `intents` must be a nonempty JSON array of records with exactly `id`, `description`
-and `excludes`. Descriptions must explain meaning rather than list trigger words;
-`excludes` is an array of nonempty strings (empty is allowed when justified).
+and `excludes`. Keep each `description` to 1–2 concise sentences that explain
+meaning rather than list trigger words or verbose filler, while surfacing every
+distinct user-visible operation, input kind or artifact handled in the body and
+its `check_conditions` (progressive disclosure sees metadata first, so an
+operation hidden only inside the body will not be routed); `excludes` is an
+array of nonempty strings (empty is allowed when justified).
 `when` is `—` or comma-separated factual `stack:<token>` constraints, all required.
 Do not put intent tokens, keyword tests or `task_requires_plan` into `when`.
 `conflicts` lists incompatible capability IDs, including across different roles.
@@ -297,7 +301,9 @@ tests/evidence are recorded at runtime, never automatically marked passed by
 this document.
 
 `## Output handoff` tells the host to return every declared output key as a JSON
-string and, for a mapped step, to submit them through the coordinator's `step`
+string, stating the minimal JSON shape or fields for each declared output key so
+downstream steps and smaller host models know its exact structure, and, for a
+mapped step, to submit them through the coordinator's `step`
 or `record` command with the step's `map_id` and `capability`. A capability may
 read earlier outputs from the returned `recorded_outputs` (or `<state_dir>/map.md`),
 but must state that the host does not edit `<state_dir>/map.md` or

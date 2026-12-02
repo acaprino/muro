@@ -72,7 +72,7 @@ def test_the_umbrella_description_says_when_to_use_it_inside_a_larger_task():
     caps = parse_capabilities(FIXTURE / "capabilities")
     text = _skill({**PLUGIN, "description": "Use when " + "writing stories, " * 80}, "claude-code",
                   capabilities=caps)
-    line = next(l for l in text.split("---", 2)[1].splitlines() if l.startswith("description:"))
+    line = next(ln for ln in text.split("---", 2)[1].splitlines() if ln.startswith("description:"))
     description = line.split(": ", 1)[1].strip('"')
     assert len(description) <= 1024
     assert description.endswith("Pressroom AI-routed coordinator: use it also when this work comes up inside a "
@@ -96,15 +96,36 @@ def test_the_first_call_names_every_area_the_result_needs():
 
 def test_an_entry_name_in_focus_stands_for_its_capabilities():
     catalog = [{"id": name, "role": "r-" + name, "when": "—", "after": [], "outputs": ["o-" + name],
+                "reads": ["o-a"] if name == "d" else [],
                 "intents": [{"id": "i." + name, "description": "d " + name, "excludes": ["x"]}]} for name in "abcd"]
     entries = [{"name": "pkg-ab", "description": "Use when a or b.", "capabilities": ["a", "b"]},
                {"name": "pkg-cd", "description": "Use when c or d.", "capabilities": ["c", "d"]}]
     both = focused_catalog(catalog, {"pkg-ab", "c"}, entries)
     assert [e.get("id") for e in both] == ["a", "b", "c", None]
-    assert both[3] == {"brief": True, "description": "Use when c or d.", "capabilities": ["d"]}
+    assert both[3] == {"brief": True, "description": "Use when c or d.", "capabilities": ["d"],
+                       "reads": {"d": ["o-a"]}}
     assert focused_catalog(catalog, {"pkg-ab", "pkg-cd"}, entries) == focused_catalog(catalog, set("abcd"), entries)
     with pytest.raises(ValueError, match="unknown capability or entry: pkg-zz"):
         focused_catalog(catalog, {"pkg-zz"}, entries)
+
+
+def test_brief_groups_surface_cross_entry_producers_and_consumers_from_fixture():
+    from muro.core import parse_router
+    from muro.routing import catalog_entries
+    caps = {c.id: c for c in parse_capabilities(FIXTURE / "capabilities")}
+    rows = parse_router(FIXTURE / "ROUTER.md")
+    entries = json.loads((FIXTURE / "entries.json").read_text(encoding="utf-8"))["entries"]
+    # Focusing downstream scroll surfaces upstream producer outputs (only keys actually read in the catalog).
+    focused_scroll = focused_catalog(catalog_entries(rows, caps), {"pressroom-scroll"}, entries)
+    stories_group = next(item for item in focused_scroll if item.get("brief") and "story-brief" in item["capabilities"])
+    assert stories_group["outputs"] == {"story-brief": ["audience", "angle", "outline", "voice"]}
+    assert "reads" not in stories_group
+    # Focusing upstream stories surfaces downstream cross-entry consumers reading its outputs.
+    focused_stories = focused_catalog(catalog_entries(rows, caps), {"pressroom-stories"}, entries)
+    scroll_group = next(item for item in focused_stories if item.get("brief") and "pacing-spec" in item["capabilities"])
+    assert scroll_group["reads"] == {"pacing-spec": ["angle", "outline"]}
+    classify = _flat((ROOT / "prompts" / "classify.md").read_text(encoding="utf-8"))
+    assert "Brief entries also list `outputs` and `reads`" in classify
 
 
 def test_session_text_draws_its_boundary_with_the_capabilities_it_reaches():
@@ -129,7 +150,7 @@ def test_the_muro_system_section_is_written_from_the_package_data():
     for entry in entries:                                   # every skill is named, with what it covers
         assert f"- `{entry['name']}`: " in text
     assert "- `pressroom`: the whole catalog" in text
-    titles = {cap.id: next(l[2:].strip() for l in cap.body.splitlines() if l.startswith("# ")) for cap in caps}
+    titles = {cap.id: next(ln[2:].strip() for ln in cap.body.splitlines() if ln.startswith("# ")) for cap in caps}
     assert all(title in text for title in titles.values())  # the capabilities' own titles, nothing invented
     flat = _flat(text)
     assert "when it comes up inside a larger task, and for each later change to it" in flat
@@ -150,7 +171,7 @@ def test_claude_code_skills_preapprove_powershell_alongside_bash():
     for entry in (None, entries[0]):
         front = _skill(PLUGIN, "claude-code", capabilities=caps, classify_prompt="# R", entry=entry,
                        entries=entries).split("---", 2)[1]
-        line = next(l for l in front.splitlines() if l.startswith("allowed-tools:"))
+        line = next(ln for ln in front.splitlines() if ln.startswith("allowed-tools:"))
         assert "Bash(python ${CLAUDE_PLUGIN_ROOT}/skills/pressroom/muro.py *)" in line
         assert 'Bash(python "${CLAUDE_PLUGIN_ROOT}/skills/pressroom/muro.py" *)' in line
         assert "PowerShell(python ${CLAUDE_PLUGIN_ROOT}/skills/pressroom/muro.py *)" in line

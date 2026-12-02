@@ -65,9 +65,12 @@ def _all_definitions() -> list[dict[str, Any]]:
         _tool("prepare_harmonize", f"Stage the harmonization prompt. {_PREPARED}", _MANIFEST, []),
         _tool("prepare_review", f"Stage the decisions-review prompt; write REVIEW.md into the staged directory. {_PREPARED}",
               _MANIFEST, []),
-        _tool("eval_prepare", "Stage the routing eval prompt and cases, without the expectations.", _MANIFEST, []),
-        _tool("eval_score", "Score eval decisions (a JSON file you wrote) against eval-cases.json.",
-              {**_MANIFEST, "decisions": {"type": "string"}}, ["decisions"]),
+        _tool("eval_prepare", "Stage the routing or Jump-1 trigger eval prompt and cases, without the expectations.",
+              {**_MANIFEST, "trigger": {"type": "boolean", "description": "Prepare Jump-1 trigger-eval-cases.json"},
+               "runs": {"type": "integer", "minimum": 1, "description": "Independent run count (requires trigger=true)"}}, []),
+        _tool("eval_score", "Score eval decisions (a JSON file or directory of run-*.json files) against eval-cases.json or trigger-eval-cases.json.",
+              {**_MANIFEST, "decisions": {"type": "string"},
+               "trigger": {"type": "boolean", "description": "Score Jump-1 trigger-eval-cases.json"}}, ["decisions"]),
         _tool("simulate_prepare",
               "Prepare the simulation of one request against a project's catalog. Returns {context, prompt}: "
               "classify the request yourself with the prompt (the decision is yours; Python never classifies), "
@@ -135,9 +138,16 @@ def call_tool(name: str, arguments: dict[str, Any], default_manifest: Path,
     if name == "prepare_review":
         return with_manifest(lambda _m, _p, root: cli._run_review(root))
     if name == "eval_prepare":
-        return with_manifest(lambda _m, _p, root: cli._run_eval(root, True, None))
+        trigger = bool(arguments.get("trigger"))
+        raw_runs = arguments.get("runs", 1)
+        if type(raw_runs) is not int or raw_runs < 1:
+            return 1, "runs must be a positive integer"
+        if raw_runs != 1 and not trigger:
+            return 1, "runs requires trigger=true"
+        return with_manifest(lambda _m, _p, root: cli._run_eval(root, True, None, trigger=trigger, runs=raw_runs))
     if name == "eval_score":
-        return with_manifest(lambda _m, _p, root: cli._run_eval(root, False, Path(arguments["decisions"])))
+        trigger = bool(arguments.get("trigger"))
+        return with_manifest(lambda _m, _p, root: cli._run_eval(root, False, Path(arguments["decisions"]), trigger=trigger))
     if name in ("simulate_prepare", "simulate_check"):
         mp = Path(arguments["project"]) if arguments.get("project") else None
         # A project file replaces the server's default manifest; naming both is refused.

@@ -72,6 +72,13 @@ Every relation you find gets a decision, in a form the catalog already has:
 - beside: nothing but the exclusions that tell them apart;
 - none: the relation was considered and left unwired, with the reason.
 
+For every capability and intent in the catalog, identify its closest confusable
+neighbor (within the same capability or across capabilities, when a confusable
+neighbor exists in the catalog) and ensure its description and `excludes` state
+three things plainly: what the body supports, how its user-visible outcome or
+input differs from that closest confusable neighbor, and what related work it
+excludes.
+
 A link adds a handoff. It never changes a rule, number, condition or limit of
 either source, never makes a second producer of an output and never runs two
 capability bodies in one step. Where a link cannot be made without changing what
@@ -126,9 +133,24 @@ Hosts choose a skill from its description, and a narrow description beats a broa
 one. Maintain `entries.json` as part of harmonization: a few discovery entries,
 each a group of capabilities that serves one kind of user request, with its own
 skill `name` (kebab-case, starting with `<plugin command>-`) and one-line
-`description` of at most 1024 characters. Start with "Use when", name the outcomes
-and artifacts in the words a user would use, and add a short "Not for …" when an
-exclusion prevents a likely false trigger. Group by what users ask for together,
+`description` of at most 1024 characters. Use one uniform description pattern
+across every entry in `entries.json`: start with "Use when", name the concrete
+user goals, outcomes and deliverables in the words a user would use (bridging
+Task–Skill Misalignment rather than naming internal procedures), state how the
+area differs from its closest neighbor entry when overlap is plausible, and end
+with "Not for …" naming the excluded neighbor outcomes (mixing description
+styles across entries degrades host discovery). Never write vague catch-all
+phrasing ("general helper", "anything related to …") in any discovery entry or
+in `plugin.description`: overly abstract descriptions act as black-hole skills
+that capture vague or unrelated requests and raise hijack rates. Keep every
+entry narrow and concrete, and when `entries.json` exists scope
+`plugin.description` to multi-area coordination (the build appends the short
+coordinator/routing suffix automatically, so do not repeat "for one area invoke
+that `<command>-*` skill" inside `plugin.description`). Keep the total number of
+discovery entries parsimonious — a host degrades once total exposed skills across
+installed packages grow past ~15, so group cohesive user workflows cleanly rather
+than proliferating narrow single-skill entries, and leave headroom below 1024
+characters when an entry carries many `absorbs` names. Group by what users ask for together,
 not by source repository. Every capability belongs to at least one entry: the
 package's scope is what its intake absorbed, so nothing absorbed is kept out of
 discovery. Narrowing the scope means removing a source, never hiding a
@@ -310,12 +332,21 @@ installed original competes with the coordinator for the same requests.
 Maintain `eval-cases.json`: representative requests in the users' own language
 with the expected `status` and ordered capabilities. For operations sharing a
 capability, declare the expected intent in `expect.selections`. Include close
-pairs where one change in the request changes the operation, an applicable
+contrastive near-miss pairs for confusable neighbor capabilities and intents
+where one change in the request changes the operation, an applicable
 and an inapplicable conditional prerequisite, repeated steps when supported,
 and cases for `no_match` and `needs_clarification`. Write them as a user would, never
 with capability or intent names. They are scored against a real model's decisions;
 when a case fails, decide whether the catalog wording or the expectation is wrong
 and record which.
+
+Optionally maintain `trigger-eval-cases.json` beside `eval-cases.json` to test
+outer-turn skill activation (Jump 1, before `plan` is called): include in-scope
+user requests expecting `action: "invoke"` with the right discovery skill(s) and
+topical-overlap out-of-scope near-misses (trivial edits, pure questions) expecting
+`action: "abstain"` with `skills: []`, scored across multiple independent fresh
+sessions (never all runs in one response) so zero-load, wrong-skill/umbrella-hijack
+and over-triggering are measured separately.
 
 ## Preserve source coverage
 
@@ -348,8 +379,14 @@ still require your analysis and the host's checks.
 
 1. **Merge:** combine capabilities when their actual responsibilities form one
    coherent workflow. Explain the synthesis and any resolved contradictions. Preserve
-   specialized rules, applicability boundaries, provenance and supported intents.
-   Do not force a specialized landing-page workflow onto generic application UI.
+   specialized rules, applicability boundaries, provenance and supported intents:
+   when merged sources or sub-cases differ in procedure, format or thresholds,
+   never average, blend or generalize them into vague advice — write explicit
+   `when <condition> → <source/section method>` branches in `## Behavior`, keep
+   each constituent's checks in `intent_checks` or `check_conditions`, and spell
+   out intermediate transitions rather than leaving implicit glue steps that
+   smaller host models omit. Do not force a specialized landing-page workflow
+   onto generic application UI.
 2. **Variant:** retain separate implementations of the same role/outcome when
    stack requirements differ. Share the outcome intent where appropriate; put
    technology constraints in `when`. The runtime AI selects one compatible
@@ -397,7 +434,7 @@ satisfy the usual catalog shape. Review the policy against the same source
 coverage and authority rules as a mixed package.
 
 Return changed capability files, reviewed `guide-examples.json`, `entries.json`,
-`eval-cases.json` and `delivery.json`, and one `ROUTER.md` whose text stays within 80 lines (the catalog table's rows are not counted). Write them in the package
+`eval-cases.json`, optional `trigger-eval-cases.json` and `delivery.json`, and one `ROUTER.md` whose text stays within 80 lines (the catalog table's rows are not counted). Write them in the package
 directory, beside `sources.json`: capabilities under `capabilities/`. Each capability must have exactly one row with
 these six columns in this order:
 

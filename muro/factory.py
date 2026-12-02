@@ -22,7 +22,8 @@ package needs no fabricated capability or discovery skill.
 """
 
 _HARMONIZE_PROTOCOL = """Use the supplied catalog as evidence, not as a semantic decision.
-Return one ROUTER.md table, any changed capability files and guide-examples.json.
+Return one ROUTER.md table, any changed capability files, guide-examples.json, entries.json,
+eval-cases.json, delivery.json and, when maintained, trigger-eval-cases.json.
 Author brief illustrative activation paths using explicit selections and reasons;
 review current examples against the resulting catalog. Use LLM judgment to
 resolve functional overlaps; preserve useful variants; never suggest runtime MoE.
@@ -80,6 +81,9 @@ def _catalog_context(project_root: Path, custom_files: dict[str, bytes] | None =
     cases = project_root / "eval-cases.json"
     if cases.is_file():
         parts.append(f"\n### Current eval cases (eval-cases.json)\n\n{cases.read_text(encoding='utf-8')}")
+    trigger_cases = project_root / "trigger-eval-cases.json"
+    if trigger_cases.is_file():
+        parts.append(f"\n### Current trigger eval cases (trigger-eval-cases.json)\n\n{trigger_cases.read_text(encoding='utf-8')}")
     entries = project_root / "entries.json"
     if entries.is_file():
         parts.append(f"\n### Current discovery entries (entries.json)\n\n{entries.read_text(encoding='utf-8')}")
@@ -87,7 +91,7 @@ def _catalog_context(project_root: Path, custom_files: dict[str, bytes] | None =
     if delivery.is_file():
         parts.append(f"\n### Current delivery decisions (delivery.json)\n\n{delivery.read_text(encoding='utf-8')}")
     if len(parts) == 1:
-        parts.append("\nNoexisting catalog supplied. Derive responsibilities from source evidence.\n")
+        parts.append("\nNo existing catalog supplied. Derive responsibilities from source evidence.\n")
     return "".join(parts) + custom_context(project_root, custom_files)
 
 

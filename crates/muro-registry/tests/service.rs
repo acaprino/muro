@@ -2608,3 +2608,272 @@ fn listed_plugins_whose_antigravity_names_differ_only_in_case_are_both_held_back
     assert_eq!(plan["operations"], json!([]), "{plan}");
     assert_eq!(plan["blocked"].as_array().unwrap().len(), 2, "{plan}");
 }
+
+#[test]
+fn plan_warns_when_listed_plugins_share_an_absorbed_skill_or_an_installed_original_remains() {
+    let (temp, root, config, _) = antigravity_fixture();
+    let original = config.join("plugins").join("story-kit");
+    adapter_at(&original, "story-kit", "1.0.0");
+    antigravity_target(&root, &config, false);
+
+    let pressroom = temp.path().join("pressroom");
+    adapter_at(&pressroom, "pressroom", "1.0.0");
+    fs::create_dir_all(pressroom.join("skills").join("pressroom")).unwrap();
+    fs::write(
+        pressroom.join("skills").join("pressroom").join("sources.json"),
+        r#"{"plugin":{"slug":"pressroom","replaces":["Style-Polish","story-kit"]}}"#,
+    )
+    .unwrap();
+    let copy_desk = temp.path().join("copy-desk");
+    adapter_at(&copy_desk, "copy-desk", "1.0.0");
+    fs::create_dir_all(copy_desk.join("skills").join("copy-desk")).unwrap();
+    fs::write(
+        copy_desk.join("skills").join("copy-desk").join("sources.json"),
+        r#"{"plugin":{"slug":"copy-desk","replaces":["style-polish"]}}"#,
+    )
+    .unwrap();
+
+    for (id, name, dir) in [("pressroom", "Pressroom", &pressroom), ("copy-desk", "Copy Desk", &copy_desk)] {
+        request(
+            &root,
+            "save_plugin",
+            json!({"revision":revision_of(&root),"plugin":{"id":id,"name":name,"source":dir,
+                "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+                "distributions":[{"harness":"antigravity","path":dir,"version":"1.0.0"}]}}),
+        )
+        .unwrap();
+    }
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["blockers"], json!([]), "{plan}");
+    assert_eq!(
+        plan["overlaps"],
+        json!([
+            {
+                "target_id": "agy",
+                "replaced": "style-polish",
+                "plugin_ids": ["copy-desk", "pressroom"],
+                "kind": "shared_replacement"
+            },
+            {
+                "target_id": "agy",
+                "replaced": "story-kit",
+                "plugin_ids": ["pressroom"],
+                "installed_id": "story-kit",
+                "kind": "installed_original"
+            }
+        ]),
+        "{plan}"
+    );
+    let warnings = plan["warnings"].to_string();
+    assert!(warnings.contains("style-polish") && warnings.contains("story-kit"), "{warnings}");
+
+    // Single-plugin plan scopes overlap warnings to that plugin only.
+    let single_plan = request(&root, "plan", json!({"target_id": "agy", "plugin_id": "copy-desk"})).unwrap();
+    assert_eq!(single_plan["overlaps"].as_array().unwrap().len(), 1, "{single_plan}");
+    assert_eq!(single_plan["overlaps"][0]["replaced"], "style-polish", "{single_plan}");
+
+    // Switching off the original plugin resolves the `installed_original` competition warning.
+    fs::write(config.join("disabled.txt"), "story-kit\n").unwrap();
+    let disabled_plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(disabled_plan["overlaps"].as_array().unwrap().len(), 1, "{disabled_plan}");
+    assert_eq!(disabled_plan["overlaps"][0]["kind"], "shared_replacement", "{disabled_plan}");
+    fs::remove_file(config.join("disabled.txt")).unwrap();
+
+    // On an exclusive harness, `story-kit` is scheduled for removal, so only the co-authoritative overlap remains.
+    antigravity_target(&root, &config, true);
+    let exclusive_plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(exclusive_plan["overlaps"].as_array().unwrap().len(), 1, "{exclusive_plan}");
+    assert_eq!(exclusive_plan["overlaps"][0]["kind"], "shared_replacement", "{exclusive_plan}");
+}
+
+#[test]
+fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
+    let (temp, root, config, _) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+
+    let make_skills = |dir: &Path, prefix: &str, count: usize| {
+        for index in 0..count {
+            let skill = dir.join("skills").join(format!("{prefix}-{index}"));
+            fs::create_dir_all(&skill).unwrap();
+            fs::write(skill.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+        }
+    };
+
+    let suite_a = temp.path().join("suite-a");
+    adapter_at(&suite_a, "suite-a", "1.0.0");
+    // adapter_at already writes 1 skill (`skills/suite-a/SKILL.md`), so +7 yields 8 skills.
+    make_skills(&suite_a, "alpha", 7);
+    // Non-skill folders without SKILL.md must not inflate the exposed skill count.
+    fs::create_dir_all(suite_a.join("skills").join("notes")).unwrap();
+    fs::write(suite_a.join("skills").join("notes").join("README.md"), "not a skill").unwrap();
+
+    let suite_b = temp.path().join("suite-b");
+    adapter_at(&suite_b, "suite-b", "1.0.0");
+    // adapter_at writes 1 skill, so +6 yields 7 skills (8 + 7 = 15 total).
+    make_skills(&suite_b, "beta", 6);
+
+    for (id, name, dir) in [("suite-a", "Suite A", &suite_a), ("suite-b", "Suite B", &suite_b)] {
+        request(
+            &root,
+            "save_plugin",
+            json!({"revision":revision_of(&root),"plugin":{"id":id,"name":name,"source":dir,
+                "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+                "distributions":[{"harness":"antigravity","path":dir,"version":"1.0.0"}]}}),
+        )
+        .unwrap();
+    }
+
+    // Exactly at threshold (8 + 7 = 15): no surface warning.
+    let at_limit = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(at_limit["blockers"], json!([]), "{at_limit}");
+    assert_eq!(at_limit["surface_warnings"], json!([]), "{at_limit}");
+    assert_eq!(at_limit["warnings"], json!([]), "{at_limit}");
+
+    // Crossing threshold (8 + 8 = 16 > 15): non-blocking surface warning with per-plugin breakdown.
+    let extra = suite_b.join("skills").join("beta-7");
+    fs::create_dir_all(&extra).unwrap();
+    fs::write(extra.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+
+    let over = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(over["blockers"], json!([]), "{over}");
+    assert_eq!(
+        over["surface_warnings"],
+        json!([
+            {
+                "target_id": "agy",
+                "exposed_skills": 16,
+                "threshold": 15,
+                "by_plugin": [
+                    {"plugin_id": "suite-a", "name": "Suite A", "skills": 8},
+                    {"plugin_id": "suite-b", "name": "Suite B", "skills": 8}
+                ]
+            }
+        ]),
+        "{over}"
+    );
+    let warn_text = over["warnings"].to_string();
+    assert!(
+        warn_text.contains("16 exposed skills exceed recommended budget of 15")
+            && warn_text.contains("Suite A (8), Suite B (8)"),
+        "{warn_text}"
+    );
+
+    // Single-plugin plan for a contributing plugin still warns about the resulting harness surface.
+    let single = request(&root, "plan", json!({"target_id": "agy", "plugin_id": "suite-b"})).unwrap();
+    assert_eq!(single["surface_warnings"].as_array().unwrap().len(), 1, "{single}");
+    assert_eq!(single["surface_warnings"][0]["exposed_skills"], 16, "{single}");
+}
+
+#[test]
+fn single_plugin_plan_for_blocked_plugin_omits_surface_warning_and_sync_status_records_warnings() {
+    let (temp, root, config, _) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    // Unmanaged plugin colliding case-insensitively with `demo` blocks `demo`.
+    adapter_at(&config.join("plugins").join("DEMO"), "DEMO", "1.0.0");
+
+    let suite_a = temp.path().join("suite-a");
+    adapter_at(&suite_a, "suite-a", "1.0.0");
+    for index in 0..15 {
+        let skill = suite_a.join("skills").join(format!("alpha-{index}"));
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+    }
+    let demo = temp.path().join("demo");
+    adapter_at(&demo, "demo", "1.0.0");
+
+    for (id, name, dir) in [("suite-a", "Suite A", &suite_a), ("demo", "Demo", &demo)] {
+        request(
+            &root,
+            "save_plugin",
+            json!({"revision":revision_of(&root),"plugin":{"id":id,"name":name,"source":dir,
+                "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+                "distributions":[{"harness":"antigravity","path":dir,"version":"1.0.0"}]}}),
+        )
+        .unwrap();
+    }
+
+    // Full plan records surface warnings and persists them into sync status.
+    let full = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(full["surface_warnings"].as_array().unwrap().len(), 1, "{full}");
+    let sync = snapshot(&root)["sync"].clone();
+    assert_eq!(sync["surface_warnings"], full["surface_warnings"], "{sync}");
+    assert_eq!(sync["warnings"], full["warnings"], "{sync}");
+
+    // Single-plugin plan for the blocked plugin must not emit a surface warning for unrelated plugins.
+    let blocked_single = request(&root, "plan", json!({"target_id": "agy", "plugin_id": "demo"})).unwrap();
+    assert_eq!(blocked_single["surface_warnings"], json!([]), "{blocked_single}");
+}
+
+#[test]
+fn plan_counts_unmanaged_installed_skills_on_non_exclusive_harness() {
+    let (temp, root, config, _) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+
+    let unmanaged = config.join("plugins").join("unmanaged-kit");
+    adapter_at(&unmanaged, "unmanaged-kit", "1.0.0");
+    for index in 0..7 {
+        let skill = unmanaged.join("skills").join(format!("ext-{index}"));
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+    }
+
+    let managed = temp.path().join("managed-kit");
+    adapter_at(&managed, "managed-kit", "1.0.0");
+    for index in 0..7 {
+        let skill = managed.join("skills").join(format!("own-{index}"));
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+    }
+    request(
+        &root,
+        "save_plugin",
+        json!({"revision":revision_of(&root),"plugin":{"id":"managed-kit","name":"Managed Kit","source":managed,
+            "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
+            "distributions":[{"harness":"antigravity","path":managed,"version":"1.0.0"}]}}),
+    )
+    .unwrap();
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["surface_warnings"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["surface_warnings"][0]["exposed_skills"], 16, "{plan}");
+    assert_eq!(plan["surface_warnings"][0]["unmanaged_skills"], 8, "{plan}");
+}
+
+#[test]
+fn opencode_plan_detects_installed_original_by_package_json_and_path_leaf() {
+    let (temp, root, profile, artifact) = fixture();
+    let s = snapshot(&root);
+    request(
+        &root,
+        "save_target",
+        json!({"revision":s["registry"]["revision"],"target":{"id":"oc","harness":"opencode","name":"OpenCode","root":profile,"executable":"","exclusive":false,"enabled":true}}),
+    )
+    .unwrap();
+
+    // Unmanaged OpenCode plugin whose folder is generic but package.json names `@vendor/story-kit`.
+    let ext_dir = temp.path().join("external-plugin");
+    fs::create_dir_all(&ext_dir).unwrap();
+    fs::write(
+        ext_dir.join("package.json"),
+        r#"{"name":"@vendor/story-kit","version":"1.0.0","type":"module"}"#,
+    )
+    .unwrap();
+    fs::write(
+        profile.join("opencode.json"),
+        json!({"plugins": [ext_dir.to_string_lossy()]}).to_string(),
+    )
+    .unwrap();
+
+    fs::write(
+        artifact.join("sources.json"),
+        r#"{"plugin":{"slug":"example","replaces":["story-kit"]}}"#,
+    )
+    .unwrap();
+    plugin(&root, &artifact);
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["overlaps"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["overlaps"][0]["kind"], "installed_original", "{plan}");
+    assert_eq!(plan["overlaps"][0]["replaced"], "story-kit", "{plan}");
+}

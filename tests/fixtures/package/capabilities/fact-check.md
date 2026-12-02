@@ -24,7 +24,11 @@ Lists the claims of a draft and reports what each source supports.
 
 ## Output handoff
 
-Return every required output key as a JSON string. For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
+Return every required output key as a JSON string:
+- `claims_table`: `{"claims": [{"claim": "<text>", "verdict": "supported | unsupported | not-checked", "source_ref": "<citation or reason>"}]}`
+- `corrections`: `{"items": [{"claim": "<text>", "replacement": "<corrected wording or reason none exists>"}]}` (or `{"items": [], "note": "none needed"}`)
+
+For a mapped step, submit them through the coordinator's `record` command with the step's `map_id` and `capability`; for a direct step, run the `record --direct` line the step carries. Read earlier outputs from the step's `recorded_outputs`.
 
 ## Checks
 

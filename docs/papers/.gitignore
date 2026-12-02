@@ -1,0 +1,3 @@
+# Ignore downloaded third-party PDF papers (keep only Markdown index and notes in Git)
+*.pdf
+pdfs/
