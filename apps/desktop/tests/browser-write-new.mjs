@@ -215,7 +215,7 @@ await test('New project: the payload is what was typed; the run shows above the 
   const [cardBox, tableBox] = [await card.boundingBox(), await page.getByRole('table', { name: 'Projects' }).boundingBox()];
   assert.ok(cardBox && tableBox && cardBox.y + cardBox.height <= tableBox.y + 1, 'the run is above the list');
   assert.equal(await newButton(page).isDisabled(), true);
-  assert.match(await newButton(page).locator('xpath=..').getAttribute('title'), /one AI run goes at a time/);
+  assert.match(await newButton(page).getAttribute('title'), /one AI run goes at a time/);
   assert.equal(await page.getByRole('button', { name: 'Docs Kit', exact: true }).count(), 0, 'the project is not listed before the run ends');
   const read = (await callsOf(app, 'projects')).length;
   await finish(page);
