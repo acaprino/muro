@@ -12,3 +12,7 @@ Never compile, build or lint on this machine (`cargo`, `tauri`, `tsc`, `vite bui
 request, to build or test locally overrides this. See "Nothing is compiled on this machine" in AGENTS.md.
 "This machine" is the owner's own computer, for Claude Code and Codex alike. In a cloud session (not the owner's computer)
 compiling, building, linting and testing are allowed, `cargo` included; when in doubt, treat the session as local.
+
+## Markdown documentation
+
+Do not add, run, or require automated checks of the repository's Markdown documentation, including its formatting, links, contents, and consistency with code. Review documentation changes by reading them. Test executable behavior, including Markdown input or output where the product supports it.
