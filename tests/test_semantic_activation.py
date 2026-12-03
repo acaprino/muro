@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from muro import build_release, parse_capabilities
+from muro.state_location import state_directory
 from muro.adapters import _skill
 from muro.cli import main as cli_main
 from muro.core import validate_plugin_identity
@@ -240,7 +241,7 @@ def test_turn_reminder_and_active_state_anchor_helpers(tmp_path):
 
     valid_map_id = "a" * 32
     state_dir = tmp_path / ".pressroom"
-    state_dir.mkdir()
+    state_dir.mkdir(parents=True)
     assert active_state_anchor(state_dir, "Pressroom") == ""
     (state_dir / "state.json").write_text(json.dumps({
         "schema_version": 2, "map_status": "active", "map_id": valid_map_id,
@@ -338,8 +339,10 @@ def test_subprocess_hosts_register_turn_reminder_only_on_opt_in(portable_project
 def test_in_process_hosts_emit_turn_reminder_and_state_anchor(tmp_path, monkeypatch):
     work = tmp_path / "workspace"
     work.mkdir()
-    state_dir = work / ".pressroom"
-    state_dir.mkdir()
+    subprocess.run(["git", "init", "--quiet", str(work)], check=True)
+    subprocess.run(["git", "-C", str(work), "remote", "add", "origin", "../local-origin"], check=True)
+    state_dir = state_directory(work, "pressroom")
+    state_dir.mkdir(parents=True)
     valid_map_id = "b" * 32
     (state_dir / "state.json").write_text(json.dumps({
         "schema_version": 2, "map_status": "active", "map_id": valid_map_id,
@@ -402,6 +405,9 @@ console.log(JSON.stringify({sameRef: event.system === system, system: event.syst
     (h_root / "skills" / "pressroom").mkdir(parents=True)
     (h_root / "skills" / "pressroom" / "SKILL.md").write_text("---\nname: pressroom\n---\n# P\n", encoding="utf-8")
     (h_root / "policy.md").write_text("STATIC POLICY", encoding="utf-8")
+    location = h_root / "skills" / "pressroom" / "muro" / "state_location.py"
+    location.parent.mkdir(parents=True, exist_ok=True)
+    location.write_bytes((Path(__file__).parents[1] / "muro" / "state_location.py").read_bytes())
     write_hermes_adapter(h_root, plugin, True, reminder=reminder)
     spec = importlib.util.spec_from_file_location("hermes_rem_test", h_root / "__init__.py")
     mod = importlib.util.module_from_spec(spec)

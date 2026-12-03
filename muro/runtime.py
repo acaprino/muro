@@ -19,7 +19,9 @@ from .core import CHECK_STATUSES, parse_capability, parse_router, validate_capab
 from .delivery import (PACKAGE_SERVER_ACTION, allows_empty_catalog, load_delivery, validate_delivery,
                        unregistered_active_hooks)
 from .entries import load_entries
+from .state_location import state_directory, import_legacy_state, legacy_directory
 from .routing import (
+    LEGACY_HANDOFF, STRUCTURED_HANDOFF,
     catalog_entries,
     catalog_digest,
     resolve_selection,
@@ -30,6 +32,9 @@ from .routing import (
     validate_classification,
     validate_stack,
 )
+
+# Release generation reads this declaration without executing a package-supplied runtime.
+COORDINATOR_PROTOCOL = 1
 
 _LEGACY_DEFAULT_DETECTORS: list[dict[str, Any]] = [
     {
@@ -156,7 +161,7 @@ def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
 
 
 class Coordinator:
-    def __init__(self, package_root: Path, project_root: Path):
+    def __init__(self, package_root: Path, project_root: Path, *, migrate_legacy: bool = True):
         self.package_root = package_root.resolve()
         self.project_root = project_root.resolve()
         self.rows = parse_router(self.package_root / "ROUTER.md")
@@ -196,7 +201,9 @@ class Coordinator:
         self.entries = (load_entries(self.package_root) or {}).get("entries", [])
         self.conflicts = {key: cap.conflicts for key, cap in self.capabilities.items()}
         self.digest = catalog_digest(self.catalog, self.capabilities, self.routing_prompt, delivery)
-        self.state_dir = self.project_root / f".{slug}"
+        self.state_dir = state_directory(self.project_root, slug)
+        if migrate_legacy:
+            import_legacy_state(self.project_root, slug, self.state_dir)
         self._last_stack: set[str] | None = None
         self._last_classification: dict | None = None
         self._new_map = False
@@ -208,18 +215,6 @@ class Coordinator:
     @property
     def context_outputs_path(self) -> Path:
         return self.state_dir / "context-outputs.json"
-
-    @property
-    def classification_path(self) -> Path:
-        """Where the host writes its decision with its own file tool before a one-line plan call."""
-        return self.state_dir / "classification.json"
-
-    def ensure_gitignore(self) -> None:
-        """Keep the coordinator's state out of the consumer project's commits."""
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        ignore = self.state_dir / ".gitignore"
-        if not ignore.exists():
-            ignore.write_text("*\n", encoding="utf-8")
 
     def _direct_outputs(self) -> dict[str, str]:
         if not self.context_outputs_path.is_file():
@@ -351,7 +346,7 @@ class Coordinator:
     @contextmanager
     def _transaction(self):
         """Serialize the whole read/modify/write operation across host processes."""
-        self.ensure_gitignore()
+        self.state_dir.mkdir(parents=True, exist_ok=True)
         lock = self.state_dir / ".write-lock"
         token = uuid.uuid4().hex
         try:
@@ -386,6 +381,10 @@ class Coordinator:
         if not isinstance(token, str) or not token.strip():
             raise ValueError("unlock requires a nonempty --token")
         lock = self.state_dir / ".write-lock"
+        if not self.state_dir.exists():
+            lock = legacy_directory(self.project_root, self.plugin_slug) / ".write-lock"
+        if lock.is_symlink() or lock.resolve() != lock.parent.resolve() / lock.name:
+            raise ValueError(f"Refusing to recover a linked write lock: {lock}")
         if not lock.is_file():
             raise ValueError("No active write lock found")
         try:
@@ -396,7 +395,7 @@ class Coordinator:
             raise ValueError("State is busy: lock has no recovery token and cannot be unlocked by token")
         if info["token"] != token:
             raise ValueError("Lock token mismatch; refusing to remove active lock")
-        reclaimed = self.state_dir / f".write-lock.reclaim.{uuid.uuid4().hex}"
+        reclaimed = lock.with_name(f".write-lock.reclaim.{uuid.uuid4().hex}")
         lock.replace(reclaimed)
         reclaimed.unlink()
         return {"mode": "unlocked", "unlocked": True, "token": token}
@@ -460,7 +459,7 @@ class Coordinator:
         result["scope"] = (f"This step is {plan[0]} only. Later steps: {later}. Do not start their work now: submit this "
                            "step first; the result is the next step.")
         result["submit"] = (f'step --project "{self.project_root}" --map-id {state["map_id"]} --capability {plan[0]} '
-                            f'--step-data "{self.state_dir / "step.json"}"')
+                            f'--step-json <json>')
         return result
 
     def _instruction(
@@ -501,7 +500,7 @@ class Coordinator:
             # One-line handoff for an unmapped step; without it a live host left
             # required_outputs unrecorded (live run, 2026-11-14).
             result["submit"] = (f'record --project "{self.project_root}" --direct --capability {cap_id} '
-                                f'--outputs "{self.state_dir / "outputs.json"}"')
+                                f'--outputs-json <json>')
         return result
 
     def _effective_checks(self, state: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -541,7 +540,7 @@ class Coordinator:
             "checks": list(dict.fromkeys(check for checks in owners.values() for check in checks)),
             "checks_by_capability": owners,
             "submit_check": (f'check --project "{self.project_root}" --map-id {state["map_id"]} --capability <owner> '
-                             f'--result "{self.state_dir / "checks.json"}"'),
+                             f'--result-json <json>'),
             "submit_complete": f'complete --project "{self.project_root}" --map-id {state["map_id"]}',
         }
         if conditions:
@@ -600,8 +599,8 @@ class Coordinator:
                     "mode": "classification-required",
                     "context": context,
                     "instructions": ("Classify with the rules under 'Classification rules' in this skill's SKILL.md "
-                                     "(prompts/classify.md). Write the decision JSON with your file tool to "
-                                     "classification_path, then rerun plan on one line with --classification <that file>."
+                                     "(prompts/classify.md). Pass the decision directly to "
+                                     "plan as its payload (CLI: --classification-json)."
                                      + ("" if focus is None else
                                         " Entries marked brief index the capabilities outside the focus; they belong "
                                         "to this same catalog. When any part of the task needs one, rerun plan --compact "
@@ -609,14 +608,14 @@ class Coordinator:
                                         "the ones already in focus) to "
                                         "read its intents, exclusions, tools and constraints, then select it: the plan "
                                         "covers the whole request, not only the capabilities in focus.")),
-                    "classification_path": str(self.classification_path),
+                    "state_dir": str(self.state_dir),
                     "catalog": (compact_catalog(self.catalog) if focus is None
                                 else focused_catalog(self.catalog, focus, self.entries)),
                 }
             return {
                 "mode": "classification-required",
                 "context": context,
-                "instructions": self.routing_prompt,
+                "instructions": self.routing_prompt.replace(LEGACY_HANDOFF, STRUCTURED_HANDOFF),
                 "catalog": self.catalog,
             }
         route = validate_classification(classification, context, self.capabilities)
@@ -1038,7 +1037,7 @@ def _run_turn_reminder(package_dir: Path, project_arg: Path | None, hook_event: 
         payload = _read_hook_payload(hook_event)
         project_dir = _resolve_hook_project(project_arg, payload)
         slug = str(plugin.get("slug") or plugin["command"])
-        anchor = active_state_anchor(project_dir / f".{slug}", str(plugin["name"]))
+        anchor = active_state_anchor(state_directory(project_dir, slug), str(plugin["name"]))
         if hook_event == "PreInvocation" and not _should_emit_pre_invocation(payload, bool(anchor)):
             return 0
         parts = [turn_reminder(plugin, [True] if has_caps else [], entries)]
@@ -1069,7 +1068,7 @@ def runtime_main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
     parser.add_argument("action", choices=("plan", "resume", "record", "check", "complete", "step", "unlock",
-                                           "session-context", "turn-reminder", PACKAGE_SERVER_ACTION))
+                                           "session-context", "turn-reminder", "coordinator-server", PACKAGE_SERVER_ACTION))
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=None)
     parser.add_argument("--task", default="")
@@ -1101,6 +1100,9 @@ def runtime_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hook-event", choices=("SessionStart", "SubagentStart", "UserPromptSubmit", "PreInvocation"),
                         help="session-context or turn-reminder: emit the host's JSON envelope for this hook event")
     args = parser.parse_args(argv)
+    if args.action == "coordinator-server":
+        from .coordinator_server import serve
+        return serve(args.package)
     if args.action == PACKAGE_SERVER_ACTION:
         from .package_server import serve
         return serve(args.package)  # before any catalog is loaded: the server reads only its own file
@@ -1154,7 +1156,7 @@ def runtime_main(argv: list[str] | None = None) -> int:
         stdin_text = sys.stdin.read() if stdin_consumers == 1 else None
 
         project_dir = args.project if args.project is not None else Path.cwd()
-        coordinator = Coordinator(args.package, project_dir)
+        coordinator = Coordinator(args.package, project_dir, migrate_legacy=args.action != "unlock")
         if args.action == "plan":
             stack = detect_stack(
                 project_dir,
@@ -1163,8 +1165,6 @@ def runtime_main(argv: list[str] | None = None) -> int:
                 conflict_groups=coordinator.stack_conflicts,
             )
             classification = _load_cli_json(args.classification, args.classification_json, "classification", stdin_text)
-            if args.classification not in (None, "-") and Path(args.classification).resolve().parent == coordinator.state_dir:
-                coordinator.ensure_gitignore()
             preserved = [s.strip() for s in args.preserve_completed.split(",") if s.strip()] or None
             focus = None
             if args.focus is not None or args.brief:

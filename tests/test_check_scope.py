@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from muro.state_location import state_directory
 from muro.core import Capability, validate_check_scope
 from muro.routing import catalog_digest
 from muro.runtime import Coordinator
@@ -79,7 +80,7 @@ def test_each_step_lists_only_the_checks_of_its_intent(package, tmp_path):
                                    second["map_id"], "manuscript-files#2")
     assert done["mode"] == "completed"
     assert done["checks_by_capability"] == {"manuscript-files#1": edit_checks, "manuscript-files#2": CONVERSION_CHECKS}
-    text = (tmp_path / "consumer" / ".pressroom" / "map.md").read_text(encoding="utf-8")
+    text = (state_directory(tmp_path / "consumer", "pressroom") / "map.md").read_text(encoding="utf-8")
     assert "conversion_loss_reported (manuscript-files#1): not-applicable" in text
     assert "structure_read_before_edit (manuscript-files#2)" not in text
     assert "edit_verified (manuscript-files#2)" not in text
@@ -89,7 +90,7 @@ def test_a_check_of_another_intent_is_rejected_and_nothing_is_recorded(package, 
     coordinator, first = start(package, tmp_path)
     second = coordinator.step_atomic({"outputs": outputs("#1"), "checks": passed(EDIT_CHECKS[1:]) + NO_STRUCTURE},
                                      first["map_id"], "manuscript-files#1")
-    state_path = tmp_path / "consumer" / ".pressroom" / "state.json"
+    state_path = state_directory(tmp_path / "consumer", "pressroom") / "state.json"
     before = state_path.read_text(encoding="utf-8")
     with pytest.raises(ValueError, match="does not apply to step manuscript-files#2"):
         coordinator.step_atomic({"outputs": outputs("#2"),
@@ -110,7 +111,7 @@ def test_not_applicable_needs_a_declared_condition(package, tmp_path):
 
 def test_a_tampered_state_with_a_foreign_check_is_refused(package, tmp_path):
     coordinator, first = start(package, tmp_path)
-    state_path = tmp_path / "consumer" / ".pressroom" / "state.json"
+    state_path = state_directory(tmp_path / "consumer", "pressroom") / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     state["results"].append({"name": "edit_verified", "status": "pass", "evidence": "forged",
                              "capability": "manuscript-files#2"})

@@ -4,6 +4,7 @@ import shutil
 
 import pytest
 
+from muro.state_location import state_directory
 from muro.runtime import Coordinator
 from routing_helpers import FIXTURE, copy_delivery, copy_prompts, decision, declare_prerequisite, proposed
 
@@ -32,7 +33,7 @@ def test_scroll_task_proposes_ordered_steps_without_writing_map(package, tmp_pat
     assert result["mode"] == "confirm"
     assert result["plan"] == SCROLL_STORY
     assert "instructions" not in result
-    assert not (tmp_path / "consumer" / ".muro" / "map.md").exists()
+    assert not (state_directory(tmp_path / "consumer", "muro") / "map.md").exists()
 
 
 def test_single_step_needs_no_map_or_confirmation(package, tmp_path):
@@ -64,7 +65,7 @@ def test_confirm_then_record_advances_one_step_at_a_time(package, tmp_path):
     assert final["map_id"] == map_id
     assert list(final["checks_by_capability"]) == ["story-brief", "pacing-spec", "scroll-build-gsap"]
     assert final["results"] == []
-    text = (tmp_path / "consumer" / ".muro" / "map.md").read_text(encoding="utf-8")
+    text = (state_directory(tmp_path / "consumer", "muro") / "map.md").read_text(encoding="utf-8")
     assert "## Plan" in text and "## Outputs" in text
     assert "scroll-build-gsap" in text
 
@@ -75,7 +76,7 @@ def test_existing_outputs_skip_prerequisites_on_resume(package, tmp_path):
     # An after prerequisite needs one check scope (ADR-0018): story-brief scopes two, series-concept one.
     declare_prerequisite(package, "pacing-spec", "series-concept")
     coordinator = Coordinator(package, tmp_path / "consumer")
-    state = tmp_path / "consumer" / ".muro" / "state.json"
+    state = state_directory(tmp_path / "consumer", "muro") / "state.json"
     state.parent.mkdir(parents=True)
     task = "Plan a story and build its scroll movement"
     route = decision(coordinator, task, ["scroll-build-gsap"], {"stack:gsap"})

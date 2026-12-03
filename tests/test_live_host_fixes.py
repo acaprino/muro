@@ -72,7 +72,7 @@ def test_a_mapped_step_names_its_scope_the_remaining_steps_and_how_to_submit(coo
     assert step["remaining_steps"] == ["scroll-build-css"]
     submit = step["submit"]
     assert submit.startswith("step ") and f"--map-id {step['map_id']}" in submit
-    assert "--capability pacing-spec" in submit and "step.json" in submit
+    assert "--capability pacing-spec" in submit and "--step-json" in submit
     assert str(coordinator.project_root) in submit
     assert "scroll-build-css" in step["scope"] and "only" in step["scope"]
     nxt = coordinator.record({"pacing-plan": "fade 24px", "reduced-motion": "static"}, step["map_id"], "pacing-spec")

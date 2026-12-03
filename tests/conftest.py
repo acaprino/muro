@@ -56,3 +56,9 @@ def portable_project(tmp_path):
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     return project
 
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_coordinator_state(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("MURO_STATE_HOME", str(tmp_path_factory.mktemp("coordinator-state")))
+        yield

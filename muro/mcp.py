@@ -179,6 +179,11 @@ def call_tool(name: str, arguments: dict[str, Any], default_manifest: Path,
 
 def serve(default_manifest: Path, tools: frozenset[str] | None = None) -> int:
     """Serve MCP on stdio until stdin closes: every tool, or only `tools` (listed and callable alike)."""
+    return serve_tools("muro", tool_definitions(tools),
+                       lambda name, arguments: call_tool(name, arguments, default_manifest, tools))
+
+
+def serve_tools(server_name: str, definitions: list[dict], dispatch: Callable) -> int:
     for message in read_messages(sys.stdin):
         if message is None:
             write_message(error(None, PARSE_ERROR, "Parse error"))
@@ -192,21 +197,21 @@ def serve(default_manifest: Path, tools: frozenset[str] | None = None) -> int:
             write_message(result(msg_id, {
                 "protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "muro", "version": __version__},
+                "serverInfo": {"name": server_name, "version": __version__},
             }))
             continue
         if method == "ping":
             write_message(result(msg_id, {}))
             continue
         if method == "tools/list":
-            write_message(result(msg_id, {"tools": tool_definitions(tools)}))
+            write_message(result(msg_id, {"tools": definitions}))
             continue
         if method == "tools/call":
             params = message.get("params") or {}
             name = params.get("name", "")
             arguments = params.get("arguments") or {}
             try:
-                code, text = call_tool(name, arguments, default_manifest, tools)
+                code, text = dispatch(name, arguments)
             except Exception as exc:  # a tool bug must not kill the server
                 code, text = 1, f"{type(exc).__name__}: {exc}"
             write_message(result(msg_id, tool_result(text or f"exit {code}", code != 0)))

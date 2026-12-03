@@ -8,6 +8,7 @@ import json
 
 from muro import check_sources, parse_capabilities, parse_router, validate_plugin_identity
 from muro import guide
+from muro.state_location import state_directory
 from muro.cli import main
 from muro.core import validate_capabilities_and_router
 from muro.custom_instructions import provenance_ids
@@ -162,7 +163,7 @@ def test_a_copy_of_the_fixture_runs_under_its_own_slug_and_plans_its_documented_
     package = copy_fixture(tmp_path / "package")
     assert (package / "prompts" / "classify.md").is_file()
     coordinator = Coordinator(package, tmp_path / "consumer")
-    assert coordinator.state_dir == tmp_path / "consumer" / ".pressroom"
+    assert coordinator.state_dir == state_directory(tmp_path / "consumer", "pressroom")
     task = "Plan a new story, decide how it moves and build it with GSAP"
     request = coordinator.propose(task, {"stack:gsap"})
     assert [entry["id"] for entry in request["catalog"]] == CAPABILITIES
