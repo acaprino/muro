@@ -53,6 +53,7 @@ Your list says which plugin goes on which harness. The strip at the top of **Syn
 
 - Nothing changes until you press **Apply all N changes**. Muro first checks that your list, the inventories and the prepared builds are still the ones it compared; if they are not, or if something is not ready, it opens **Review** instead.
 - A plugin that is not ready (no build for one of its harnesses, or a harness that cannot be read) does not stop the rest: **Review** lists it under **Not ready yet** and applies what is ready. On a harness with such a problem nothing is uninstalled.
+- If an Antigravity session holds a plugin folder during an update, Sync applies the other ready installs and updates. Activity names the deferred update and any removals held on that harness. Codex plugins marked as installed by default stay installed.
 - A check right after a sync finds nothing to do.
 
 <img src="docs/assets/screenshots/sync-in-sync.png" alt="Sync page after a sync: Everything is in sync, with the last check and last sync times, and every plugin's installed version in each harness column." width="880">
@@ -136,6 +137,7 @@ Then, on **Sync**, **Add plugin**: give its source (a repository, a local folder
 ### Keep everything up to date
 
 - **Check now** looks for a newer version of every plugin under its update policy. The **Needs action** filter shows the plugins with a change waiting, and **Review** lists every update before **Apply all** installs them.
+- Saving a tracked local `.mp` triggers a background check, including while automatic installation is paused.
 - Or turn on **Settings → Background → Automatic sync** and choose how often it runs. Each run checks every plugin for updates and applies the changes.
 
 ### A plugin on a harness it was not made for

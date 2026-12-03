@@ -64,6 +64,8 @@ test('removals are confirmed with their number or left out, and are counted only
   assert.deepEqual(skip.progress, { plan_id: 'plan-1', total: 1, names: 'Package' }, 'the removals are not in the run, nor in the names');
   assert.deepEqual(executedOf(p, 'skip').map(o => o.kind), ['install']);
   assert.deepEqual(executedOf(p, 'confirm').map(o => o.kind), ['install', 'remove', 'remove']);
+  const marketplace = { ...op('remove-marketplace'), plugins: ['old@broken'] };
+  assert.equal(applyRequest(plan([marketplace]), 'skip'), null);
 });
 
 test('blockers and removals together: allow_blocked and the removal choice both go', () => {
@@ -79,6 +81,7 @@ test('what an apply says: the changes applied, the removals left out and the blo
   assert.equal(appliedMessage(many, { skipped_removals: 31 }), '1 change applied. 31 removals left out.', 'the removals that were left out are not applied');
   assert.equal(appliedMessage(plan([op('install')], ['x']), { left_out: ['x'] }), '1 change applied. 1 left out.');
   assert.equal(appliedMessage(plan([op('install'), op('update'), op('remove')], ['x']), { skipped_removals: 1, left_out: ['x'] }), '2 changes applied. 1 removal left out. 1 left out.');
+  assert.equal(appliedMessage(plan([op('install'), op('update')]), { applied: 1, left_out: ['Antigravity plugin in use'] }), '1 change applied. 1 left out.');
 });
 
 // ---------- the note ----------

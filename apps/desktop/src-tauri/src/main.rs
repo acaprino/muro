@@ -84,7 +84,7 @@ impl Backend {
             }
             "sync_now" => self
                 .gate
-                .run(|| self.client.request(action, payload))
+                .run(|| self.send(action, payload, progress))
                 .context("Muro is closing")?,
             "apply" => self
                 .gate
@@ -286,8 +286,7 @@ impl Background {
 
     /// Continuously watches tracked `.mp` files and enabled harness folders (lightweight stdlib
     /// metadata scan every `POLL`) and also runs periodic remote checks at `interval_minutes`.
-    /// When `auto_sync` is on, local changes trigger an immediate sync applying only the categories
-    /// enabled in settings (`auto_install_update`, `auto_restore`, `auto_remove_unlisted`).
+    /// Project changes trigger a check even while automatic installation is paused.
     fn run(&self) {
         self.refresh();
         let mut synced: Option<Instant> = None;
@@ -318,10 +317,8 @@ impl Background {
                         .saturating_mul(60),
                 );
                 let current_watch = watch::fingerprint(&self.backend.data);
-                let local_changed = auto_sync
-                    && current_watch.is_some()
-                    && last_watch.is_some()
-                    && current_watch != last_watch;
+                let local_changed = current_watch.zip(last_watch)
+                    .is_some_and(|(current, before)| current.needs_check(before, auto_sync));
                 if synced.is_none_or(|time| time.elapsed() >= interval)
                     || local_changed
                     || turned_on
@@ -329,7 +326,14 @@ impl Background {
                     synced = Some(Instant::now());
                     self.sync(auto_sync);
                     refreshed = Instant::now();
-                    last_watch = watch::fingerprint(&self.backend.data);
+                    // A project may have been saved after this run read it; keep the pre-sync
+                    // project fingerprint so the next poll can see that save.
+                    last_watch = current_watch.or(last_watch).map(|mut before| {
+                        if let Some(after) = watch::fingerprint(&self.backend.data) {
+                            before.harnesses = after.harnesses;
+                        }
+                        before
+                    });
                 } else {
                     if current_watch.is_some() {
                         last_watch = current_watch;

@@ -44,6 +44,10 @@ fn main() {
                         "installed":true,"enabled":table["enabled"].as_bool().unwrap_or(true)}));
                 }
             }
+            if let Ok(bytes) = fs::read(home.join("catalog-installed.json")) {
+                let catalog: Vec<Value> = serde_json::from_slice(&bytes).expect("catalog fixture");
+                installed.extend(catalog);
+            }
             println!("{}", json!({"installed":installed,"available":[]}));
         }
         ["plugin", "marketplace", "list", "--json"] => {

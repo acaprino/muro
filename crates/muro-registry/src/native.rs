@@ -504,6 +504,9 @@ fn codex_entries(installed: &[Value], root: &Path) -> Vec<Value> {
             };
             let path = folder.map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
             let mut entry = json!({"id":p["pluginId"],"name":p["name"],"version":p["version"].as_str().unwrap_or(""),"path":path,"managed":false});
+            if p["installPolicy"] == "INSTALLED_BY_DEFAULT" {
+                entry["removal_protected"] = json!(true);
+            }
             if let Some(enabled) = p["enabled"].as_bool() {
                 entry["enabled"] = json!(enabled);
             }

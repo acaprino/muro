@@ -204,6 +204,7 @@ test('the sources a check could not resolve are counted, with or without a plan'
 test('unlisted gives the plugins outside the list of enabled harnesses with a complete inventory, with their index',()=>{
  const s=snapshot(),t=s.registry.targets[0];
  s.inventory[0].plugins.push({id:'a',name:'A',version:'1',path:'/a',managed:false},{id:'b',name:'B',version:'1',path:'/b',managed:true},{id:'c',name:'C',version:'3',path:'/c',managed:false});
+ s.inventory[0].plugins.push({id:'default@codex',name:'Default',version:'1',path:'',managed:false,removal_protected:true});
  assert.deepEqual(unlisted(s),[{target:t,plugin:s.inventory[0].plugins[1],index:1},{target:t,plugin:s.inventory[0].plugins[3],index:3}]);
  s.inventory[0].complete=false;assert.deepEqual(unlisted(s),[]);
  s.inventory[0].complete=true;t.enabled=false;assert.deepEqual(unlisted(s),[]);
@@ -270,6 +271,13 @@ test('sameOperations compares the operations of two plans in any order, and neve
  assert.equal(sameOperations(a,plan([op('install','','2','a'),op('update','1','3','b')])),false,'another version is another operation');
  assert.equal(sameOperations(a,plan([op('install','','2','a'),op('remove','1','','b')])),false,'another kind is another operation');
  assert.equal(sameOperations(null,null),false);assert.equal(sameOperations(a,null),false);assert.equal(sameOperations(plan([]),plan([])),true);
+});
+
+test('Apply all reviews a different build even when the version is the same',()=>{
+ const update=op('update','2','2','pkg');
+ const shown=plan([{...update,artifact:{digest:'first'}}]);
+ const fresh=plan([{...update,artifact:{digest:'second'}}]);
+ assert.equal(mustReview(shown,fresh),true);
 });
 
 test('a column the record cannot describe is unseen, and never ok',()=>{

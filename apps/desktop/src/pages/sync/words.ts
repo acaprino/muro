@@ -2,7 +2,7 @@
 // lines of times, what an apply sends and what it says afterwards. Pure (no React, no toolkit), so Node tests them (tests/sync-state.test.ts); the
 // state that uses them is useSync.tsx. What a plan means for a cell or a harness is model.ts's; these only say it in words.
 import type { ApplyProgress, Operation, Plan, Snapshot } from '../../types.ts';
-import { appliedNotice, applyPayload, currentPlan, nextCheck, stamp, syncHeadline } from '../../model.ts';
+import { appliedNotice, applyPayload, currentPlan, nextCheck, stamp, syncHeadline, uninstalls } from '../../model.ts';
 import type { SyncHeadline } from '../../model.ts';
 import { plural } from '../../words.ts';
 
@@ -10,7 +10,7 @@ import { plural } from '../../words.ts';
 export type Choice = 'confirm' | 'skip';
 
 /** The operations an apply runs: those the plan holds (they are the ready ones; what is not ready is in `blockers`, never an operation), and with `skip` not the removals. */
-export const executedOf = (plan: Plan, choice: Choice): Operation[] => plan.operations.filter(o => choice === 'confirm' || o.kind !== 'remove');
+export const executedOf = (plan: Plan, choice: Choice): Operation[] => plan.operations.filter(o => choice === 'confirm' || !uninstalls(o));
 
 /** What an apply of a plan sends and what it will run. */
 export interface ApplyRequest {
@@ -27,9 +27,10 @@ export function applyRequest(plan: Plan, choice: Choice): ApplyRequest | null {
 }
 
 /** What the notice says after an apply: the changes it applied, the removals it left out (`skipped_removals` of the answer) and the blockers it left out (`left_out`). */
-export function appliedMessage(plan: Plan, answer: Pick<Snapshot, 'skipped_removals' | 'left_out'>): string {
+export function appliedMessage(plan: Plan, answer: Pick<Snapshot, 'applied' | 'skipped_removals' | 'left_out'>): string {
   const skipped = answer.skipped_removals ?? 0, left = answer.left_out?.length ?? 0;
-  return `${appliedNotice(plan.operations.length - skipped, skipped)}${left ? ` ${left} left out.` : ''}`;
+  const applied = answer.applied ?? plan.operations.length - skipped;
+  return `${appliedNotice(applied, skipped)}${left ? ` ${left} left out.` : ''}`;
 }
 
 /** Why the service planned an operation, in the words of the review sheet. Its three generic reasons are its own terms (desired distribution, artifact,
