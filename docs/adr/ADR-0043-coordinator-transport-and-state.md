@@ -30,3 +30,50 @@ For a package with capabilities, the build reads the selected runtime's integer 
 Claude Code, OpenCode, Codex, Antigravity, Pi, Hermes and VS Code Copilot share one acceptance criterion. Using a plugin creates zero coordination files in the consumer project, including hidden files. Each native client must demonstrate both a direct request and a workflow resumed in a fresh session. The resumed workflow keeps its map ID and previously submitted evidence. Compare the project tree before and after each run, including ignored paths. For cross-host resume, use the same project path, user state location, plugin slug and compatible catalog digest.
 
 Discovery returns short descriptions, with routing details available on focus. The selected capability body travels in the tool result. To quantify token savings, compare MCP and CLI runs on the same host, model, task and plugin version, recording input and output tokens for each.
+
+## Amendment of 2026-12-04: what whole jobs in live sessions found
+
+Owner, 2026-12-04, after whole jobs were run in live Claude Code sessions on the packages built with Muro and their
+defects were first corrected in the packages' own repositories: "è lì che devi assolutamente sistemare il motore.
+Quello è il vero fix, non il fix a mano di queste repo". The defects below were in what the runtime answers and in
+the skill it generates, so they are corrected here. The evidence is in
+`docs/verification/2026-12-04-coordinator-live-jobs.md`.
+
+1. **Every answer carries the call that follows it.** Claude Code loads the schema of a plugin's tool only when the
+   tool is first used, so the host called `coordinate` from the skill's text, and the text gave launcher lines only.
+   A catalog answer, a `direct` answer, a step and the final checks now carry the arguments of the next tool call
+   (`submit_arguments`, `submit_check_arguments`, `submit_complete_arguments`) with the values the runtime knows
+   filled in and the host's own marked `<…>`. The launcher line `submit` stays beside them. The generated skill gives
+   the argument form of each action before the launcher examples, which remain the fallback. Each argument of the
+   tool has a description.
+2. **A wrong call says what to pass.** A call without `project` answered `KeyError: 'project'`. It now names the
+   argument and what it holds; an unknown argument is named with the ones the tool takes.
+3. **One meaning, two spellings.** A decision or step data sent as JSON text is read as the object it spells. An
+   output handed over as an object or a list is recorded as its JSON text. Outputs stay text in the map, and an
+   empty, numeric or missing value is refused by name. Python reads a spelling here; it judges nothing.
+4. **An area lists tools by name.** A capability in focus through a discovery entry's name comes with every field
+   and with each tool as `{name, required}`. What the capability uses the tool for comes with its step, and before
+   that when `focus` names the capability by its own id. The choice among an area's capabilities did not use those
+   texts, and they were the larger part of an answer the host refused to keep inline (73,747 characters for three
+   areas of a package with 78 capabilities). The digest is computed on the whole catalog as before.
+5. **The capabilities to judge are named.** Both models tried left out the `needs` judgment of a capability selected
+   alone whose prerequisite did not apply. A catalog answer lists, in `needs_to_judge`, the capabilities it shows
+   that declare conditional prerequisites, with those prerequisites, and the refusal shows the judgment to add. The
+   judgment stays the AI's and stays required (ADR-0012).
+6. **A refinement after the last step.** `--amend` on a completed map now says to repeat the plan call without it,
+   which starts a new map, and how to keep the outputs that still hold.
+7. **The skill says where the method is.** The smaller model loaded a skill and then did a short task by hand,
+   reasoning that the file was too small for the coordinator. The generated skill now states that it holds no method,
+   that the method comes with the step, that size is no reason to skip the calls, and what a task for one capability
+   costs: two calls to reach its instructions and one to hand its result over.
+
+Cost per task: `submit_arguments` adds about 300 characters to a step and about 500 to a catalog answer, where it
+repeats the task text twice. The skill text grows by about 2,100 characters (17,966 to 20,060 for one package),
+read once in each session that invokes it. The tool's schema grows from 1,063 to 2,413 characters on hosts that
+load it at the start of a session. In return an area answer of the largest package measured is 7 to 43 percent
+smaller, and three of its areas together went from 73,330 to 40,306 characters; an answer of a small package, whose
+tools carry little text, grows by the characters of the next call.
+
+Not changed: a check with no declared condition still refuses `not-applicable` (ADR-0018); whether such a check
+needs a condition is a judgment of the package's harmonization. The coordinator protocol number stays 1, since
+nothing was removed or renamed.

@@ -159,7 +159,11 @@ def _validate_needs(selection: dict, capability: Capability, order_steps: list[s
     for item in judged:
         _validate_needs_reference(item["requires"])
     if sorted(step_capability(item["requires"]) for item in judged) != sorted(declared):
-        raise ValueError(f"Selection {identifier} must judge exactly its declared conditional prerequisites: {declared}")
+        shape = ", ".join(f'{{"requires": "{need}", "applies": true|false, "reason": "<why, for this task>"}}'
+                          for need in declared)
+        raise ValueError(f"Selection {identifier} must judge exactly its declared conditional prerequisites: {declared}. "
+                         f'Give that selection "needs": [{shape}]. A prerequisite whose condition does not hold '
+                         "for this task is judged too, with applies false, and is then not selected")
     for item in judged:
         required = item["requires"]
         if not item["applies"] and "#" not in required:

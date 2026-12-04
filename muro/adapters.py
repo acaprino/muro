@@ -146,6 +146,7 @@ def _skill(plugin: dict, host: str, capabilities: list | None = None, classify_p
     if entry or entries:
         first = entry["name"] if entry else f"<{slug}- skill>"
         view = f"--focus {first}[,<another {slug}- skill>…]"
+        tool_read = f', "focus": ["{first}", "<another {slug}- skill>"]}}`'
         choose = (f"1. Read the user's task and relevant project context. Decide which areas of {name} the\n"
                   f"   result needs: the skills named `{slug}-…` in your skill list (without a plugin prefix the\n"
                   f"   host adds){', this one included' if entry else ''}. Name every one of them in `--focus`, where a\n"
@@ -153,6 +154,7 @@ def _skill(plugin: dict, host: str, capabilities: list | None = None, classify_p
         fallback = "" if entry else "\n   When none of them fits, run it with `--brief` in place of `--focus …`."
     else:
         view, fallback = "--brief", ""
+        tool_read = '}`, with `"focus": ["<capability id>"]` to read capabilities in full'
         choose = "1. Read the user's task and relevant project context. Run:\n"
     scope = ""
     if entry:
@@ -201,13 +203,34 @@ words, and the choices it leads to. Classification, plans, maps, steps, records 
 launcher calls are this coordinator's mechanics: run them without announcing or
 recapping them.
 
-Use the `coordinate` tool of the `{plugin["slug"]}-coordinator` server for the actions below.
-Pass the absolute project directory, action and named options. Pass classification, outputs,
-step data or check results directly as `payload`. Use arrays for focus, stack and preserve_completed.
-The launcher examples below are also the fallback when the tool is unavailable. Use its inline
-JSON flags with the host's argument escaping, or stdin. If the shell requires a file, use a unique
-OS temporary file outside the project, pass it with the matching file flag, and remove it in
-a finally block or shell trap even if the command fails.
+This file holds no method. What {name} knows about the work (the procedure, the criteria and the
+checks of what it absorbs) comes back from the coordinator, with the step. Until you have a
+step's instructions the work is done by hand, however small the task and however short the
+file: size is no reason to skip the calls. A task for one capability takes two calls to reach its
+instructions (the catalog, then your decision), with no map and no approval, and one to hand
+its result over.
+
+Use the `coordinate` tool of the `{plugin["slug"]}-coordinator` server for the actions below. Its
+arguments, with `project` the absolute project directory in every call:
+
+- read the catalog: `{{"action": "plan", "project": "<project>", "task": "<user task>"{tool_read}
+- decide: `{{"action": "plan", "project": "<project>", "task": "<same task>", "payload": {{<decision>}}}}`,
+  with `"confirm": true` when the user asked for the work to be done
+- hand a step over: `{{"action": "step", "project": "<project>", "map_id": "<map_id>", "capability": "<step_id>",
+  "payload": {{"outputs": {{"<name>": "<text>"}}, "checks": [{{"name": "<check>", "status": "pass", "evidence": "<what was run or observed>"}}]}}}}`
+- hand over the result of a `direct` answer: `{{"action": "record", "project": "<project>", "direct": true,
+  "capability": "<capability>", "payload": {{"<name>": "<text>"}}}}`
+- `resume` takes nothing more; `complete` takes `map_id`; `check` takes `map_id`, `capability` and the check
+  objects as `payload`. The options of the launcher examples have the same names: `new`, `amend`, `brief`
+  and `verify_files` are true or false, `stack` and `preserve_completed` are arrays like `focus`.
+
+`payload` is the JSON object itself, never its text, and every output value is text. An answer
+carries the arguments of the call that follows it (`submit_arguments`, and at the end
+`submit_check_arguments` and `submit_complete_arguments`): send them with your values in place of the `<…>`
+marks. The launcher examples below describe the same calls and are the fallback where the tool is
+unavailable. Use its inline JSON flags with the host's argument escaping, or stdin. If the shell
+requires a file, use a unique OS temporary file outside the project, pass it with the matching
+file flag, and remove it in a finally block or shell trap even if the command fails.
 The runtime returns its user-local `state_dir` for resumable work.
 
 {choose}   `python {launcher} plan --compact {view} --task "<user task>" --project "<current project>"`.{fallback}
@@ -218,7 +241,11 @@ The runtime returns its user-local `state_dir` for resumable work.
    part of the task needs one, rerun the same command with `--focus <ids>`
    (capability ids or skill names, comma-separated, keeping the ones already in focus) to read its intents,
    exclusions, tools and constraints, then select it: the plan covers the whole
-   request, not only the capabilities in focus. YOU are the AI classifier: apply the Classification
+   request, not only the capabilities in focus. A capability in focus through a skill's
+   name lists its tools by name; what it uses each for comes with its step, and before
+   that when `--focus` names the capability itself. `needs_to_judge`, when present, names
+   the capabilities whose selection carries a `needs` judgment for each prerequisite
+   listed, also for one that does not apply. YOU are the AI classifier: apply the Classification
    rules at the end of this file to the task and the project. Interpret outcomes,
    negations and constraints; never use keyword matching or ask the user to classify skills.
    Check required tools and hook policies for selected capabilities and prerequisites

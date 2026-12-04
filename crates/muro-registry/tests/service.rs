@@ -2837,7 +2837,9 @@ fn antigravity_never_replaces_a_copy_whose_name_differs_only_in_case() {
     assert!(fs::read_to_string(theirs.join("plugin.json")).unwrap().contains("9.0.0"));
 }
 
-// The old name is the same folder as the new one: uninstalling it would remove what was just installed.
+// The old name is the same folder as the new one: uninstalling it would remove what was just installed. Only where
+// a name's case does not make another folder (Windows).
+#[cfg(windows)]
 #[test]
 fn an_antigravity_name_that_changes_only_in_case_is_not_uninstalled_after_the_update() {
     let (_t, root, config, adapter) = antigravity_fixture();

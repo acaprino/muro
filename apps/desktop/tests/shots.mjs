@@ -1,5 +1,5 @@
 // Photographs of every screen of the window (under Sigrid's narrow width the Sync table is two lists: a plugin and a harness are opened from them), on the fake transport and in the fake window of browser-helper.mjs: dark and light, 1440, 860 and 620 px wide, in
-// apps/desktop/tests/shots (the artifact `muro-shots` of Verify), which a person judges. A screen that cannot be reached, or that overflows sideways, fails the run.
+// apps/desktop/tests/shots (the artifact `muro-shots` of .github/workflows/shots.yml, started by hand), which a person judges. A screen that cannot be reached, or that overflows sideways, fails the run.
 //   node apps/desktop/tests/shots.mjs        (MURO_UI_PORT moves the dev server off 1422)
 import { mkdir } from 'node:fs/promises';
 import { open } from './browser-helper.mjs';

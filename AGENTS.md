@@ -58,8 +58,8 @@ say UI work is done: they read files and build nothing. They need the packages
 installed; the Verify workflow runs both, and both gate. Where they were not run, say
 so. The rule `own-class` of `sigrid-check` is on
 (`sigrid-check.config.json`): no class, no style and no stylesheet. The
-artifact `muro-shots` of Verify holds every screen in both schemes, wide and narrow: look
-at it after a change of a screen.
+artifact `muro-shots` holds every screen in both schemes, wide and narrow: after a change of a
+screen, make it with `gh workflow run shots.yml --ref develop` and look at it.
 
 ## Product contract
 
@@ -545,7 +545,7 @@ release never run a package's checks, so a problem of a package (a source that m
 cannot block them. The Verify workflow (`.github/workflows/verify.yml`, the suite's one file, with
 Muro's checks in `.github/verify.json`: every push to and pull request to `develop`, or
 `gh workflow run verify.yml --ref <branch>`; never the `develop` -> `main` pull request or `main`, whose commit the push to `develop` already
-verified) runs every Python test and the desktop jobs: no test names a package, nothing is
+verified) runs every Python test and the desktop checks: no test names a package, nothing is
 deselected, and a test that needs a whole package borrows the neutral fixture
 `tests/fixtures/package/` (`tests/routing_helpers.py`: `FIXTURE`, `copy_fixture`), whose
 sources are remotes that do not exist, so it is validated and never fetched or built. A
@@ -709,6 +709,17 @@ owner requirements, implementation choices and separately approved text. Do not
 rewrite generated ADR/FRD index blocks by hand. If their generators are unavailable,
 add a clearly labeled note outside those blocks. Keep plans outside the repository;
 verification records belong in docs/verification/. Never write new docs/superpowers/.
+
+## Verify on develop is minimal (the owner's rule, 2026-12-04)
+
+"In develop i test devono essere minimi, sia in termini di tempo che di risorse che di soldi, di costo." Verify
+(`.github/verify.json`) is one job on `ubuntu-latest`: the Python suite, the type check, `npm test`, `sigrid-check`,
+`imago-check`, the Rust tests and `cargo clippy` for the Windows target (the Windows-only code is compiled there, with no
+Windows runner; a Rust test that needs Windows is `#[cfg(windows)]`). No browser, no build of the program or the page,
+no shot. The real program on a real window (`.github/scripts/desktop-smoke.ps1`, `apps/desktop/tests/native-shell.mjs`)
+runs in the release, after the build (`build` in `.github/release.json`), and nothing is published when it fails. The
+shots are made by hand (`.github/workflows/shots.yml`). A new heavy check goes to the release if it proves the published
+program, otherwise nowhere.
 
 ## Git
 
