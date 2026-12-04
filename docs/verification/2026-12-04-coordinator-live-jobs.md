@@ -67,7 +67,7 @@ session asked for it before planning. With the engine after, both runs of that r
 ## Whole jobs with a simulated user (`--model sonnet`)
 
 The first message is the task; a second model, holding only a persona, answers what the session asks until the
-work is delivered. Four jobs, one run per engine.
+work is delivered. Five jobs, one run per engine.
 
 | Job | Engine | Calls by tool / by launcher | Refused calls | Ended |
 | --- | --- | --- | --- | --- |
@@ -80,7 +80,20 @@ work is delivered. Four jobs, one run per engine.
 | Validation of a feature, then a refinement (D) | Before | 0 / 5 | 0 | map completed |
 | | After | 13 / 0 | 2, both in the refinement turn | both maps completed |
 
-With the engine before, two of four jobs used the launcher from a shell instead of the tool. With the engine
+A fifth job, on package A with its media vendors replaced by local stand-ins that return labelled placeholder
+files: a new video ad from the competitors' ads to the rendered file. The session named the same three areas with
+both engines.
+
+| Engine | Catalog answer | Refused calls | Plan | Ended |
+| --- | --- | --- | --- | --- |
+| Before | 73,652 characters, refused by the host and saved to a file | 2: unknown arguments, the catalog over the limit | 5 steps: brand, product, competitors' ads, campaign plan, ad video | map left open at its checks |
+| After | kept inline | 0 before the plan; `complete` refused once for a check recorded as failing | 7 steps: the same, with the script and the storyboard before the ad video | map open, with the failing check reported to the user |
+
+With the engine after, the session reported to the user that the clips were placeholders and that the check of
+the finished ad had failed, which is what the stand-ins returned. Cost reported by the host: 2.47 dollars before,
+3.24 after, for two more steps.
+
+With the engine before, two of the four jobs above used the launcher from a shell instead of the tool. With the engine
 after, all four used the tool. The two refusals after are state errors with a stated remedy that the session then
 applied: the amendment of a completed map, then a preserved step that the new plan did not select. The second
 message now names the new plan (added after this run).
@@ -97,6 +110,7 @@ transport matters. Whole suite on the branch: 1,983 passed, 21 skipped (Linux, P
 - No other host. Codex, Antigravity, OpenCode, Pi, Hermes and VS Code Copilot were not installed in this session:
   for them only the generated files and the stdio tool were exercised by the tests.
 - One run per whole job and two per single request: the counts show direction, not rates.
+- No real media vendor was called: the video job proves the route and the handoffs, not a rendered ad.
 - The larger model was not rerun after the change; before it, it had not skipped the coordinator.
 - No blind routing eval was rerun: it reads the whole catalog, which did not change. The area view was exercised
   only by the live sessions above.
