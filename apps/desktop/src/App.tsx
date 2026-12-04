@@ -12,7 +12,7 @@ import { message, plural } from './words.ts';
 import { useRegistry } from './state/registry.tsx';
 import { ProjectJobsProvider, useJobs } from './pages/project/write/useJobs.tsx';
 import { SyncProvider, useSync } from './pages/sync/useSync.tsx';
-import { checkedLine, chipOf, timesLine } from './pages/sync/words.ts';
+import { checkedLine, chipOf, noteOf, noteShown, timesLine } from './pages/sync/words.ts';
 import { Sync, SyncActions, type SyncEntry } from './pages/sync/Sync.tsx';
 import { resolvePlugin } from './pages/sync/registryWrite.ts';
 import { indexProjectPlugins } from './pages/project/write/jobs.ts';
@@ -33,7 +33,8 @@ const PAGES: readonly AppView<Page>[] = [
 
 /** The status row: the state of the sync in a few words and when it was checked and is next (the record the service keeps). The state is the sync state of the window (useSync): a check
  * or an apply under way says so; else the plan this window made, which counts only for the registry revision it was made for, and with none what the service recorded. Said once: the page
- * shows its own words while the registry is read, and on Sync the note under the row says the state, so the row there says only the times, the last sync and the automatic sync with them. */
+ * shows its own words while the registry is read, and on Sync the note under the row says the state, so the row there says only the times, the last sync and the automatic sync with them;
+ * in sync the page draws no note (words.ts `noteShown`), and the chip says it there too. */
 function StatusLine({ snapshot, onSync }: { snapshot: Snapshot | null; onSync: boolean }) {
   const sync = useSync();
   const jobs = useJobs();
@@ -42,7 +43,8 @@ function StatusLine({ snapshot, onSync }: { snapshot: Snapshot | null; onSync: b
   const doing = !onSync && sync.progress ? `Applying ${plural(sync.progress.total, 'change')}…`
     : !onSync && sync.checking ? 'Checking…'
     : backgroundSync === 'syncing' ? 'Background sync…' : backgroundSync === 'checking' ? 'Background check…' : null;
-  const chip = snapshot && !onSync ? chipOf(syncHeadline(snapshot, sync.plan)) : null;
+  const said = snapshot && onSync && noteShown(noteOf(snapshot, sync.plan, { checking: sync.checking, progress: sync.progress }));
+  const chip = snapshot && !said ? chipOf(syncHeadline(snapshot, sync.plan)) : null;
   return (
     <>
       {work ? <Badge tone="info" role="status">{`${plural(work, 'run')} in progress`}</Badge> : null}

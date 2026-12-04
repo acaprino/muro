@@ -200,6 +200,13 @@ The threshold stays 15 and the warning stays non-blocking.
   Sync is not blocked.
 - The overlap warnings are unchanged: two plugins that answer for one skill is
   a state that stays wrong until the list changes.
+- The same holds for the page's own note (the owner, same day: "anche il green
+  everything in sync occupa spazio inutile", "perché non dovrebbe essere in
+  sync?", "al massimo aggiungi un semaforo segnalatore", "nella toolbar, o status
+  bar"). In sync the Sync page draws no note: the chip *In sync* of the status
+  row says it, there as on the other pages (`noteShown` in
+  `apps/desktop/src/pages/sync/words.ts`). The note stays for every other
+  state, a check and an apply under way included.
 
 ## Rejected alternatives (invariants preserved)
 

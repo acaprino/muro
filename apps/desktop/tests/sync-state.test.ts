@@ -4,7 +4,7 @@
 // live in useSync.tsx and are run by the browser tests of the Sync page (tests/browser-sync.mjs, on the fake service).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appliedMessage, applyRequest, checkedLine, chipOf, executedOf, nameList, noteOf, reasonOf, timesLine } from '../src/pages/sync/words.ts';
+import { appliedMessage, applyRequest, checkedLine, chipOf, executedOf, nameList, noteOf, noteShown, reasonOf, timesLine } from '../src/pages/sync/words.ts';
 import type { SyncHeadline } from '../src/model.ts';
 import type { Operation, Plan, Plugin, Snapshot, Target } from '../src/types.ts';
 
@@ -169,6 +169,13 @@ test('everything in sync only when nothing is left to say', () => {
   const expected = { kind: 'ok', tone: 'ok', title: 'Everything is in sync', text: 'What is installed on your harnesses matches your list.', lead: false };
   assert.deepEqual(noteOf(snapshot(), plan([]), nothing), expected);
   assert.deepEqual(noteOf(snapshot(recorded()), null, nothing), expected, 'from the record of a check made by the worker');
+});
+
+test('in sync is the status row\'s chip alone: the page draws its note for every other state, a check and an apply under way included', () => {
+  assert.equal(noteShown(noteOf(snapshot(), plan([]), nothing)), false);
+  assert.equal(noteShown(noteOf(snapshot(), plan([]), { checking: true, progress: null })), true, 'a check of a list in sync says it is checking');
+  assert.equal(noteShown(noteOf(snapshot(), plan([op('update')]), nothing)), true);
+  assert.equal(noteShown(noteOf(snapshot(recorded({ errors: 1 })), plan([]), nothing)), true, 'a source that was not checked is never in sync');
 });
 
 test('a check or an apply under way is what the note says, the apply first', () => {

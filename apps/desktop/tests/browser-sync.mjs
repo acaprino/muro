@@ -30,6 +30,9 @@ const noteTitle = page => page.locator('#sync-state-title');
 const noteText = page => page.locator('#sync-state-text');
 const kind = page => note(page).getAttribute('data-kind');
 const titled = (page, text) => page.waitForFunction(t => document.querySelector('#sync-state-title')?.textContent === t, text);
+/** In sync is said by the chip of the status row alone: the page draws no note then. */
+const inSync = page => status(page).getByText('In sync', { exact: true });
+const synced = async page => { await inSync(page).first().waitFor(); await note(page).waitFor({ state: 'detached' }); };
 /** The action bar, in the frame's action region; its one solid button is `data-variant="default"`. */
 const bar = page => page.locator('[data-slot="app-shell-actions"]');
 const barLabels = page => bar(page).locator('button').evaluateAll(buttons => buttons.map(b => b.textContent.trim()));
@@ -143,7 +146,7 @@ await test('Apply all asks for a fresh plan, applies it at once when it is what 
   await check(app);
   const before = (await app.calls()).length;
   await barButton(page, 'Apply all 1 change').click();
-  await titled(page, 'Everything is in sync');
+  await synced(page);
   const after = (await app.calls()).slice(before);
   assert.deepEqual(after.map(c => c.action), ['plan', 'apply', 'plan'], 'a fresh plan, the apply, then the plan the note reads');
   assert.deepEqual(after[0].payload, {}, 'a whole plan');
@@ -165,7 +168,7 @@ await test('a background sync supersedes a window plan without changing the regi
   await check(app);
   await titled(page, '1 change ready to apply');
   await page.evaluate(async () => { await window.behind.sync(); window.shown(); });
-  await titled(page, 'Everything is in sync');
+  await synced(page);
   assert.equal(await cells(page, 'Package').nth(2).textContent(), '2');
   assert.deepEqual(await barLabels(page), ['Check now']);
   assert.equal(await count(app, 'plan'), 0, 'the window read the worker plan');
@@ -231,7 +234,7 @@ await test('a plugin with no version for a harness: its cell and its column say 
   await head(page, 'Claude Code').getByText('In sync', { exact: true }).waitFor();
   assert.equal(await kind(page), 'blocked');
   assert.match(await noteText(page).textContent(), /^Codex \/ commit-helper: no build for this harness/);
-  assert.equal(await content(page).getByText('Everything is in sync').count(), 0);
+  assert.equal(await inSync(page).count(), 0);
 });
 
 await test('a harness that cannot be read is never in sync: the note names it, the column says so and its cells are unknown', 'changes', {}, async app => {
@@ -241,7 +244,7 @@ await test('a harness that cannot be read is never in sync: the note names it, t
   await check(app);
   assert.equal(await kind(page), 'unreadable');
   assert.equal(await noteTitle(page).textContent(), 'Codex isolated test cannot be read');
-  assert.equal(await content(page).getByText('Everything is in sync').count(), 0);
+  assert.equal(await inSync(page).count(), 0);
   assert.deepEqual(await solid(page).allTextContents(), ['Check now'], 'checking again is what to do');
   await head(page, 'Codex isolated test').getByText('Cannot be read', { exact: true }).waitFor();
   assert.equal(await cells(page, 'Package').nth(2).textContent(), 'Unknown');
@@ -279,7 +282,7 @@ await test('a harness that holds a marketplace it cannot load is read all the sa
   await sheetFoot(page).getByRole('button', { name: 'Apply and uninstall 1 plugin', exact: true }).click();
   await sheet(page).waitFor({ state: 'detached' });
   await notice(page, '2 changes applied.').waitFor();
-  await titled(page, 'Everything is in sync');
+  await synced(page);
   assert.equal(await warning.count(), 0, 'repaired: the warning is gone');
   await head(page, 'Codex isolated test').getByText('In sync', { exact: true }).waitFor();
 });
@@ -303,13 +306,13 @@ await test('with nothing to apply, a source that could not be resolved replaces 
   assert.equal(await kind(page), 'sources');
   assert.equal(await noteTitle(page).textContent(), '1 source could not be checked');
   assert.equal(await noteText(page).textContent(), 'Muro could not resolve it, so it cannot say it is up to date. Check again when it answers.');
-  assert.equal(await content(page).getByText('Everything is in sync').count(), 0);
+  assert.equal(await inSync(page).count(), 0);
   assert.deepEqual(await solid(page).allTextContents(), ['Check now']);
   assert.match(await note(page).textContent(), /Package: Source unreachable/, 'the note lists the source');
   await app.flags({ checkErrors: false });
   await check(app);
-  await titled(page, 'Everything is in sync');
-  assert.doesNotMatch(await note(page).textContent(), /Source unreachable/, 'the list is of the last check');
+  await synced(page);
+  assert.equal(await content(page).getByText('Source unreachable').count(), 0, 'the list is of the last check');
 });
 
 await test('a check this window did not make: the note says what the service recorded, a column that cannot show where says to check, and Apply all with a removal opens the sheet', 'recorded-unseen', {}, async app => {
@@ -368,7 +371,7 @@ await test('the main button of a review with removals confirms their number and 
   assert.deepEqual(Object.keys(sent).sort(), ['confirm_removals', 'plan_id']);
   assert.equal(sent.confirm_removals, 2, 'the number of removals of the plan');
   await notice(page, '3 changes applied.').waitFor();
-  await titled(page, 'Everything is in sync');
+  await synced(page);
 });
 
 // ---------- an apply that runs, fails or is refused ----------
@@ -438,7 +441,7 @@ await test('a plan made before the registry moved under the window is refused, m
   const again = (await app.calls()).length;
   await apply.click();
   await sheet(page).waitFor({ state: 'detached' });
-  await titled(page, 'Everything is in sync');
+  await synced(page);
   const after = (await app.calls()).slice(again);
   assert.deepEqual(after.map(c => c.action), ['apply', 'plan']);
   assert.equal(after[0].payload.plan_id, `plan-${first + 2}`, 'the plan made after the refusal');

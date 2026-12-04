@@ -112,6 +112,10 @@ export function noteOf(snapshot: Snapshot, plan: Plan | null, doing: { checking:
   }
 }
 
+/** Whether the page draws the note. In sync is the state a list is meant to be in (the owner, 2026-12-04: a note is for what there is to do or to know, not for saying
+ * that Muro works): it is the chip of the status row alone, and the page keeps its room for the table. */
+export const noteShown = (n: Note): boolean => n.kind !== 'ok';
+
 /** The chip of the status row: the state in a few words, `ok` only when in sync. */
 export interface Chip { text: string; tone: 'ok' | 'warn' }
 export function chipOf(h: SyncHeadline): Chip {

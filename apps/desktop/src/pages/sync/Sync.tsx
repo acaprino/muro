@@ -14,7 +14,7 @@ import { plural } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
 import { indexProjectPlugins } from '../project/write/jobs.ts';
 import { useCheckProgress, useSync } from './useSync.tsx';
-import { nameList, noteOf, type NoteTone } from './words.ts';
+import { nameList, noteOf, noteShown, type NoteTone } from './words.ts';
 import { SyncTable } from './SyncTable.tsx';
 import { ReviewSheet } from './ReviewSheet.tsx';
 import { PluginDialog } from './PluginDialog.tsx';
@@ -131,11 +131,13 @@ export function Sync({ openHarness, entry }: SyncProps) {
 const TONE: Record<NoteTone, 'success' | 'info' | 'warning'> = { ok: 'success', info: 'info', warn: 'warning' };
 
 /** The sync note: what the last check found, in a title and a sentence, and under it the sources the last check could not resolve, each with the service's words (they stay until the
- * next check; the sentence already counts them). When it was checked, synced and is checked next is the status row's, over it. */
+ * next check; the sentence already counts them). In sync it is not drawn (words.ts `noteShown`): the status row says it with its chip. When it was checked, synced and is checked next
+ * is the status row's too. */
 function SyncNote({ snapshot }: { snapshot: Snapshot }) {
   const sync = useSync();
   const progress = useCheckProgress();
   const note = noteOf(snapshot, sync.plan, { checking: sync.checking, progress: sync.progress });
+  if (!noteShown(note)) return null;
   const detail = progress?.phase === 'source'
     ? `Checking source ${progress.index} of ${progress.total} · ${progress.name}`
     : progress?.phase === 'plan' ? 'Reading installed plugins and preparing changes.' : note.text;
