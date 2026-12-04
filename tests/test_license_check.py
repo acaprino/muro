@@ -20,6 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 APACHE = (Path(__file__).parent / "fixtures" / "apache-2.0.txt").read_text(encoding="utf-8")
 FILLED_APACHE = APACHE.replace("Copyright [yyyy] [name of copyright owner]", "Copyright 2026 Example, PBC.")
 OLD_MIT_TITLE = MIT.replace("MIT License", "The MIT License (MIT)", 1)
+OLD_MIT_TITLE_WITH_NOTICE = OLD_MIT_TITLE.replace(
+    "Permission is hereby", "All rights reserved.\n\nPermission is hereby", 1
+)
 NONE_FOUND = "no file in the source is the complete MIT or Apache-2.0 text the factory accepts"
 
 
@@ -43,8 +46,18 @@ def test_an_apache_file_in_a_subfolder_is_listed_with_its_relative_path(tmp_path
     assert licenses_in(root) == [{"path": "skills/demo/LICENSE.txt", "license": "Apache-2.0"}]
 
 
-def test_a_file_that_opens_with_the_old_mit_title_is_refused(tmp_path):
-    root = folder_with(tmp_path, {"LICENSE": OLD_MIT_TITLE})
+@pytest.mark.parametrize("license_text", [OLD_MIT_TITLE, OLD_MIT_TITLE_WITH_NOTICE])
+def test_the_old_mit_title_and_optional_copyright_notice_are_accepted(tmp_path, license_text):
+    root = folder_with(tmp_path, {"LICENSE": license_text})
+    assert licenses_in(root) == [{"path": "LICENSE", "license": "MIT"}]
+
+
+@pytest.mark.parametrize("license_text", [
+    OLD_MIT_TITLE_WITH_NOTICE.replace("All rights reserved.", "Non-commercial use only."),
+    OLD_MIT_TITLE_WITH_NOTICE.replace("free of charge", "for a fee"),
+])
+def test_mit_variants_with_extra_restrictions_are_refused(tmp_path, license_text):
+    root = folder_with(tmp_path, {"LICENSE": license_text})
     assert licenses_in(root) == []
 
 
@@ -123,7 +136,7 @@ def test_the_command_prints_the_list_as_json_and_exits_0(tmp_path, capsys, monke
 
 
 def test_the_command_without_a_passing_file_prints_the_bare_line_on_stderr_and_exits_1(tmp_path, capsys, monkeypatch):
-    root = folder_with(tmp_path, {"LICENSE": OLD_MIT_TITLE, "README.md": "# Skill"})
+    root = folder_with(tmp_path, {"LICENSE": "All rights reserved.", "README.md": "# Skill"})
     assert run_command(monkeypatch, "license-check", str(root)) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
