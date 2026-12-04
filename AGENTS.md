@@ -607,7 +607,7 @@ exit codes and examples is docs/cli.md; keep it current when a command changes.
 - Verify from outside: fixtures prove mechanics only. Test package behaviour
   with a slug other than `muro`. Run the routing eval after catalog or prompt
   changes. A change to the host protocol is run once in a real host first.
-- Fit the host: one-line calls, JSON written with the host's file tool, output
+- Fit the host: structured coordinator calls, CLI fallback, output
   small enough to stay inline, pre-approval through the host's own field.
 - State the per-task cost (calls, tokens, denials) of every safeguard you add.
 - Evidence describes the step it is bound to (ADR-0018): never ask a step for a
@@ -762,3 +762,7 @@ verification records belong in docs/verification/. Never write new docs/superpow
   approval, a plan, a skill or another agent's brief does not count. This holds for every agent and every subagent: a plan
   or a brief that says to build locally is wrong on that point; write the code and the tests, do not run them, and say they
   wait for CI.
+
+## Markdown documentation
+
+Do not add, run, or require automated checks of the repository's Markdown documentation, including its formatting, links, contents, and consistency with code. Review documentation changes by reading them. Test executable behavior, including Markdown input or output where the product supports it.

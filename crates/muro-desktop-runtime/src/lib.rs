@@ -228,7 +228,7 @@ fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
             AutoCategory::Remove => auto_remove_unlisted,
         })
         .count();
-    let applied = if apply && eligible > 0 {
+    let (applied, blockers) = if apply && eligible > 0 {
         let mut payload = json!({
             "plan_id": plan["id"],
             "allow_blocked": true,
@@ -239,10 +239,11 @@ fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
         if auto_remove_unlisted && removals > 0 {
             payload["confirm_removals"] = json!(removals);
         }
-        muro_registry::service::request(data, "apply", payload)?;
-        eligible
+        let result = muro_registry::service::request(data, "apply", payload)?;
+        let applied = result["applied"].as_u64().context("Applied operation count missing")? as usize;
+        (applied, result["left_out"].clone())
     } else {
-        0
+        (0, plan["blockers"].clone())
     };
     let waiting_removals = if apply && auto_remove_unlisted {
         0
@@ -251,7 +252,7 @@ fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
     };
     Ok((
         json!({"applied":applied,"pending":operations - applied,
-               "blockers":plan["blockers"],"errors":checked["errors"],"removals":waiting_removals}),
+               "blockers":blockers,"errors":checked["errors"],"removals":waiting_removals}),
         unchecked,
     ))
 }

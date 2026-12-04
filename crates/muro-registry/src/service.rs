@@ -1655,7 +1655,8 @@ fn plan(
             let ours = market["name"]
                 .as_str()
                 .and_then(|name| name.strip_prefix("muro-"));
-            let listed = plugins.iter().any(|id| desired_native.contains(id))
+            let listed = plugins.iter().any(|id| desired_native.contains(id)
+                || installed.iter().any(|entry| entry["id"] == *id && entry["removal_protected"] == true))
                 || reg["plugins"].as_array().into_iter().flatten().any(|p| {
                     p["id"].as_str() == ours
                         && p["targets"]
@@ -1672,6 +1673,9 @@ fn plan(
         // removal until a plan finds it clear.
         if blockers.len() == blocked_before {
             for old in installed {
+                if old["removal_protected"] == true {
+                    continue;
+                }
                 // A project update can drop its MCP package. Only the copy installed for this
                 // still-selected plugin is ours to remove on a non-exclusive target.
                 let retired = old["component"] == native::HERMES_MCP && reg["plugins"].as_array().into_iter().flatten().any(|p| {
@@ -1700,7 +1704,7 @@ fn plan(
         record_target_overlaps(target, tid, h, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut warnings, &mut overlaps);
         record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut warnings, &mut surface_warnings);
     }
-    ops.sort_by_key(|v| v["kind"] == "remove");
+    ops.sort_by_key(uninstalls);
     ensure!(instructions::bindings(root, reg)? == instruction_bindings,
             "custom-instructions changed while preparing the plan; calculate a new plan");
     Ok(
@@ -1798,20 +1802,21 @@ fn installed_as_planned(observed: &Value, op: &Value) -> Result<()> {
     );
     Ok(())
 }
-/// What `apply` answers: the snapshot, the blockers it left out when it was allowed to leave
-/// them, and the number of removals it was asked to skip.
+/// What `apply` answers: the snapshot, the verified count, and any changes left out.
 fn applied_snapshot(
     root: &Path,
     reg: &Value,
     receipts: &Value,
     left_out: Option<&[Value]>,
     skipped_removals: usize,
+    applied: usize,
 ) -> Result<Value> {
     let mut result = snapshot(root, reg, receipts, false)?;
     if let Some(left_out) = left_out {
         result["left_out"] = json!(left_out);
     }
     result["skipped_removals"] = json!(skipped_removals);
+    result["applied"] = json!(applied);
     Ok(result)
 }
 /// Which automatic-sync toggle governs a planned operation.
@@ -1919,6 +1924,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             receipts,
             allow_blocked.then_some(left_out.as_slice()),
             skipped,
+            0,
         );
     }
     // Only the harnesses this plan changes are locked, and only their configuration is
@@ -2017,13 +2023,24 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         &json!({"plan_id":pid,"status":"running","completed":[]}),
     )?;
     let mut done = vec![];
+    let mut deferred = vec![];
+    let mut busy_targets = BTreeSet::new();
     for &op in &executed {
+        let target_id = str_field(op, "target_id")?;
         let target = reg["targets"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|t| t["id"] == op["target_id"])
+            .find(|t| t["id"] == target_id)
             .context("Target disappeared")?;
+        if uninstalls(op) && busy_targets.contains(target_id) {
+            deferred.push(json!(format!(
+                "{} / {}: removal waits until the blocked update can run",
+                text(&target["name"]),
+                text(&op["name"])
+            )));
+            continue;
+        }
         let result = (|| -> Result<()> {
             // Whether this install is the first record of the plugin on the target.
             let mut first_install = false;
@@ -2107,19 +2124,19 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             Ok(())
         })();
         if let Err(e) = result {
-            // A plugin a running session has in use: the error says why, what stays as it was and what
-            // to do, and the next plan holds it back while that session runs (`holds`).
-            let e = match e.downcast_ref::<native::InUse>() {
-                Some(busy) => {
-                    // A hold that cannot be written leaves the next plan trying again; the message stands.
-                    let _ = holds::record(root, op, busy);
-                    anyhow::anyhow!(busy.message(executed.len() - done.len() - 1))
+            if let Some(busy) = e.downcast_ref::<native::InUse>() {
+                // agy failed before replacing the old copy. Continue independent changes and
+                // leave removals on this harness for a plan that can complete its updates.
+                let _ = holds::record(root, op, busy);
+                if executed.len() > 1 || allow_blocked {
+                    busy_targets.insert(target_id);
+                    deferred.push(json!(format!("{} / {}: {busy}", text(&target["name"]), text(&op["name"]))));
+                    continue;
                 }
-                None => e,
-            };
+            }
             write(
                 &journal,
-                &json!({"plan_id":pid,"status":"failed","completed":done,"error":format!("{e:#}")}),
+                &json!({"plan_id":pid,"status":"failed","completed":done,"left_out":deferred,"error":format!("{e:#}")}),
             )?;
             log(root, "sync", "failed", &format!("{e:#}"))?;
             return Err(e);
@@ -2133,7 +2150,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         )?;
     }
     let post = scan_inventories(root, &changed, receipts)?;
-    for &op in &executed {
+    for op in &done {
         let inv = post
             .as_array()
             .unwrap()
@@ -2181,28 +2198,32 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             );
         }
     }
+    let status = if deferred.is_empty() { "complete" } else if done.is_empty() { "failed" } else { "partial" };
     write(
         &journal,
-        &json!({"plan_id":pid,"status":"complete","completed":done}),
+        &json!({"plan_id":pid,"status":status,"completed":done,"left_out":deferred}),
     )?;
-    log(
-        root,
-        "sync",
-        "complete",
-        &format!("{} operations verified", executed.len()),
-    )?;
-    if !plugin_install {
-        let mut synced = executed.iter().map(|op| str_field(op, "target_id")).collect::<Result<Vec<_>>>()?;
+    let mut message = format!("{} operations verified", done.len());
+    if !deferred.is_empty() {
+        let reasons = deferred.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
+        message.push_str(&format!(". Left out: {reasons}"));
+    }
+    log(root, "sync", status, &message)?;
+    if !plugin_install && !done.is_empty() {
+        let mut synced = done.iter().map(|op| str_field(op, "target_id")).collect::<Result<Vec<_>>>()?;
         synced.sort_unstable();
         synced.dedup();
-        sync_status::record_sync(root, &synced, executed.len())?;
+        sync_status::record_sync(root, &synced, done.len())?;
     }
+    let mut all_left_out = left_out.clone();
+    all_left_out.extend(deferred);
     applied_snapshot(
         root,
         reg,
         receipts,
-        allow_blocked.then_some(left_out.as_slice()),
+        (allow_blocked || !all_left_out.is_empty()).then_some(all_left_out.as_slice()),
         skipped,
+        done.len(),
     )
 }
 fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<Value> {

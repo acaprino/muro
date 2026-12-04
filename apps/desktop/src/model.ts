@@ -111,10 +111,10 @@ export function syncHeadline(snapshot:Snapshot,plan:Plan|null):SyncHeadline {
 export function harnessWarnings(snapshot:Snapshot):{target:Target;message:string}[] {
   return snapshot.registry.targets.filter(t=>t.enabled).flatMap(target=>(snapshot.inventory.find(i=>i.target_id===target.id)?.warnings??[]).map(message=>({target,message})));
 }
-/** Whether two plans ask for the same operations (harness, plugin, kind, versions), in any order. */
+/** Whether two plans ask for the same operations on the same builds, in any order. */
 export function sameOperations(a:Plan|null,b:Plan|null):boolean {
   if(!a||!b||a.operations.length!==b.operations.length) return false;
-  const key=(o:Operation)=>JSON.stringify([o.target_id,o.plugin_id,o.name,o.kind,o.from_version,o.to_version]),left=a.operations.map(key).sort(),right=b.operations.map(key).sort();
+  const key=(o:Operation)=>JSON.stringify([o.target_id,o.plugin_id,o.name,o.kind,o.from_version,o.to_version,o.artifact?.digest]),left=a.operations.map(key).sort(),right=b.operations.map(key).sort();
   return left.every((k,i)=>k===right[i]);
 }
 /** Whether an operation uninstalls plugins: a `remove`, or a broken marketplace that takes plugins with it (the service's `uninstalls`). It waits for the person's confirmation. */
@@ -140,9 +140,9 @@ export function applyPayload(plan:Plan,choice:'confirm'|'skip'):Record<string,un
 export const appliedNotice=(applied:number,skipped=0):string=>`${plural(applied,'change')} applied.${skipped?` ${plural(skipped,'removal')} left out.`:''}`;
 /** Whether Apply all must open the review sheet instead of applying: a fresh plan that has blockers, nothing to do, a removal or a broken marketplace to take out of a harness (the sheet names what goes with it), or is not what was shown, was not seen as it is. A removal is never applied without the person's confirmation in the sheet. */
 export const mustReview=(shown:Plan|null,fresh:Plan):boolean=>!!fresh.blockers.length||!fresh.operations.length||removals(fresh).total>0||fresh.operations.some(o=>o.kind==='remove-marketplace')||!sameOperations(shown,fresh);
-/** Installed on an enabled harness that was read completely, and that the list does not hold (`inList`: not put there by Muro, and not added to the list since): `index` is its place in the inventory. */
+/** Removable plugins outside the list on enabled harnesses that were read completely. `index` is their place in the inventory. */
 export function unlisted(snapshot:Snapshot):{target:Target;plugin:InstalledPlugin;index:number}[] {
-  return snapshot.registry.targets.filter(t=>t.enabled).flatMap(target=>{const inventory=snapshot.inventory.find(i=>i.target_id===target.id);return inventory?.complete?inventory.plugins.map((plugin,index)=>({target,plugin,index})).filter(u=>!inList(snapshot,target,u.plugin)):[];});
+  return snapshot.registry.targets.filter(t=>t.enabled).flatMap(target=>{const inventory=snapshot.inventory.find(i=>i.target_id===target.id);return inventory?.complete?inventory.plugins.map((plugin,index)=>({target,plugin,index})).filter(u=>!u.plugin.removal_protected&&!inList(snapshot,target,u.plugin)):[];});
 }
 /** What "Uninstall, asking first" does to one plugin outside the list, as far as a plan of this revision says: `planned` when the plan removes it (it waits for the review sheet's confirmation),
  * `held` when the plan removes nothing on that harness because something there is not ready (a harness with a blocker gets no removal), `unchecked` with no plan of this revision. */

@@ -1,26 +1,30 @@
 """Host adapters sharing the same host-neutral Python coordinator."""
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path, PurePosixPath
 import shutil
 
 from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, agent_plugins_mcp, antigravity_hooks, antigravity_mcp,
                        claude_code_hooks,
-                       claude_code_mcp, codex_hooks, install_note, mcp_servers, placeholder_launches, session_text,
-                       vscode_copilot_mcp)
+                       claude_code_mcp, codex_hooks, install_note, mcp_servers, package_server, placeholder_launches,
+                       session_text, vscode_copilot_mcp)
 from .antigravity_adapter import write_antigravity_adapter
 from .vscode_copilot_adapter import write_vscode_copilot_adapter
 from .custom_instructions import DIRECTORY as CUSTOM_DIRECTORY, RECEIPT as CUSTOM_RECEIPT
 from .entries import ENTRIES_FILE, entry_description
 from .claude_adapter import write_claude_policy
 from .hermes_adapter import write_hermes_adapter, write_hermes_servers
+from .routing import LEGACY_HANDOFF, STRUCTURED_HANDOFF
 from .system_section import injected_text, turn_reminder
 from .native_policy import write_opencode_adapter, write_pi_adapter
+from .runtime import COORDINATOR_PROTOCOL
 
 
 _LAUNCHER = '''from pathlib import Path
 import sys
+sys.dont_write_bytecode = True  # A workspace-installed skill must leave its files untouched.
 package = Path(__file__).resolve().parent
 if not (package / "ROUTER.md").is_file() and package.name in {"claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot"} and (package.parent.parent / "ROUTER.md").is_file():
     package = package.parent.parent
@@ -106,6 +110,7 @@ def _embedded_rules(classify_prompt: str | None) -> str:
     """The classification prompt, demoted two heading levels, so SKILL.md carries the rules once per session."""
     if not classify_prompt or not classify_prompt.strip():
         return ""
+    classify_prompt = classify_prompt.replace(LEGACY_HANDOFF, STRUCTURED_HANDOFF)
     lines = [("##" + line) if line.startswith("#") else line for line in classify_prompt.strip().splitlines()]
     return "\n## Classification rules\n\nCopied from `prompts/classify.md` of this release.\n\n" + "\n".join(lines) + "\n"
 
@@ -113,12 +118,11 @@ def _embedded_rules(classify_prompt: str | None) -> str:
 def _skill(plugin: dict, host: str, capabilities: list | None = None, classify_prompt: str | None = None,
            entry: dict | None = None, entries: list | None = None) -> str:
     slug, name = plugin["command"], plugin["name"]
-    state = f".{plugin.get('slug', slug)}"
     skill_name = entry["name"] if entry else slug
     if host == "claude-code":
         launcher = f"${{CLAUDE_PLUGIN_ROOT}}/skills/{slug}/muro.py"
-        # Pre-approve the runtime's one-line calls and the host's own JSON files in the state folder,
-        # for the turn that invokes the skill (Claude Code `allowed-tools`; `Edit` rules cover Write).
+        # Pre-approve the runtime's one-line calls and its packaged resources,
+        # for the turn that invokes the skill (Claude Code `allowed-tools`).
         # A host may quote the launcher path; a rule matches the command text, so both forms are approved.
         # Reads of the plugin's own folder are approved too, so a step opens its packaged originals
         # without a prompt. A read rule takes an absolute path as a native path or with a second
@@ -127,7 +131,7 @@ def _skill(plugin: dict, host: str, capabilities: list | None = None, classify_p
         root = "${CLAUDE_PLUGIN_ROOT}"
         allowed = (f'allowed-tools: Bash(python {launcher} *) Bash(python "{launcher}" *) '
                    f'PowerShell(python {launcher} *) PowerShell(python "{launcher}" *) '
-                   f'Read({root}/**) Read(/{root}/**) Edit(./{state}/**)\n')
+                   f'Read({root}/**) Read(/{root}/**)\n')
         if entry:
             # Discovery only: the model can invoke the entry; the one user-facing command stays /<command>.
             allowed = "user-invocable: false\n" + allowed
@@ -197,10 +201,14 @@ words, and the choices it leads to. Classification, plans, maps, steps, records 
 launcher calls are this coordinator's mechanics: run them without announcing or
 recapping them.
 
-Keep every command below on one line: no heredoc, no pipe, no `cd … &&`, no JSON
-in the command. Write each JSON file with your file tool and pass its path, so the
-host's permission rules match every call. `{state}` is this coordinator's folder in
-the current project; the runtime keeps it out of Git with its own `.gitignore`.
+Use the `coordinate` tool of the `{plugin["slug"]}-coordinator` server for the actions below.
+Pass the absolute project directory, action and named options. Pass classification, outputs,
+step data or check results directly as `payload`. Use arrays for focus, stack and preserve_completed.
+The launcher examples below are also the fallback when the tool is unavailable. Use its inline
+JSON flags with the host's argument escaping, or stdin. If the shell requires a file, use a unique
+OS temporary file outside the project, pass it with the matching file flag, and remove it in
+a finally block or shell trap even if the command fails.
+The runtime returns its user-local `state_dir` for resumable work.
 
 {choose}   `python {launcher} plan --compact {view} --task "<user task>" --project "<current project>"`.{fallback}
 2. The result is `classification-required` with `context` and a compact `catalog`
@@ -215,20 +223,16 @@ the current project; the runtime keeps it out of Git with its own `.gitignore`.
    negations and constraints; never use keyword matching or ask the user to classify skills.
    Check required tools and hook policies for selected capabilities and prerequisites
    against this host's actual integrations and permissions; never auto-register hooks.
-   Write the decision, copying context.task, context.stack_tokens and
-   context.catalog_digest exactly, to `<current project>/{state}/classification.json`
-   (the returned `classification_path`), then run, with the same stack options
-   (a stack token is passed whole, prefix included: `--stack stack:css-only`):
-   `python {launcher} plan --task "<same task>" --project "<current project>" --classification "<current project>/{state}/classification.json"`.
+   Pass the decision as the plan payload, copying context.task, context.stack_tokens and
+   context.catalog_digest exactly. Reuse the same stack options (for example `--stack stack:css-only`). CLI equivalent:
+   `python {launcher} plan --task "<same task>" --project "<current project>" --classification-json <decision-json>`.
    When the user asked for the work to be done, not proposed, add `--confirm` to that
    same call: the plan needs no further approval, and the result is its first step.
    A `no_match` or `needs_clarification` result stops execution; explain or ask its
    questions. Never silently substitute a coordinator or another variant.
 3. If `direct`, apply only its instructions and run its checks, then hand its
-   `required_outputs` over before answering: write them to `{state}/outputs.json`
-   and run the returned `submit` line through the launcher
-   (`python {launcher} record --direct --project "<current project>" --capability <capability> --outputs "<current project>/{state}/outputs.json"`).
-   A denied shell command does not deny the launcher: run the `submit` line as given.
+   `required_outputs` over before answering. Use record with direct=true, the capability,
+   and its outputs as payload (CLI: `record --direct --capability <capability> --outputs-json <json>`).
    If `confirm` (the call had no `--confirm`), show the ordered plan in the user's words
    (what each step produces) and obtain one-line approval, then repeat the same plan
    call with `--confirm`. Use `resume` for an existing map; `--new` archives evidence
@@ -238,7 +242,7 @@ the current project; the runtime keeps it out of Git with its own `.gitignore`.
    When the user refines a request that has an active map, classify the refined request
    and repeat the plan call with `--amend`. This redoes every step by default. Inspect
    the previous map's task, classification, outputs and checks in
-   `<current project>/{state}/state.json` before deciding what to reuse; `resume` also
+   `<state_dir>/state.json` before deciding what to reuse; `resume` also
    returns recorded outputs for the active step. If validity is unclear, redo the work.
    Judge which completed outputs still satisfy the refined request, then explicitly add
    `--preserve-completed <step IDs>` only for those steps and their unchanged upstream
@@ -260,21 +264,21 @@ the current project; the runtime keeps it out of Git with its own `.gitignore`.
    the main session. Pi executes every step sequentially in the main session.
 5. A mapped step covers one capability. Its result names the `remaining_steps` and gives
    the exact launcher arguments in `submit`. Do not start the work of a later step before
-   this one is submitted, even when the user approved the whole plan. Write
-   `{{"outputs": {{...}}, "checks": [...]}}` to `{state}/step.json` and run the launcher with
+   this one is submitted, even when the user approved the whole plan. Pass
+   `{{"outputs": {{...}}, "checks": [...]}}` as the step payload using the bindings in
    `submit`; the result is the next step, until `checks`. Record only the checks the step's
    result lists in `checks`: those of the intent chosen for this step. The body's `## Checks`
    describes every check of the capability; one outside that list belongs to another intent
    or step and is rejected. That is:
-   `python {launcher} step --project "<current project>" --map-id <map_id> --capability <step_id_or_capability> --step-data "<current project>/{state}/step.json"`
-   (outputs alone: `record --project "<current project>" --map-id <map_id> --capability <capability> --outputs <json-file>`).
-   Never edit `{state}/map.md` or `{state}/state.json` yourself, invent outputs or
+   `python {launcher} step --project "<current project>" --map-id <map_id> --capability <step_id_or_capability> --step-json <json>`
+   (outputs alone: `record --project "<current project>" --map-id <map_id> --capability <capability> --outputs-json <json>`).
+   Never edit `<state_dir>/map.md` or `<state_dir>/state.json` yourself, invent outputs or
    overwrite earlier ones. A stale map or wrong-step error means the evidence belongs
    to other work: stop and report it; never resubmit it under another binding.
 6. At completion (`checks`) run the returned `## Checks` with real tools; `submit_check` and
    `submit_complete` give the exact arguments. Checks not sent inside
-   `step` go, as one object or an array in a JSON file, to
-   `check --project "<current project>" --map-id <map_id> --capability <owner> --result <json-file>`,
+   `step` go, as one object or an array, to
+   `check --project "<current project>" --map-id <map_id> --capability <owner> --result-json <json>`,
    taking the owner from `checks_by_capability`; then close the map with
    `complete --project "<current project>" --map-id <map_id>`. Each check object is
    {{"name": "<check>", "status": "pass|fail|not-tested|not-applicable", "evidence": "<command/output or observation>"}}.
@@ -332,6 +336,21 @@ def copy_as_lf(source: str, target: str) -> str:
     return target
 
 
+def _check_coordinator_protocol(runtime: Path) -> None:
+    """Read the override's ABI declaration without importing code from a package."""
+    entrypoint = runtime / "runtime.py"
+    required = (entrypoint, runtime / "coordinator_server.py", runtime / "state_location.py")
+    if all(path.is_file() for path in required):
+        declarations = ast.parse(entrypoint.read_text(encoding="utf-8"), filename=str(entrypoint)).body
+        for node in declarations:
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+                if (any(isinstance(t, ast.Name) and t.id == "COORDINATOR_PROTOCOL" for t in node.targets)
+                        and type(node.value.value) is int and node.value.value == COORDINATOR_PROTOCOL):
+                    return
+    raise ValueError(f"{runtime} must support coordinator protocol {COORDINATOR_PROTOCOL}. "
+                     "Update the package runtime or use the factory runtime.")
+
+
 def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities: list | None = None,
                    entries: list[dict] | None = None, delivery: dict | None = None) -> None:
     """Write documented skill layouts and independently runnable host launchers."""
@@ -351,6 +370,16 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
         capabilities = [parse_capability(p) for p in sorted((dist / "capabilities").glob("*.md"))]
     classify_file = dist / "prompts" / "classify.md"
     classify_prompt = classify_file.read_text(encoding="utf-8") if classify_file.is_file() else None
+    coordinator_name = plugin["slug"] + "-coordinator"
+    host_delivery = delivery
+    if capabilities:
+        existing = mcp_servers(delivery)
+        _check_coordinator_protocol(dist / "muro")
+        if coordinator_name in {server["name"] for server in existing} or (
+                (package_server(delivery) or {}).get("name") == coordinator_name):
+            raise ValueError(f"Coordinator server name already declared: {coordinator_name}")
+        coordinator = {"name": coordinator_name, "run": ["python", "<package_root>/muro.py", "coordinator-server"]}
+        host_delivery = {**(delivery or {}), "mcp_servers": [*existing, coordinator]}
     for host in ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot"):
         root = dist / "adapters" / host
         skill_dir = root / "skills" / plugin["command"]
@@ -413,6 +442,8 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             listed = ", ".join(f"`skills/{n}`" for n in entry_names)
             entries_note = (f"Install the discovery entries {listed} beside it, in the same skills folder: each holds "
                             f"only a SKILL.md that runs the runtime of `skills/{plugin['command']}`. ")
+        coordinator_note = (" Install the hermes-mcp companion for the coordinator tool, or use the skill launcher."
+                            if capabilities and host == "hermes" else "")
         (root / "INSTALL.md").write_text(
             f"# {plugin['name']} on {host}\n\n"
             "Install this complete adapter directory as the host's native plugin/package, including its manifest and entrypoint. "
@@ -421,6 +452,7 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             f"Open `skills/{plugin['command']}/GUIDE.html` for this release's illustrated decision graph and commands. "
             "The universal fallback is `python muro.py` inside that folder. "
             f"See README.md in the source project for current verification limits.{replaces_note}"
+            f"{coordinator_note}"
             f"{install_note(delivery, host, plugin['command'], policy)}"
             f"{_install_steps(host, plugin, host == 'codex' and bool(codex_hooks(delivery, plugin['command'], plugin['name'], bool(policy))))}\n",
             encoding="utf-8", newline="\n")
@@ -442,7 +474,7 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             if registered:
                 (root / "hooks").mkdir(exist_ok=True)
                 (root / "hooks" / "hooks.json").write_text(json.dumps(registered, indent=2), encoding="utf-8", newline="\n")
-            servers = claude_code_mcp(delivery, plugin["command"])
+            servers = claude_code_mcp(host_delivery, plugin["command"])
             if servers:
                 (root / ".mcp.json").write_text(json.dumps(servers, indent=2), encoding="utf-8", newline="\n")
         elif host == "codex":
@@ -467,24 +499,26 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
                 (root / "hooks").mkdir()
                 (root / "hooks/hooks.json").write_text(json.dumps(registered, indent=2), encoding="utf-8", newline="\n")
             # Beside the root Agent Plugins manifest written above, which is where Codex looks for it.
-            servers = agent_plugins_mcp(delivery, f"${{PLUGIN_ROOT}}/skills/{plugin['command']}")
+            servers = agent_plugins_mcp(host_delivery, f"${{PLUGIN_ROOT}}/skills/{plugin['command']}")
             if servers:
                 (root / "mcp.json").write_text(json.dumps(servers, indent=2), encoding="utf-8", newline="\n")
         elif host == "pi":
-            write_pi_adapter(root, plugin, bool(policy), placeholder_launches(delivery), reminder=reminder)
+            write_pi_adapter(root, plugin, bool(policy), placeholder_launches(host_delivery), reminder=reminder)
         elif host == "opencode":
-            write_opencode_adapter(root, plugin, bool(policy), placeholder_launches(delivery), reminder=reminder)
+            write_opencode_adapter(root, plugin, bool(policy), placeholder_launches(host_delivery), reminder=reminder)
         elif host == "hermes":
             write_hermes_adapter(root, plugin, bool(policy), reminder=reminder)
-            servers = agent_plugins_mcp(delivery, "${PLUGIN_ROOT}")
+            servers = agent_plugins_mcp(host_delivery, "${PLUGIN_ROOT}")
             if servers:
                 write_hermes_servers(dist / "adapters" / "hermes-mcp", plugin, servers, dist,
                                      {server["source"] for server in mcp_servers(delivery)})
+                if capabilities:
+                    shutil.copytree(skill_dir, dist / "adapters" / "hermes-mcp", dirs_exist_ok=True)
         elif host == "antigravity":
-            write_antigravity_adapter(root, plugin, policy, antigravity_mcp(delivery, plugin["command"]),
+            write_antigravity_adapter(root, plugin, policy, antigravity_mcp(host_delivery, plugin["command"]),
                                       antigravity_hooks(delivery, plugin["command"], turn_reminder=opt_in_reminder))
         elif host == "vscode-copilot":
-            write_vscode_copilot_adapter(root, plugin, policy, vscode_copilot_mcp(delivery, plugin["command"]))
+            write_vscode_copilot_adapter(root, plugin, policy, vscode_copilot_mcp(host_delivery, plugin["command"]))
 
 
 def _repository_source(source, adapter: PurePosixPath):

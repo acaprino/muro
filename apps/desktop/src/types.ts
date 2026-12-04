@@ -18,7 +18,7 @@ export interface ProjectFile { id:string; path:string }
 export interface Registry { schema:number; revision:number; plugins:Plugin[]; projects?:ProjectFile[]; targets:Target[]; settings:Settings }
 /** `present` is false for a Claude Code record whose files are gone (its `installPath` is not a folder); a harness that does not say, or an entry without the field, has them.
  * `plugin_name` is the name the harness installed it under (what its manifest calls it), as the service reads it from the entry: null where the harness lists a plugin by its folder or its source. `enabled` is absent where the harness does not say. */
-export interface InstalledPlugin { id:string; registry_id?:string; component?:string; name:string; version:string; path:string; managed:boolean; present?:boolean; plugin_name?:string|null; enabled?:boolean }
+export interface InstalledPlugin { id:string; registry_id?:string; component?:string; name:string; version:string; path:string; managed:boolean; present?:boolean; plugin_name?:string|null; enabled?:boolean; removal_protected?:boolean }
 /** `warnings`: what the harness holds that it cannot load itself and the service read around, each in a sentence (a marketplace of Codex whose folder is gone): the inventory is complete all the same. Absent in a record written before the field existed. */
 export interface Inventory { target_id:string; complete:boolean; unscanned?:boolean; error:string|null; warnings?:string[]; plugins:InstalledPlugin[]; supported:boolean }
 export interface Activity { id:string; time:string; action:string; status:string; message:string }
@@ -34,8 +34,8 @@ export interface PlanOverlap { target_id:string; replaced:string; plugin_ids:str
 export interface SurfaceWarning { target_id:string; exposed_skills:number; threshold:number; by_plugin:{plugin_id:string;name:string;skills:number}[]; unmanaged_skills?:number }
 /** `installed_since`: the counts were dropped because a plugin was installed on its own since the last full check (the list did not change). */
 export interface SyncStatus { last_check:string|null; last_sync:string|null; revision:number|null; pending:number|null; blockers:number|null; errors:number|null; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[]; installed_since?:boolean; targets:Record<string,SyncTimes> }
-/** `left_out` is what an apply with `allow_blocked` reports: the blockers of its plan, left out of the sync. `skipped_removals` is what an apply reports of the removals it did not execute: their number with `skip_removals`, else 0. */
-export interface Snapshot { registry:Registry; inventory:Inventory[]; activity:Activity[]; sync:SyncStatus; jobs?:Job[]; data_dir?:string; custom_instructions?:InstructionState[]; left_out?:string[]; skipped_removals?:number }
+/** An apply also reports the verified count (`applied`), blockers and changes deferred during the run (`left_out`), and the number of removals skipped by request. */
+export interface Snapshot { registry:Registry; inventory:Inventory[]; activity:Activity[]; sync:SyncStatus; jobs?:Job[]; data_dir?:string; custom_instructions?:InstructionState[]; applied?:number; left_out?:string[]; skipped_removals?:number }
 /** What `mcp_status`, `install_mcp` and `remove_mcp` answer for a harness: whether the runtime registers Muro's MCP server there (`supported`: Claude Code and Codex), whether the harness has an
  * entry by Muro's name (`registered`), and whether that entry starts this Muro (`current`; false for one that starts another copy, moved or updated elsewhere). */
 export interface McpStatus { target_id:string; supported:boolean; registered:boolean; current:boolean }
@@ -43,7 +43,7 @@ export interface Discovered { harness:string; name:string; executable:string; ve
 /** `present` is on a removal, and only when the entry it removes has no files (false); a removal without it uninstalls a real copy. */
 /** `kind` "remove-marketplace" takes a marketplace the harness cannot load out of the harness: `name` is the marketplace, `reason` what is wrong with it, `plugins` the ids of the plugins configured from it, which go with it; it has no plugin of the list (`plugin_id` is empty). */
 /** `native_id` is on a removal: the harness's own id of what it uninstalls. */
-export interface Operation { target_id:string; plugin_id:string; name:string; kind:string; from_version:string; to_version:string; reason:string; present?:boolean; plugins?:string[]; native_id?:string }
+export interface Operation { target_id:string; plugin_id:string; name:string; kind:string; from_version:string; to_version:string; reason:string; present?:boolean; plugins?:string[]; native_id?:string; artifact?:{digest:string} }
 /** `blocked` holds the same blockers by the pair they hold back (harness and plugin, with the service's reason); absent in a plan stored before the field existed. A blocker of a whole harness (one that cannot be read) is not in it. */
 export interface Blocked { target_id:string; plugin_id:string; reason:string }
 export interface Plan { id:string; revision:number; operations:Operation[]; blockers:string[]; blocked?:Blocked[]; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[] }

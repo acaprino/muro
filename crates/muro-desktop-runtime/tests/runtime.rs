@@ -1212,26 +1212,29 @@ fn continuous_watcher_fingerprint_detects_local_harness_and_project_changes_and_
             {"id": "oc", "enabled": true, "root": root},
             {"id": "paused", "enabled": false, "root": temp.path().join("ignored")}
         ],
-        "projects": [{"id": "demo", "path": archive}],
-        "plugins": []
+        "projects": [],
+        "plugins": [
+            {"id":"demo","source":archive},
+            {"id":"remote","source":"owner/store#stored.mp","upstream_revision":"commit",
+                "resolved_project":{"path":temp.path().join("stored.mp"),"digest":"archive-digest"}}
+        ]
     });
-    let paths = watch::watch_targets(&reg);
-    assert_eq!(paths.len(), 2);
-
-    let before = watch::fingerprint_paths(&paths);
-    assert_eq!(watch::fingerprint_paths(&paths), before, "stable when untouched");
-
-    // Muro's own writer lock must not trigger a rescan.
+    let fingerprint = || watch::Fingerprint::from_registry(&reg);
+    let before = fingerprint();
     fs::write(root.join(".muro-plugin-writer.lock"), b"").unwrap();
-    assert_eq!(watch::fingerprint_paths(&paths), before, "lock file is ignored");
+    fs::create_dir(plugins.join(".install-123")).unwrap();
+    fs::write(temp.path().join("stored.mp"), b"remote checkout").unwrap();
+    assert_eq!(fingerprint(), before, "ignore the lock, staging and remote checkout");
 
     // Adding a plugin file in a watched subdirectory changes the fingerprint.
     fs::write(plugins.join("rogue.json"), b"{}").unwrap();
-    let after_plugin = watch::fingerprint_paths(&paths);
-    assert_ne!(after_plugin, before);
+    let after_plugin = fingerprint();
+    assert!(after_plugin.needs_check(before, true));
+    assert!(!after_plugin.needs_check(before, false));
 
     // Updating the tracked .mp file changes the fingerprint.
     fs::write(&archive, b"v2-longer").unwrap();
-    let after_mp = watch::fingerprint_paths(&paths);
-    assert_ne!(after_mp, after_plugin);
+    let after_mp = fingerprint();
+    assert!(after_mp.needs_check(after_plugin, false));
+    assert_eq!(after_mp.harnesses, after_plugin.harnesses);
 }

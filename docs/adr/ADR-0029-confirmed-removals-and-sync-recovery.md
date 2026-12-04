@@ -405,3 +405,18 @@ aggiungi sublist di cosa riapplicare automaticamente con selettori o toggle"):
   removal count so unlisted plugins on `exclusive` harnesses are removed
   immediately upon continuous scan. The `apply` count guard and the
   no-removals-on-blocked-harness guard remain unchanged.
+
+## Follow-up (2026-12-03)
+
+The running Windows installation recorded repeated failures replacing `mads` on
+Antigravity and HTTP 403 responses removing a Codex catalog default. Codex's own
+plugin list marks those defaults with `installPolicy: INSTALLED_BY_DEFAULT`.
+Muro keeps those entries in the inventory and excludes them from removal plans.
+Other entries remain governed by the selected removal policy.
+
+When agy refuses to move the old installation aside, a batch keeps going with
+independent changes and defers removals on that target. The result reports the
+verified operation count and the deferrals. Other install errors and verification
+failures still stop the batch. A local project save triggers a check with
+automatic installation paused too. The watcher retains the pre-check project
+fingerprint so a save during the check is visible on the next poll.

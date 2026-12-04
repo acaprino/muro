@@ -64,7 +64,7 @@ def test_compact_plan_fits_inline_and_keeps_what_the_ai_needs(tmp_path):
     assert data["context"]["task"] == task
     assert len(data["context"]["catalog_digest"]) == 64
     assert len(data["instructions"]) < 800 and "SKILL.md" in data["instructions"]  # a pointer, not the rules
-    assert data["classification_path"].endswith(str(Path(".pressroom") / "classification.json"))
+    assert not Path(data["state_dir"]).is_relative_to(consumer)
     entries = {e["id"]: e for e in json.loads(full)["catalog"]}
     assert len(entries) == 8
     in_focus = ("story-brief", "series-concept", "newsletter-edition")
@@ -121,14 +121,10 @@ def test_compact_plan_fits_inline_and_keeps_what_the_ai_needs(tmp_path):
     assert entries["scroll-build-css"]["conflicts"] == ["scroll-build-gsap"]
     assert not (consumer / ".pressroom").exists()  # still writes nothing
 
-    # The host writes the decision with its file tool, then calls plan on ONE line.
     decision = response(data, ["story-brief", "newsletter-edition"])
-    path = Path(data["classification_path"])
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(decision, ensure_ascii=False), encoding="utf-8")
-    nxt = json.loads(run(pkg, consumer, "plan", "--task", task, "--classification", str(path)))
+    nxt = json.loads(run(pkg, consumer, "plan", "--task", task, "--classification-json", json.dumps(decision)))
     assert nxt == {"mode": "confirm", "task": task, "plan": ["story-brief", "newsletter-edition"]}
-    assert (consumer / ".pressroom" / ".gitignore").read_text(encoding="utf-8").strip() == "*"
+    assert not (consumer / ".pressroom").exists()
 
 
 def test_python_api_still_returns_the_full_catalog_and_prompt(tmp_path):
@@ -138,7 +134,7 @@ def test_python_api_still_returns_the_full_catalog_and_prompt(tmp_path):
     assert any(entry["hooks"] == [] for entry in full["catalog"])
 
 
-def test_state_dir_is_gitignored_on_first_write(tmp_path):
+def test_first_write_keeps_state_outside_project(tmp_path):
     pkg = packaged(tmp_path)
     consumer = tmp_path / "consumer"
     c = Coordinator(pkg, consumer)
@@ -147,7 +143,7 @@ def test_state_dir_is_gitignored_on_first_write(tmp_path):
     route = response(req, ["fact-check", "manuscript-files"])
     plan = c.propose(task, set(), classification=route)["plan"]
     c.confirm(task, plan)
-    assert (consumer / ".pressroom" / ".gitignore").read_text(encoding="utf-8").strip() == "*"
+    assert not (consumer / ".pressroom").exists()
 
 
 def test_skill_embeds_rules_uses_one_line_calls_and_preapproves_them_on_claude_code(portable_project, tmp_path):
@@ -161,10 +157,8 @@ def test_skill_embeds_rules_uses_one_line_calls_and_preapproves_them_on_claude_c
         assert "plan --compact --brief" in body          # the umbrella starts from the index
         assert "--focus <ids>" in body and "marked `brief`" in body
         assert "the plan covers the whole request" in " ".join(body.split())
-        assert ".muro/classification.json" in body
-        assert "heredoc" in body  # tells the host not to use one
-        for discouraged in ("--classification -", "--classification-json", "--step-json"):
-            assert discouraged not in body, (host, discouraged)
+        assert ".muro/classification.json" not in body
+        assert "coordinate" in body and "--classification-json" in body
         assert len(text.splitlines()) < 500 and len(text) < 20000
         if host == "claude-code":
             line = next(ln for ln in front.splitlines() if ln.startswith("allowed-tools:"))
@@ -176,7 +170,7 @@ def test_skill_embeds_rules_uses_one_line_calls_and_preapproves_them_on_claude_c
             assert 'PowerShell(python "${CLAUDE_PLUGIN_ROOT}/skills/muro/muro.py" *)' in line
             # Owner, 2026-11-14: a step opens its packaged originals without a permission prompt.
             assert "Read(${CLAUDE_PLUGIN_ROOT}/**)" in line and "Read(/${CLAUDE_PLUGIN_ROOT}/**)" in line
-            assert "Edit(./.muro/**)" in line
+            assert "Edit(./.muro/**)" not in line
         else:
             assert "allowed-tools" not in front
     assert len(classify) > 1000

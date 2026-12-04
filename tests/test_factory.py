@@ -6,6 +6,7 @@ import subprocess
 import sys
 import pytest
 
+from muro.state_location import state_directory
 from muro.factory import harmonize_prompt, prepare_intake
 from routing_helpers import INTENTS, copy_prompts, response
 
@@ -192,7 +193,7 @@ def test_packaged_launchers_bind_evidence_to_map_and_step(portable_project, tmp_
         assert step["package_root"] == str(skill_dir.resolve())
         outputs = consumer / "outputs.json"
         outputs.write_text(json.dumps({"palette": "fixture evidence"}), encoding="utf-8")
-        state = consumer / ".muro" / "state.json"
+        state = state_directory(consumer, "muro") / "state.json"
         before = state.read_bytes()
         assert "map_id" in run("record", "--outputs", str(outputs), ok=False)
         assert "active step" in run("record", "--outputs", str(outputs), "--map-id", step["map_id"],

@@ -70,10 +70,16 @@ def catalog_entries(rows: list[RouterRow], capabilities: dict[str, Capability]) 
              "resumable": capabilities[row.id].resumable} for row in rows]
 
 
+# Older packages include transport advice in the classification prompt. Show the current
+# handoff while preserving the digest of a map whose routing rules are identical.
+LEGACY_HANDOFF = 'Write this JSON to a local file and repeat `plan --classification <file>` with the'
+STRUCTURED_HANDOFF = 'Pass the decision as the plan tool payload (CLI: `--classification-json`) with the'
+
+
 def catalog_digest(catalog: list[dict], capabilities: dict[str, Capability], prompt: str,
                    delivery: dict | None = None) -> str:
     payload = {"catalog": catalog, "bodies": {key: cap.body for key, cap in sorted(capabilities.items())},
-               "checks": {key: cap.checks for key, cap in sorted(capabilities.items())}, "prompt": prompt}
+               "checks": {key: cap.checks for key, cap in sorted(capabilities.items())}, "prompt": prompt.replace(STRUCTURED_HANDOFF, LEGACY_HANDOFF)}
     # A declared check scope binds evidence; a catalog without one keeps its earlier digest.
     scopes = {key: {"intent_checks": cap.intent_checks, "check_conditions": cap.check_conditions}
               for key, cap in sorted(capabilities.items()) if cap.intent_checks or cap.check_conditions}

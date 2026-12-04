@@ -13,36 +13,38 @@ use std::{
 /// Subdirectories inside a harness configuration root whose direct entries reflect plugin changes.
 const WATCHED_SUBDIRS: [&str; 5] = ["plugins", "skills", "extensions", "marketplaces", "cache"];
 
-/// Collects the local paths whose changes should trigger an immediate sync check:
-/// enabled harness configuration roots, tracked `.mp` project files, and local plugin `.mp` files.
-pub fn watch_targets(registry: &Value) -> Vec<PathBuf> {
+fn harness_paths(registry: &Value) -> Vec<PathBuf> {
+    registry["targets"].as_array().into_iter().flatten()
+        .filter(|target| target["enabled"] == true)
+        .filter_map(|target| target["root"].as_str().filter(|path| !path.is_empty()))
+        .map(PathBuf::from)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn project_paths(registry: &Value) -> Vec<PathBuf> {
     let mut paths = BTreeSet::new();
-    for target in registry["targets"].as_array().into_iter().flatten() {
-        if target["enabled"] == true
-            && let Some(root) = target["root"].as_str().filter(|s| !s.is_empty())
-        {
-            paths.insert(PathBuf::from(root));
-        }
-    }
     for project in registry["projects"].as_array().into_iter().flatten() {
         if let Some(path) = project["path"].as_str().filter(|s| !s.is_empty()) {
             paths.insert(PathBuf::from(path));
         }
     }
     for plugin in registry["plugins"].as_array().into_iter().flatten() {
-        for candidate in [
-            plugin["source"].as_str(),
-            plugin["resolved_project"]["path"].as_str(),
-        ]
-        .into_iter()
-        .flatten()
+        let resolved = &plugin["resolved_project"];
+        // A local archive's revision is its digest. For a remote archive the
+        // resolved path points into Muro's own checkout and is not a local input.
+        if resolved["digest"].is_string() && plugin["upstream_revision"] == resolved["digest"]
+            && let Some(path) = resolved["path"].as_str()
         {
-            let lower = candidate.to_ascii_lowercase();
-            if lower.ends_with(".mp")
-                && !lower.starts_with("http://")
-                && !lower.starts_with("https://")
+            paths.insert(PathBuf::from(path));
+        }
+        if let Some(source) = plugin["source"].as_str() {
+            let path = Path::new(source);
+            if (path.is_absolute() || (!source.contains("://") && !source.contains('#')))
+                && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp"))
             {
-                paths.insert(PathBuf::from(candidate));
+                paths.insert(path.to_path_buf());
             }
         }
     }
@@ -50,7 +52,7 @@ pub fn watch_targets(registry: &Value) -> Vec<PathBuf> {
 }
 
 /// Computes a lightweight metadata fingerprint over the watched files and directories.
-pub fn fingerprint_paths(paths: &[PathBuf]) -> u64 {
+fn fingerprint_paths(paths: &[PathBuf]) -> u64 {
     let mut hasher = DefaultHasher::new();
     for path in paths {
         path.hash(&mut hasher);
@@ -59,15 +61,36 @@ pub fn fingerprint_paths(paths: &[PathBuf]) -> u64 {
     hasher.finish()
 }
 
-/// Reads the registry without taking its writer lock and fingerprints all watched local paths.
-pub fn fingerprint(data: &Path) -> Option<u64> {
+/// Tracks changes from the owner's projects separately from writes a sync makes to harnesses.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fingerprint {
+    pub projects: u64,
+    pub harnesses: u64,
+}
+
+impl Fingerprint {
+    /// Archive changes always need a check. Harness changes trigger a check during automatic sync.
+    pub fn needs_check(self, before: Self, auto_sync: bool) -> bool {
+        self.projects != before.projects || (auto_sync && self.harnesses != before.harnesses)
+    }
+
+    /// Reads the metadata of the local paths selected by the registry.
+    pub fn from_registry(registry: &Value) -> Self {
+        Self {
+            projects: fingerprint_paths(&project_paths(registry)),
+            harnesses: fingerprint_paths(&harness_paths(registry)),
+        }
+    }
+}
+
+/// Reads the registry without taking its writer lock and fingerprints the watched local paths.
+pub fn fingerprint(data: &Path) -> Option<Fingerprint> {
     let registry = muro_registry::service::read_registry(data).ok()?;
-    let paths = watch_targets(&registry);
-    Some(fingerprint_paths(&paths))
+    Some(Fingerprint::from_registry(&registry))
 }
 
 fn should_skip(name: &str) -> bool {
-    name == ".muro-plugin-writer.lock" || name.starts_with(".tmp")
+    name == ".muro-plugin-writer.lock" || name.starts_with(".tmp") || name.starts_with(".install-")
 }
 
 fn hash_meta(meta: &fs::Metadata, hasher: &mut DefaultHasher) {
@@ -91,8 +114,7 @@ fn hash_entry(path: &Path, hasher: &mut DefaultHasher, descend_subdirs: bool) {
         hash_meta(&meta, hasher);
         return;
     }
-    // For watched directories, hash filtered children rather than the directory's own mtime so
-    // ignored lock/temp files (`.muro-plugin-writer.lock`, `.tmp*`) never trigger false rescans.
+    // Hash filtered children so lock files and installation staging do not trigger rescans.
     2_u8.hash(hasher);
     let Ok(entries) = fs::read_dir(path) else {
         return;

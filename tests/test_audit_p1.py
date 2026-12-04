@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from muro import build_release, parse_capabilities, parse_capability
+from muro.state_location import state_directory
 from muro.routing import validate_stack
 from muro.runtime import Coordinator, detect_stack, runtime_main
 from routing_helpers import FIXTURE, INTENTS, ROUTER_HEADER, copy_delivery, copy_prompts, decision, proposed
@@ -67,7 +68,7 @@ def test_atomic_step_cli_with_stdin_and_inline_json_completes_without_temp_files
     map_id = step1["map_id"]
 
     # Falsifier: invalid check in atomic `step` leaves state byte-identical (no partial output write!)
-    state_file = consumer / ".pressroom" / "state.json"
+    state_file = state_directory(consumer, "pressroom") / "state.json"
     before_bytes = state_file.read_bytes()
     bad_batch = {
         "outputs": {
@@ -150,7 +151,7 @@ def test_multi_instance_steps_support_distinct_intents_and_files_with_namespaced
 
     done = c.record({"file_reading": "chapter blocks", "file_result": "chapter.pdf"}, s2["map_id"], "manuscript-files#2")
     assert done["mode"] == "checks"
-    state = json.loads((consumer / ".pressroom" / "state.json").read_text(encoding="utf-8"))
+    state = json.loads((state_directory(consumer, "pressroom") / "state.json").read_text(encoding="utf-8"))
     assert state["outputs"]["manuscript-files#1.file_result"] == "read-only"
     assert state["outputs"]["manuscript-files#2.file_result"] == "chapter.pdf"
 
@@ -175,7 +176,7 @@ def test_preserve_completed_retains_valid_upstream_outputs_and_rejects_orphaned_
     assert s_resumed["capability"] == "scroll-build-css"
     assert s_resumed["recorded_outputs"]["pacing-plan"] == "scrub opening"
     assert s_resumed["recorded_outputs"]["angle"] == "val_angle"
-    assert any((consumer / ".pressroom" / "archive").iterdir())
+    assert any((state_directory(consumer, "pressroom") / "archive").iterdir())
 
     # Falsifier: cannot preserve newsletter-edition (which needs story-brief) while dropping story-brief
     task_f = "New story in the newsletter"

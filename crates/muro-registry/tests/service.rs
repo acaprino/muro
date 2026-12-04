@@ -2174,6 +2174,27 @@ fn codex_native_round_trip() {
 }
 
 #[test]
+fn exclusive_codex_sync_leaves_catalog_defaults_installed() {
+    let (_temp, root, profile, _) = fixture();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,
+        "executable":env!("CARGO_BIN_EXE_fake-codex"),"exclusive":true,"enabled":true
+    }})).unwrap();
+    fs::write(profile.join("catalog-installed.json"), json!([
+        {"pluginId":"default@catalog","name":"default","marketplaceName":"catalog","installPolicy":"INSTALLED_BY_DEFAULT"},
+        {"pluginId":"optional@catalog","name":"optional","marketplaceName":"catalog","installPolicy":"AVAILABLE"}
+    ]).to_string()).unwrap();
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&plan), ["remove"], "{plan}");
+    assert_eq!(plan["operations"][0]["native_id"], "optional@catalog");
+    let state = snapshot(&root);
+    let plugins = state["inventory"][0]["plugins"].as_array().unwrap();
+    assert!(plugins.iter().any(|entry| entry["id"] == "default@catalog"
+        && entry["removal_protected"] == true), "{state}");
+}
+
+#[test]
 fn a_codex_adapter_inside_a_project_file_installs_through_sync() {
     use std::process::Command;
     use muro_registry::{projects::VerifiedBuild, service::request_with_projects};
@@ -2504,7 +2525,7 @@ impl Drop for Hub {
 #[test]
 fn antigravity_says_which_sessions_hold_a_plugin_and_waits_for_them() {
     let (temp, root, config, adapter) = antigravity_fixture();
-    antigravity_target(&root, &config, false);
+    antigravity_target(&root, &config, true);
     antigravity_plugin(&root, &adapter, "1.0.0");
     apply_planned(&root, &["install"]);
     let installed = config.join("plugins").join("demo");
@@ -2530,10 +2551,23 @@ fn antigravity_says_which_sessions_hold_a_plugin_and_waits_for_them() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
-    // The refusal says why, what stays as it was and what to do.
+    let other_adapter = temp.path().join("independent");
+    adapter_at(&other_adapter, "independent", "1.0.0");
+    request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{
+        "id":"independent","name":"Independent","source":other_adapter,"policy":"pinned","pinned_version":"1.0.0",
+        "targets":["agy"],"distributions":[{"harness":"antigravity","path":other_adapter,"version":"1.0.0"}]
+    }})).unwrap();
+    let unlisted = config.join("plugins").join("unlisted");
+    adapter_at(&unlisted, "unlisted", "1.0.0");
+
+    // The locked update leaves the other install free to run and defers the removal on this target.
     let plan = request(&root, "plan", json!({})).unwrap();
-    assert_eq!(kinds_of(&plan), ["update"], "{plan}");
-    let error = request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap_err().to_string();
+    assert_eq!(kinds_of(&plan), ["update", "install", "remove"], "{plan}");
+    let result = request(&root, "apply", confirmed(&plan)).unwrap();
+    assert_eq!(result["applied"], 1, "{result}");
+    assert!(config.join("plugins/independent/plugin.json").is_file());
+    assert!(unlisted.is_dir());
+    let error = result["left_out"][0].as_str().unwrap();
     for said in [
         "Windows did not let agy replace demo: its folder is in use, and ",
         "Antigravity session",
@@ -2543,6 +2577,7 @@ fn antigravity_says_which_sessions_hold_a_plugin_and_waits_for_them() {
         assert!(error.contains(said), "{said}: {error}");
     }
     assert!(!error.contains("Harness command failed"), "{error}");
+    assert_eq!(result["left_out"].as_array().unwrap().len(), 2);
     assert_eq!(version(), "1.0.0");
     let holds = fs::read_to_string(root.join("holds.json")).unwrap();
     assert!(holds.contains(&hub.0.id().to_string()), "{holds}");
@@ -2561,8 +2596,11 @@ fn antigravity_says_which_sessions_hold_a_plugin_and_waits_for_them() {
 
     // Once the session ends, the update goes through and the hold is forgotten.
     drop(hub);
-    apply_planned(&root, &["update"]);
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&plan), ["update", "remove"], "{plan}");
+    request(&root, "apply", confirmed(&plan)).unwrap();
     assert_eq!(version(), "1.1.0");
+    assert!(!unlisted.exists());
     let holds: Value = serde_json::from_str(&fs::read_to_string(root.join("holds.json")).unwrap()).unwrap();
     assert_eq!(holds, json!({}));
 }

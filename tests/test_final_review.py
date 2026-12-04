@@ -12,6 +12,7 @@ from muro import (
     RouterRow,
     validate_plugin_identity,
 )
+from muro.state_location import state_directory
 from muro.runtime import Coordinator
 from muro.routing import resolve_selection
 from test_regressions import git
@@ -45,7 +46,7 @@ def test_new_task_does_not_reuse_old_outputs_and_archives_previous_map(tmp_path)
     coordinator.confirm(new_task, result["plan"], {"stack:gsap"})
     assert coordinator._state()["task"] == new_task
     assert coordinator._state()["outputs"] == {}
-    assert any((project / ".muro" / "archive").iterdir())
+    assert any((state_directory(project, "muro") / "archive").iterdir())
 
 
 def test_documented_merge_audit_comment_is_ignored(tmp_path):
@@ -129,7 +130,7 @@ def test_command_names_the_skill_and_slug_names_the_map(portable_project, tmp_pa
     result = build_release(manifest_path, portable_project, tmp_path / "output")
     assert (result / "adapters" / "codex" / "skills" / "collect" / "muro.py").is_file()
     coordinator = Coordinator(result, tmp_path / "consumer")
-    assert coordinator.state_dir == tmp_path / "consumer" / ".collector"
+    assert coordinator.state_dir == state_directory(tmp_path / "consumer", "collector")
 
 
 def test_installed_identity_collision_is_detected_only_when_roots_are_supplied(tmp_path):

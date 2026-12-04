@@ -82,14 +82,17 @@ def write_hermes_servers(root: Path, plugin: dict, mcp: dict, release: Path, sou
 
 _REMINDER_HOOK = '''
     reminder = (root / "reminder.md").read_text(encoding="utf-8").strip()
-    _state_folder = %r
+    _slug = %r
     _plugin_name = %r
 
     def active_anchor():
         import json as _json
         import re as _re
         try:
-            state = _json.loads((Path.cwd() / _state_folder / "state.json").read_text(encoding="utf-8"))
+            import runpy
+            location = runpy.run_path(str(root / "skills" / %r / "muro" / "state_location.py"))
+            state_dir = location["state_directory"](Path.cwd(), _slug)
+            state = _json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return ""
         if not isinstance(state, dict) or state.get("schema_version") != 2 or state.get("map_status") != "active":
@@ -172,5 +175,5 @@ def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool, *, reminder
         else:
 ''' + "\n".join(("        " + line if line else "") for line in _TURN_HOOK.splitlines()) + "\n"
     if reminder:
-        registration += _REMINDER_HOOK % ("." + plugin["slug"], plugin["name"])
+        registration += _REMINDER_HOOK % (plugin["slug"], plugin["name"], plugin["command"])
     (root / "__init__.py").write_text(registration, encoding="utf-8", newline="\n")

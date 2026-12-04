@@ -364,3 +364,5 @@ rules, concise turn-local reminders (always-on in-process for Pi/OpenCode/Hermes
 opt-in `plugin.turn_reminder` for Claude Code/Antigravity) with `state_anchor`,
 and non-blocking Sync `surface_warnings` above 15 exposed skills per harness.
 Proposed: decisions are the owner's; the text is not separately approved.
+
+[ADR-0043](ADR-0043-coordinator-transport-and-state.md) records how generated plugins pass structured requests and keep resumable state in the user profile.

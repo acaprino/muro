@@ -5,6 +5,7 @@ import shutil
 import pytest
 
 from muro import build_release, parse_capabilities, parse_capability, parse_router, validate_capabilities_and_router
+from muro.state_location import state_directory
 from muro.runtime import Coordinator, runtime_main
 from routing_helpers import FIXTURE, copy_delivery, copy_prompts, proposed
 
@@ -51,8 +52,8 @@ def test_step_handoff_injects_state_dir_map_path_and_recorded_outputs_under_pack
     assert prop == {"mode": "confirm", "task": task, "plan": ["story-brief", "newsletter-edition"]}
 
     step1 = c.confirm(task, prop["plan"])
-    assert step1["state_dir"] == str((consumer / ".pressroom").resolve())
-    assert step1["map_path"] == str((consumer / ".pressroom" / "map.md").resolve())
+    assert step1["state_dir"] == str((state_directory(consumer, "pressroom")).resolve())
+    assert step1["map_path"] == str((state_directory(consumer, "pressroom") / "map.md").resolve())
     assert step1["recorded_outputs"] == {}
 
     brief_out = {
@@ -66,7 +67,7 @@ def test_step_handoff_injects_state_dir_map_path_and_recorded_outputs_under_pack
     assert step2["recorded_outputs"]["angle"] == "one hive, one year"
     assert step2["recorded_outputs"]["audience"] == "People who never kept bees"
     assert not (consumer / ".muro").exists()
-    assert (consumer / ".pressroom" / "map.md").read_text(encoding="utf-8").startswith("# Pressroom work map")
+    assert (state_directory(consumer, "pressroom") / "map.md").read_text(encoding="utf-8").startswith("# Pressroom work map")
 
     # Branded NOTICE.md uses plugin.name ("Pressroom" vs "Muro")
     manifest_path = portable_project / "sources.json"
@@ -155,4 +156,4 @@ def test_catalog_upgrade_does_not_block_fresh_task_and_names_state_json_on_activ
     assert prop_b["mode"] == "confirm"
     step_b = upgraded.confirm(task_b, prop_b["plan"])
     assert step_b["capability"] == "pacing-spec"
-    assert any((consumer / ".pressroom" / "archive").iterdir())
+    assert any((state_directory(consumer, "pressroom") / "archive").iterdir())
