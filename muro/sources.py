@@ -371,7 +371,11 @@ def _license_matches(data: bytes, license_type: str) -> bool:
             return False
         header = text[:text.index(marker)].strip().splitlines()
         header = [line.strip() for line in header if line.strip()]
-        if len(header) < 2 or header[0] != "MIT License" or any(not re.match(r"Copyright\b", line, re.I) for line in header[1:]):
+        if header and header[-1] == "All rights reserved.":
+            header.pop()
+        if (len(header) < 2
+                or header[0] not in {"MIT License", "The MIT License (MIT)"}
+                or any(not re.match(r"Copyright\b", line, re.I) for line in header[1:])):
             return False
         text = text[text.index(marker):]
         expected = _MIT_BODY_SHA
