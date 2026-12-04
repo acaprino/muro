@@ -375,3 +375,8 @@ review put one question to every check of every capability (can a task lack what
 check's premise is declared in `check_conditions` also in a capability with one intent, and the refusal of an
 undeclared `not-applicable` says what is left to record. Proposed: the request to correct the engine is the owner's;
 the text is not separately approved.
+
+[ADR-0009](ADR-0009-pin-mode-per-source.md) has an amendment of 2026-12-04: an upstream with no release or tag, or
+whose newest release lacks what the package uses, is held at the commit that was read (`pin: static`) and moves by a
+reviewed re-pin; `head` is for a source the owner asks to follow commit by commit. `muro init` takes `--static`.
+Proposed: the rule is the owner's; the text is not separately approved.

@@ -346,7 +346,7 @@ activate permanent instructions.
 <details>
 <summary>Source pins, licenses, and runtime dependencies</summary>
 
-Each source records a full commit SHA. `pin: release` ties it to a published tag, `pin: head` follows an upstream without releases or tags, and `pin: static` freezes a reviewed commit. Re-pinning calls for a review of the selected paths and license notices.
+Each source records a full commit SHA. `pin: release` ties it to a published tag, `pin: static` holds a reviewed commit, which is how an upstream without releases or tags is pinned, and `pin: head` follows an upstream commit by commit, so each of its commits stops the check until the pin is moved. Re-pinning calls for a review of the selected paths and license notices.
 
 The source gate accepts MIT and Apache-2.0, checks selected paths for nested licenses and SPDX conflicts, and ships applicable licenses and notices. A declared `license_path` covers its own subtree. A source that bundles third-party code in a prebuilt file declares the file listing those notices in `notice_paths`; it ships with the source and the aggregated notice points at it. Images, fonts and other binary files are refused unless the source declares them in `media_paths`, which the intake does after reading how the source licenses them; the gate does not read those rights. A file that the selected files name must be selected or explained in `omissions`, or the check and the build fail.
 

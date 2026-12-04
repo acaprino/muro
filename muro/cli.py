@@ -190,11 +190,11 @@ def _run_repin(manifest_path: Path, source_id: str, to: str | None, dry_run: boo
 
 
 def _run_init(directory: Path, repo_url: str, *, slug: str | None, license_name: str,
-              goal: str, selected: list[str], release: str | None, head: bool) -> int:
+              goal: str, selected: list[str], release: str | None, head: bool, static: bool = False) -> int:
     from .scaffold import scaffold_package
     try:
         print(scaffold_package(directory, repo_url, slug=slug, license_name=license_name,
-                               goal=goal, selected=selected, release=release, head=head))
+                               goal=goal, selected=selected, release=release, head=head, static=static))
         return 0
     except (OSError, ValueError) as e:
         print(f"Init failed: {e}", file=sys.stderr)
@@ -472,12 +472,13 @@ def _run_agent(step: str, source_id: str | None, manifest: dict, project_root: P
 
 def _run_absorb(directory: Path, repo_url: str, *, slug: str | None, license_name: str,
                 goal: str, selected: list[str], release: str | None, head: bool,
+                static: bool,
                 harness: str | None, home: Path | None,
                 api_base: str, model: str, api_key_env: str | None, rounds: int,
                 out: Path | None) -> int:
     """init -> agent intake -> agent harmonize -> validate -> build [-> install]."""
     if _run_init(directory, repo_url, slug=slug, license_name=license_name, goal=goal,
-                 selected=selected, release=release, head=head) != 0:
+                 selected=selected, release=release, head=head, static=static) != 0:
         return 1
     loaded = _read_manifest(directory / "sources.json")
     if loaded is None:
@@ -597,7 +598,10 @@ def _modern_main(argv: list[str]) -> int:
     p.add_argument("--select", action="append", default=[], metavar="PATH",
                    help="Selected path/pattern (repeatable; the selection is curated, not implicit)")
     p.add_argument("--release", help="Pin this published tag (default: the newest non-prerelease tag)")
-    p.add_argument("--head", action="store_true", help="Pin the upstream HEAD (for an upstream without releases)")
+    p.add_argument("--static", action="store_true",
+                   help="For an upstream without releases: hold the commit that is its HEAD now until a reviewed move")
+    p.add_argument("--head", action="store_true",
+                   help="Follow the upstream HEAD: each upstream commit stops the check until the pin is moved")
     p = sub.add_parser("install", help="Install a built adapter into a harness home, "
                                        "with the host's own command or config edit")
     p.add_argument("adapter_dir", type=Path, help="A built release's adapters/<harness> directory")
@@ -637,6 +641,7 @@ def _modern_main(argv: list[str]) -> int:
     p.add_argument("--goal", required=True)
     p.add_argument("--select", action="append", default=[], metavar="PATH")
     p.add_argument("--release")
+    p.add_argument("--static", action="store_true")
     p.add_argument("--head", action="store_true")
     p.add_argument("--api-base", default="https://api.openai.com/v1")
     p.add_argument("--model", required=True)
@@ -778,7 +783,7 @@ def _modern_main(argv: list[str]) -> int:
     if args.command == "init":
         return _run_init(args.directory, args.repo_url, slug=args.slug,
                          license_name=args.license_name, goal=args.goal, selected=args.select,
-                         release=args.release, head=args.head)
+                         release=args.release, head=args.head, static=args.static)
     if args.command == "install":
         return _run_install(args.adapter_dir, args.harness, args.home)
     if args.command == "marketplace":
@@ -788,7 +793,7 @@ def _modern_main(argv: list[str]) -> int:
     if args.command == "absorb":
         return _run_absorb(args.directory, args.repo_url, slug=args.slug,
                            license_name=args.license_name, goal=args.goal, selected=args.select,
-                           release=args.release, head=args.head,
+                           release=args.release, head=args.head, static=args.static,
                            harness=args.harness, home=args.home,
                            api_base=args.api_base, model=args.model,
                            api_key_env=args.api_key_env, rounds=args.rounds, out=args.out)

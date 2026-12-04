@@ -242,8 +242,10 @@ installation, publication or replacement of existing dist output without request
   also travel as a raw file; ADR-0016 amendment). Every source
   declares `pin`: `release` (with `release`, the published tag its commit must
   be), `head` or `static`. Owner rule of 2026-11-10: pin published releases, not
-  an arbitrary commit; an upstream without releases follows `head`, and `static`
-  freezes a reviewed commit (ADR-0009). The license
+  an arbitrary commit. Owner rule of 2026-12-04: an upstream without releases is
+  held at the commit that was read (`static`), which moves only by a reviewed
+  re-pin; `head` is for a source the owner asks to follow commit by commit
+  (ADR-0009). The license
   is the root `LICENSE` unless `license_path` names the file that licenses the
   source's own folder; that file covers only paths under its folder, and a
   license deeper than the verified one always needs review (ADR-0005, ADR-0006).
@@ -641,7 +643,13 @@ declares `mcp_servers` (run of 2026-11-21).
 ## Adding or re-pinning a source
 
 Look for published releases first. Pin the newest non-draft, non-prerelease tag
-with `pin: release`; only an upstream with no release or tag gets `pin: head`.
+with `pin: release`. An upstream with no release or tag gets `pin: static` at
+the commit you read, and so does one whose newest release lacks a file the
+package uses: say which in the capability's `## Sources` line. A held commit
+moves when the owner asks, by this same procedure. Use `pin: head` only when the
+owner asks to follow a source commit by commit: every commit of that upstream
+then stops `--check-sources`, `--build` and the release of a store until the pin
+is moved, also when no selected file changed (owner, 2026-12-04; ADR-0009).
 Before moving a pin, diff the selected paths, `LICENSE` and `NOTICE` between the
 old and new commit and check that no capability relies on what changed or
 disappeared. Prepare the intake and read its `coverage.json`: select every file

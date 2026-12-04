@@ -172,11 +172,13 @@ expectations) under `.muro/factory/eval/`; the host AI writes
 rules and compares status and ordered capabilities; exit `1` when any case
 fails.
 
-### `muro init <repo-url> <directory> --license L --goal G --select P [--select P]... [--slug S] [--release TAG | --head]`
+### `muro init <repo-url> <directory> --license L --goal G --select P [--select P]... [--slug S] [--release TAG | --static | --head]`
 
 Scaffolds a new single-source package: resolves the pin upstream (the newest
-non-prerelease tag; `--release <tag>` to name one; `--head` for an upstream
-without releases), verifies the license gate **before** writing, and writes
+non-prerelease tag; `--release <tag>` to name one; for an upstream without
+releases, `--static` to hold the commit that is its HEAD now, or `--head` to
+follow it, in which case each upstream commit stops the check until the pin is
+moved), verifies the license gate **before** writing, and writes
 `<directory>/sources.json`. Required: `--license` (MIT or Apache-2.0, as the
 source's LICENSE says), `--goal` (the source-specific intake goal) and at
 least one `--select` (the selection is curated, never implicit). A local path

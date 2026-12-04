@@ -87,13 +87,15 @@ def _all_definitions() -> list[dict[str, Any]]:
               ["context", "answer"]),
         _tool("init_package",
               "Scaffold a new single-source package from a repository link: resolves the pin "
-              "(newest non-prerelease tag, or --head), verifies the license gate, writes sources.json. "
+              "(newest non-prerelease tag; for an upstream without releases, static holds the commit that is "
+              "there now and head follows every commit), verifies the license gate, writes sources.json. "
               "The goal and the curated selection are yours to supply.",
               {"directory": {"type": "string"}, "repo_url": {"type": "string"},
                "license": {"type": "string", "description": "MIT or Apache-2.0, as the source's LICENSE says"},
                "goal": {"type": "string", "description": "The source-specific intake goal"},
                "select": {"type": "array", "items": {"type": "string"}, "description": "Selected paths/patterns"},
-               "slug": {"type": "string"}, "release": {"type": "string"}, "head": {"type": "boolean"}},
+               "slug": {"type": "string"}, "release": {"type": "string"}, "static": {"type": "boolean"},
+               "head": {"type": "boolean"}},
               ["directory", "repo_url", "license", "goal", "select"]),
         _tool("install_adapter",
               "Install a built host adapter into a harness home, with the host's own command "
@@ -162,7 +164,8 @@ def call_tool(name: str, arguments: dict[str, Any], default_manifest: Path,
                 Path(arguments["directory"]), str(arguments["repo_url"]),
                 slug=arguments.get("slug"), license_name=str(arguments["license"]),
                 goal=str(arguments["goal"]), selected=[str(s) for s in arguments["select"]],
-                release=arguments.get("release"), head=bool(arguments.get("head")))
+                release=arguments.get("release"), head=bool(arguments.get("head")),
+                static=bool(arguments.get("static")))
             print(path)
             return 0
         return _captured(init_body)

@@ -127,3 +127,42 @@ record of 2026-11-10.
 
 Run `python -m pytest -q tests/test_pin_modes.py` and
 `python muro_build.py --check-sources`.
+
+## Amendment of 2026-12-04: an upstream without releases is held, not followed
+
+On 2026-12-04 the release of two packages built with Muro stopped at the gate because a source that follows its
+upstream's head had a new upstream commit: one package at two sources, the other at one, whose selected files had not
+changed at all. Six packages hold 34 sources: 19 pinned to a release, 3 held at a commit and 12 that followed a head.
+Of the 12, 11 come from 10 repositories that publish no release or tag; in the thirty days before, three of those
+repositories had 179, 178 and 39 commits and the other seven from 0 to 3. The twelfth has releases, but its newest is
+132 commits behind the commit the package was harmonized on and lacks a script the package runs.
+
+Owner, 2026-12-04: "io farei non il pin sulle head, ma sulle release più recenti, se ci sono sistemi di release per
+tutti"; asked what to do where there is none, "Static tutte e 12"; then "Lo metterei anche come best practice in
+muro, in generale questo." The rule is the owner's; its wording here and the option below are implementation choices,
+not separately approved.
+
+1. **An upstream that publishes releases is pinned to one**, the newest non-draft, non-prerelease tag. Unchanged.
+2. **An upstream with no release or tag is held**: `pin: static` at the commit the intake read. It moves by the
+   re-pin procedure of AGENTS.md when the owner asks, not when the upstream pushes.
+3. **So is an upstream whose newest release lacks what the package uses.** The capability's `## Sources` line says
+   why the source is not on that release; it goes back to `pin: release` when a release holds those files.
+4. **`head` is for a source the owner asks to follow commit by commit**, knowing that each upstream commit stops
+   `--check-sources`, `--build` and the release of a store until the pin is moved, also when no selected file changed.
+
+This replaces the sentence of the Decision that an upstream with no release or tag is pinned in `head` mode, and the
+one that no source uses `static`. The three modes, their checks and the invariants are unchanged.
+
+`muro init`, `muro absorb` and the `init_package` tool take `--static` (`static`): the commit that is the upstream
+HEAD now, written with `pin: static`. Without a release tag and without an option they still refuse, and the refusal
+names `--static` first. More than one of `--release`, `--static` and `--head` is refused; before, `--head` silently
+won over `--release`. The contract the desktop gives its agent says the same in one clause.
+
+Cost per task: none at run time, since the pin mode is read only when a package is checked and built. A build asks
+the remote one question less for a held source (that the commit exists, not where the head is). What is given up:
+`muro baseline` reports a held source as `frozen` and does not say that its upstream moved; `muro repin` and the
+desktop's Move pin refuse a held source, so its update is a change run that follows the re-pin procedure. Whether
+`baseline` should say how far behind a held source is, and whether a held source may be moved to a named commit when
+the move is mechanical (ADR-0040), are open and the owner's to decide: neither is changed here.
+
+Results and what was not run: `docs/verification/2026-12-04-sources-held-not-followed.md`.
