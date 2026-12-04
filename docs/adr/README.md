@@ -378,5 +378,7 @@ the text is not separately approved.
 
 [ADR-0009](ADR-0009-pin-mode-per-source.md) has an amendment of 2026-12-04: an upstream with no release or tag, or
 whose newest release lacks what the package uses, is held at the commit that was read (`pin: static`) and moves by a
-reviewed re-pin; `head` is for a source the owner asks to follow commit by commit. `muro init` takes `--static`.
+reviewed re-pin; `head` is for a source the owner asks to follow commit by commit. `muro init` takes `--static`,
+`muro baseline` says where the upstream of a held source is, and `muro repin --to` and the desktop's Move pin move a
+held source to a commit that is named.
 Proposed: the rule is the owner's; the text is not separately approved.

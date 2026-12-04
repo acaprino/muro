@@ -81,3 +81,12 @@ accepted_on: null
 ## Verification
 
 docs/verification/2026-11-29-runs-that-spend-nothing.md.
+
+## Amendment of 2026-12-04: a held source moves to a commit that is named
+
+The Decision says a `static` pin is never moved here. Since the amendment of ADR-0009 of the same day a source
+without releases is held (`pin: static`), so that sentence would leave most sources with no mechanical move at all.
+It now holds only for a move nobody asked for: with no commit named a held source stays, and `muro repin <id> --to
+<full commit>` moves it by the same comparison as any other pin, keeping it `static` at the new commit. The desktop's
+Move pin does the same with the commit in its field. Record and results: ADR-0009, amendment of 2026-12-04, points 5
+and 6, and `docs/verification/2026-12-04-sources-held-not-followed.md`.

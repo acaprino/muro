@@ -354,7 +354,8 @@ pub fn task(operation: &str, payload: &Value, inputs: &[Value]) -> Result<(Strin
 }
 
 /// The pins a Move pin moves: `moves: [{input, to?}]`, or one `input` with its `to`. Each is an input of the project,
-/// named once and not frozen at a reviewed commit; an empty `to` is the newest release (or latest commit).
+/// named once; an empty `to` is the newest release (or latest commit). An input frozen at a reviewed commit follows
+/// nothing, so it moves only to a commit that is named.
 pub fn moves(payload: &Value, inputs: &[Value]) -> Result<Vec<(String, String)>> {
     let asked: Vec<Value> = match payload["moves"].as_array() {
         Some(items) => items.clone(),
@@ -366,12 +367,12 @@ pub fn moves(payload: &Value, inputs: &[Value]) -> Result<Vec<(String, String)>>
     for item in &asked {
         let id = line(&item["input"], "The input")?;
         let held = inputs.iter().find(|input| input["id"] == id.as_str()).with_context(|| format!("This project has no input {id}"))?;
-        ensure!(held["pin"] != "static", "{id} is frozen at the commit that was reviewed: its pin is not moved from here");
         ensure!(!moving.iter().any(|(known, _)| *known == id), "The input {id} is named twice");
         let to = match item["to"].as_str().map(str::trim) {
             Some(to) if !to.is_empty() => line(&json!(to), "The release to move to")?,
             _ => String::new(),
         };
+        ensure!(held["pin"] != "static" || !to.is_empty(), "{id} is frozen at the commit that was reviewed: name the commit to move it to");
         moving.push((id, to));
     }
     Ok(moving)

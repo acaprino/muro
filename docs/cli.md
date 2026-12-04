@@ -126,14 +126,17 @@ Reports, read-only, how each source's pin stands against its upstream:
   points at the pinned commit**, then against the newest same-prefix,
   non-prerelease tag by numeric order;
 - `pin: head` — against the upstream HEAD commit;
-- `pin: static` — reported `frozen`.
+- `pin: static` — reported `frozen`, whatever its upstream did. The note says whether the upstream is still at
+  the held commit; when it is not, `upstream` names its HEAD and the JSON row adds `upstream_commit`, the whole
+  commit, which `muro repin --to` takes. An upstream that cannot be read leaves the row `frozen` with no news.
 
 Statuses: `current`, `behind`, `drifted` (the pinned tag was deleted upstream,
 or was moved off the pinned commit — the retag case a supply-chain watcher
 must not miss), `frozen`, `unknown` (tag scheme unreadable — never guessed),
 `error` (remote unreachable, with the reason). Exit `0` when everything is
 current or frozen, `1` otherwise — made for a watcher to poll.
-`--json` prints `{"baseline": [{id, pin, pinned, upstream, status, note}…]}`.
+`--json` prints `{"baseline": [{id, pin, pinned, upstream, status, note}…]}`, with `upstream_commit` on a
+`frozen` row whose upstream moved.
 Re-pinning stays the documented procedure (AGENTS.md, "Adding or re-pinning a
 source"); this command changes no manifest.
 
@@ -145,7 +148,8 @@ muro baseline --manifest <package>/sources.json --json
 
 Moves one source's pin without an AI, only when the move is bookkeeping
 ([ADR-0040](adr/ADR-0040-runs-that-spend-nothing.md)): the new commit (`--to`, else the upstream HEAD for
-`pin: head` or the newest same-prefix, non-prerelease tag for `pin: release`) holds byte for byte every
+`pin: head` or the newest same-prefix, non-prerelease tag for `pin: release`; a `pin: static` source follows
+nothing, so it moves only to the full commit `--to` names, and stays `static` there) holds byte for byte every
 selected file, the license file and the NOTICE beside it, and adds no file outside the selection except under
 `excluded_paths`. Git object ids are compared (trees only, no blob is downloaded). When it holds, `sources.json`
 gets the new commit (and tag), and the old commit, or a prefix of it of seven characters or more, becomes the new
@@ -155,7 +159,7 @@ of the line (an escaped newline in JSON). Nothing else is rewritten, and line en
 
 Anything else is the AI's re-pin procedure (AGENTS.md, "Adding or re-pinning a source"), and the command says why:
 a selected file that changed, appeared or disappeared, a new file outside the selection (never read yet), a source
-that ships an MCP server (its tools were judged on its commit), or a frozen pin. `--dry-run` says whether the move
+that ships an MCP server (its tools were judged on its commit), or a frozen pin with no `--to`. `--dry-run` says whether the move
 is mechanical (`movable`) and writes nothing. `--json` prints `{id, status, pin, from, from_release, to, release, reasons,
 changed, appeared, vanished, added_elsewhere, files}` with `status` `current`, `moved`, `movable` or `needs-ai`.
 Exit `0` for `current`, `moved` and `movable`, `2` for `needs-ai`, `1` with the reason on stderr (`Repin failed: ...`).

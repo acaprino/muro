@@ -673,7 +673,10 @@ and NOTICE are identical): a move is mechanical, with no AI, when the new commit
 selected file, the license file and the NOTICE, and adds no file outside the selection except under
 `excluded_paths` (`muro repin`, ADR-0040). The desktop moves such a pin before any change run of a project,
 refuses a run the build would refuse before it spends anything, and lets Move pin take several inputs. A
-difference, a new upstream file or a shipped MCP server stays the procedure above. Rebuild builds the same
+difference, a new upstream file or a shipped MCP server stays the procedure above. A held source (`pin: static`)
+follows nothing and is never moved by itself: it moves the same way, to a commit that is named (`muro repin <id>
+--to <commit>`, or Move pin in the desktop with the commit in its field), and `muro baseline` says where its
+upstream is without calling it behind (owner, 2026-12-04; ADR-0009). Rebuild builds the same
 package again with no AI and no network from the `.mp` file's own pinned `inputs/<id>/` copies
 (`muro project commit --packaged-inputs`), so an upstream `head` pin that moved with new unread files never
 blocks rebuilding an existing project.

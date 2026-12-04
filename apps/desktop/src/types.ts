@@ -87,8 +87,9 @@ export type ProjectOperation = ChangeOperation|'create'|'rebuild';
 export type VersionStep = 'patch'|'minor'|'major';
 /** What a change of an instruction file says: the file written whole, or `text` null to remove it. */
 export type InstructionEdit = { path:string; text:string|null };
-/** How one input's pin stands against its upstream (`project_updates`, from `muro baseline`): `behind` names the newest release or commit in `upstream`. */
-export interface ProjectUpdate { id:string; pin:string; pinned:string; upstream:string|null; status:'current'|'behind'|'frozen'|'drifted'|'unknown'|'error'; note:string }
+/** How one input's pin stands against its upstream (`project_updates`, from `muro baseline`): `behind` names the newest release or commit in `upstream`. A `frozen` input stays frozen
+ * whatever its upstream did: when that is at another commit, `upstream` names it and `upstream_commit` is the whole commit, which a Move pin can name. */
+export interface ProjectUpdate { id:string; pin:string; pinned:string; upstream:string|null; upstream_commit?:string; status:'current'|'behind'|'frozen'|'drifted'|'unknown'|'error'; note:string }
 /** What `release_project` answers, the document `muro project release` prints: where the file went (`repository` without a user name or a password, `branch`, `file`), the `version` and its `tag`,
  * whether a commit was `pushed` (false when the repository already holds this file) and which, whether it carries the release workflow (`initialized`), and `reason`: what happened, in a sentence
  * or two, then the command's warnings. */

@@ -584,7 +584,8 @@ def _modern_main(argv: list[str]) -> int:
                        help="Move one source's pin without an AI when its selected files, LICENSE and NOTICE are "
                             "the same at the new commit and nothing new was added upstream (exit 2: the AI must)")
     p.add_argument("source_id", help="A source id from the manifest")
-    p.add_argument("--to", help="The release or the full commit to move to (default: the newest upstream)")
+    p.add_argument("--to", help="The release or the full commit to move to (default: the newest upstream; "
+                                  "a held commit moves only to a commit named here)")
     p.add_argument("--dry-run", action="store_true", help="Say whether it is mechanical; write nothing")
     p.add_argument("--json", action="store_true", help="Machine-readable report")
     p = sub.add_parser("init", help="Scaffold a single-source package from a repository link "

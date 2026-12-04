@@ -71,14 +71,45 @@ Whole Python suite with the change (Linux, Python 3.13, this cloud session): no 
 summary, so its counts are not recorded here; the suite counted 1,983 passed and 21 skipped before this change, which
 adds two tests.
 
+## Where a held source's upstream is, and a move to a commit that is named
+
+Added the same day, after the owner was told what holding gives up and answered "Ok" to closing both points
+(ADR-0009, amendment, points 5 and 6).
+
+Tests on local upstreams: `tests/test_cli.py` (a held source whose upstream moved stays `frozen` with `upstream` and
+`upstream_commit`; one whose upstream is still at it says so; an unreadable upstream leaves the row as it was) and
+`tests/test_repin.py` (with no commit named a held source stays and the answer names `--to`; a short commit is
+refused; a full commit whose read files are the same moves it, still `static`, and its references follow; one whose
+selected file changed is left to the AI). The four modules on pins and the scaffold: 78 passed.
+
+On a real project, package C as rebuilt above (seven sources, four of them held), read-only:
+
+| Command | Answer |
+| --- | --- |
+| `muro baseline` | exit 0; three sources `current`; four `frozen`, two "the upstream is still at it" and two with `upstream` and "the upstream is at another commit now" |
+| `muro repin <held> --dry-run`, no commit | `needs-ai`, exit 2: "held at a reviewed commit and follows nothing: name the commit to move it to (--to)" |
+| `muro repin <held> --to <upstream_commit> --dry-run`, the two whose upstream moved | `needs-ai` both, each naming the new upstream files outside the selection that nobody read |
+| `muro repin <held> --to <12 characters> --dry-run` | refused, exit 1: "name the full 40-character commit" |
+
+Nothing was written to that project.
+
+Desktop runtime (`cargo test -p muro-desktop-runtime --test project_jobs`, the two filters `move_pin` and `frozen`):
+5 tests passed. A Move pin of a frozen input with no commit, or with a blank one, is refused with the sentence the
+dialog repeats; with a commit named and a factory that answers `moved`, the run completes with no agent and `repin`
+received `--to=<commit>`. Desktop page: its rules are plain data (`moveTarget`, `frozenNeedsCommit` in
+`write/jobs.ts`) tested under Node; the page's tests end 226 passed.
+
 ## Not executed
 
 - No intake was run by a model with the new instructions: that an agent adding a source without releases now writes
   `pin: static` rests on the sentence in AGENTS.md and on the clause in the desktop's contract, read and not observed.
 - The desktop app was not built or run. The one changed clause of its agent's contract is a string of the Rust
   runtime; the tests of that module were run (`cargo test -p muro-desktop-runtime --lib project_jobs`: 9 passed).
-- Nothing was changed in `muro baseline`, `muro repin` or the desktop's Move pin for a held source: see the open
-  points of the amendment.
+- The Move pin dialog was not opened in the real window, and no shot of it was made: its change is the rule of one
+  field and one button no longer off, with no new component. `tsc`, `sigrid-check` and `imago-check` were not run in
+  this session (the desktop's packages are not installed in it): they run in Verify on `develop`.
+- No held source was moved for real with `--to`: on the real project both candidates need a reading, and that reading
+  was not asked for.
 - No live host session was run on the four rebuilt packages: no file a session reads at run time changed in A, C and
   E, and in B only the provenance lines of twelve capabilities.
 - Packages D and F were not touched: every source of theirs is pinned to a release.

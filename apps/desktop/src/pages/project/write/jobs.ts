@@ -37,8 +37,17 @@ export const ADAPTATION_RUN_MINUTES = 30;
 export const AI_RUN_NOTE = `Claude Code does it on this computer with its own credentials, and spends at most the budget below. It works in a folder of its own, but it can read and write whatever you can, and each of its steps stops after ${PROJECT_RUN_MINUTES} minutes. The project file is replaced only when the build succeeds; nothing is installed until you install it.`;
 /** The hint under the budget field: what the budget counts, and what a small one runs into. */
 export const BUDGET_HINT = 'Checked between turns: the run can end slightly above it. Your Claude Code settings (plugins, hooks, instructions) load into every turn, so a small budget can run out before the work is done.';
-/** Why Move pin is off for an input pinned to a frozen commit (`static`): it is held at the commit that was reviewed, on purpose. */
-export const FROZEN_PIN = 'A frozen commit is held at the commit that was reviewed: its pin is not moved from here.';
+/** What the runtime says of a Move pin that names no commit for an input pinned to a frozen commit (`static`): it follows nothing, so it moves only where it is told. */
+export const frozenNeedsCommit = (input: string): string => `${input} is frozen at the commit that was reviewed: name the commit to move it to`;
+/** What the Move to field of a Move pin says under it: for an input that follows its upstream, and for one frozen at a commit. */
+export const MOVE_TO_HELP = 'A published release or a commit. Leave it empty for the newest release (the latest commit, for an input without releases).';
+export const MOVE_FROZEN_HELP = 'The full commit to hold next. A frozen commit follows nothing, so it moves only to the commit named here. Check for updates fills in the latest commit of its upstream.';
+/** What a Move pin sends as its target, or why it cannot go: a frozen input needs a commit, any other may leave the field empty for the newest. */
+export function moveTarget(input: string, to: string, frozen: boolean): { to: string; error: string | null } {
+  const typed = to.trim();
+  if (!typed) return { to: '', error: frozen ? frozenNeedsCommit(input) : null };
+  return { to, error: checkText(to, 'The release to move to') };
+}
 /** The hint under the version step: why it matters. */
 export const STEP_HINT = 'Harnesses update an installed plugin by its version.';
 /** The steps the version can move by, with the label of each. */

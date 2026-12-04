@@ -5,13 +5,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Job, Plugin } from '../src/types.ts';
 import {
-  ADAPTATION_RUN_MINUTES, AI_RUN_NOTE, BUDGET_HINT, CHANGED, DEFAULT_BUDGET, FROZEN_PIN, MAX_BUDGET, NEEDS_CLAUDE, NOT_CANCELLABLE, NO_RELEASE_REPOSITORY, PROJECT_RUN_MINUTES, RELEASE_ABOUT,
+  ADAPTATION_RUN_MINUTES, AI_RUN_NOTE, BUDGET_HINT, CHANGED, DEFAULT_BUDGET, MAX_BUDGET, MOVE_FROZEN_HELP, MOVE_TO_HELP, NEEDS_CLAUDE, NOT_CANCELLABLE, NO_RELEASE_REPOSITORY, PROJECT_RUN_MINUTES, RELEASE_ABOUT,
   RELEASE_INIT, RELEASE_INIT_HINT, RELEASE_NOTE, REPOSITORY_FIELDS, SAVING_PHASE, VERSION_STEPS,
   agentRefusal, busyReason, canCancel, editBlockedReason, changePayload, checkBudget, checkFolder, checkInputs, checkInstructions, checkRecords, checkRepository, checkSlug, checkSource, checkText,
   defaultStep, deletePayload, editPayload, endedBetween, inputLines, instructionDiff, isFullPath, jobTitle, lastOver, newProjectPayload, newRecordId,
   operationWords, outcomeOf, parseBudget, releasePayload, releasedLine, repositoryOf, runLimit, runningJob, runningOn, slugOf, startedAt, upsertJob,
   EXTRACT_HARNESSES, extractPayload, extractedLine, indexProjectPlugins, ACTIONS_NOTE, activityLine, exporterUpgrade, missingBuilds, rebuildPayload,
-  adaptationTitle, costLabel, newProjectDefaults, phaseWords,
+  adaptationTitle, costLabel, frozenNeedsCommit, moveTarget, newProjectDefaults, phaseWords,
 } from '../src/pages/project/write/jobs.ts';
 import { createTransport } from './fake-transport.js';
 
@@ -304,7 +304,6 @@ test('which run goes and on which project, how a run is called, when the runtime
   assert.equal(canCancel(run({ phase: SAVING_PHASE })), false);
   assert.equal(canCancel({ ...adaptation, phase: SAVING_PHASE }), true);
   assert.equal(NOT_CANCELLABLE, 'The project is being saved: it cannot be cancelled now');
-  assert.match(FROZEN_PIN, /^A frozen commit is held at the commit that was reviewed/);
 });
 
 test('the last run of a project that is over, newest first, whatever came of it', () => {
@@ -761,6 +760,18 @@ test('a Move pin can take other inputs along: the runtime reads `moves`, the fir
   const many = changePayload('demo', DIGEST, 'move_pin', { ...form, input: 'alpha', to: 'v2', also: ['beta', ' gamma ', 'alpha', ''] });
   assert.deepEqual(many.moves, [{ input: 'alpha', to: 'v2' }, { input: 'beta', to: '' }, { input: 'gamma', to: '' }]);
   assert.equal(changePayload('demo', DIGEST, 'harmonize', { ...form, also: ['beta'] }).moves, undefined, 'only a Move pin moves pins');
+});
+
+test('a frozen input moves only to a commit that is named; any other may leave the field empty for the newest', () => {
+  const commit = 'c'.repeat(40);
+  assert.deepEqual(moveTarget('alpha', '', false), { to: '', error: null });
+  assert.deepEqual(moveTarget('alpha', '  ', true), { to: '', error: 'alpha is frozen at the commit that was reviewed: name the commit to move it to' }, "the runtime's own sentence");
+  assert.equal(frozenNeedsCommit('alpha'), moveTarget('alpha', '', true).error);
+  assert.deepEqual(moveTarget('alpha', commit, true), { to: commit, error: null });
+  assert.deepEqual(moveTarget('alpha', 'v2', false), { to: 'v2', error: null });
+  assert.match(moveTarget('alpha', 'x'.repeat(201), false).error ?? '', /^The release to move to must be one line/);
+  assert.match(MOVE_FROZEN_HELP, /moves only to the commit named here/);
+  assert.match(MOVE_TO_HELP, /Leave it empty for the newest release/);
 });
 
 test('the builds a file lacks are the harnesses Muro builds that it does not hold; a rebuild names the file the page read', () => {

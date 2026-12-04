@@ -81,6 +81,28 @@ def _newest_stable(tags: dict[str, str], pinned_tag: str) -> str | None:
     return max(candidates)[1]
 
 
+def _say_where_upstream_is(row: dict[str, Any], src: dict[str, Any], base_dir: Path, commit: str) -> None:
+    """For a held source, where its upstream is now: news for the person, never a status.
+
+    The row stays `frozen` whatever the upstream did, and an upstream that cannot be read changes nothing.
+    `upstream_commit` is the whole commit, for a move that names it (`muro repin --to`).
+    """
+    try:
+        lines = _ls_remote(base_dir, _remote(src, base_dir), "HEAD")
+    except (OSError, ValueError):
+        return
+    head = next((p[0] for p in (line.split() for line in lines.splitlines())
+                 if len(p) == 2 and p[1] == "HEAD"), None)
+    if head is None:
+        return
+    if head == commit:
+        row["note"] += "; the upstream is still at it"
+        return
+    row["upstream"] = head[:12]
+    row["upstream_commit"] = head
+    row["note"] += "; the upstream is at another commit now"
+
+
 def _check_source(src: dict[str, Any], base_dir: Path) -> dict[str, Any]:
     row: dict[str, Any] = {"id": src.get("id", "?"), "pin": "?", "pinned": "?",
                            "upstream": None, "status": "error", "note": ""}
@@ -92,6 +114,7 @@ def _check_source(src: dict[str, Any], base_dir: Path) -> dict[str, Any]:
             row["pinned"] = commit[:12]
             row["status"] = "frozen"
             row["note"] = "a reviewed commit that follows nothing"
+            _say_where_upstream_is(row, src, base_dir, commit)
             return row
         remote = _remote(src, base_dir)
         if mode == "head":

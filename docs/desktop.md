@@ -167,8 +167,9 @@ what it costs](#what-an-ai-run-can-reach-and-what-it-costs) is said below, and i
 - **Harmonize again…** (the foot): the AI reads the inputs and the decision records again and fixes what no longer holds.
 - **Move pin…** and **Remove…** on each input (Inputs panel). Move pin offers **Check for updates**, which asks
   `project_updates` (read only) how the pin stands against its upstream and fills the field with a newer release it
-  reports; the field empty means the newest release. For a frozen (`static`) pin the button is there and off, and says why
-  (the input is held at the commit that was reviewed). Removing asks first, with the focus on Cancel, and is not offered for
+  reports; the field empty means the newest release. A frozen (`static`) pin follows nothing, so it moves only to a commit
+  that is named: the check fills the field with the latest commit of its upstream when that is another one, and an empty
+  field is refused. Removing asks first, with the focus on Cancel, and is not offered for
   the only input.
 - **Instructions…** (Inputs panel): the Markdown files of the project's own instructions, added, edited or removed. Only the
   files that changed are sent.

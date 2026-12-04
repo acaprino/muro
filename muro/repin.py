@@ -9,6 +9,9 @@ else (a selected file that differs, appears or disappears, a new file outside th
 server was judged on its commit) is the AI's re-pin procedure (AGENTS.md, "Adding or re-pinning a source"), and
 this module says why, without deciding anything about what the difference means.
 
+Owner, 2026-12-04, once a source without releases is held at a reviewed commit (ADR-0009, amendment): a held source
+moves the same way, to a commit that is named. With no commit named it stays where it is, since it follows nothing.
+
 Python compares Git object ids and rewrites the pin. Where the package names the old commit (a capability's
 `## Sources` line, the router's record, a line of the session policy) the old commit, or a prefix of it of seven
 characters or more, becomes the new one at the same length. A release tag, and a commit another source is pinned
@@ -48,6 +51,10 @@ def _tree(repo: Path, commit: str) -> dict[str, str]:
 def _target(src: dict[str, Any], base_dir: Path, to: str | None) -> tuple[str, str | None]:
     """The commit (and, for a release pin, the tag) the pin moves to: `to`, else the newest one upstream."""
     mode, tag = pin_mode(src)
+    if mode == "static":
+        if not to or not re.fullmatch(r"[0-9a-f]{40}", to):
+            raise ValueError(f"{src['id']} is held at a reviewed commit: name the full 40-character commit to move it to")
+        return to, None
     remote = _remote(src, base_dir)
     if mode == "head":
         if to:
@@ -200,8 +207,9 @@ def repin(manifest_path: Path, source_id: str, to: str | None = None, *, dry_run
                            "to": None, "release": tag,
                            "status": "needs-ai", "reasons": [], "changed": [], "appeared": [], "vanished": [],
                            "added_elsewhere": [], "files": []}
-    if mode == "static":
-        row["reasons"].append(f"{source_id} is frozen at a reviewed commit: it follows nothing")
+    if mode == "static" and not to:
+        row["reasons"].append(f"{source_id} is held at a reviewed commit and follows nothing: "
+                              "name the commit to move it to (--to)")
         return row
     new_commit, new_tag = _target(src, package, to)
     row["to"], row["release"] = new_commit, new_tag or tag

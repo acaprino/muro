@@ -159,10 +159,26 @@ names `--static` first. More than one of `--release`, `--static` and `--head` is
 won over `--release`. The contract the desktop gives its agent says the same in one clause.
 
 Cost per task: none at run time, since the pin mode is read only when a package is checked and built. A build asks
-the remote one question less for a held source (that the commit exists, not where the head is). What is given up:
-`muro baseline` reports a held source as `frozen` and does not say that its upstream moved; `muro repin` and the
-desktop's Move pin refuse a held source, so its update is a change run that follows the re-pin procedure. Whether
-`baseline` should say how far behind a held source is, and whether a held source may be moved to a named commit when
-the move is mechanical (ADR-0040), are open and the owner's to decide: neither is changed here.
+the remote one question less for a held source (that the commit exists, not where the head is).
+
+Holding gave up two things: `muro baseline` reported a held source as `frozen` and said nothing of its upstream, and
+`muro repin` and the desktop's Move pin refused a held source, so its update was a whole change run. The owner was
+told and asked whether to close both ("Ok", the same day):
+
+5. **`muro baseline` says where the upstream of a held source is.** The row stays `frozen` and the exit code stays
+   `0`: a held source is never behind. The note says whether the upstream is still at the held commit; when it is
+   not, `upstream` names its HEAD and the JSON row carries `upstream_commit`, the whole commit. An upstream that
+   cannot be read leaves the row as it was. It does not count the commits between the two: that needs the history,
+   which this command never downloads.
+6. **A held source moves to a commit that is named**, by the same comparison as any other pin (ADR-0040): `muro
+   repin <id> --to <full commit>` moves it with no AI when every selected file, the license and the NOTICE are byte
+   for byte the same and no unread file appeared, and says why otherwise. With no commit named it stays: nothing,
+   in the factory or in the desktop, moves a held source by itself. In the desktop, Move pin is on for a frozen
+   input, its field cannot be left empty, and Check for updates fills it with the latest commit of the upstream for
+   the person to accept or replace; a move that is not mechanical is the AI run of the re-pin procedure, as for any
+   input.
+
+Cost of these two: one `git ls-remote` for each held source in each `baseline` report, where there was none (the
+desktop asks for a report when the Move pin dialog opens and before a change run). Nothing at run time of a plugin.
 
 Results and what was not run: `docs/verification/2026-12-04-sources-held-not-followed.md`.
