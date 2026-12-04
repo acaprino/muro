@@ -428,8 +428,13 @@ still require your analysis and the host's checks.
    check's own premise ("where…", "wherever…", "every … that …", "an existing
    …") is its condition: declare it in `check_conditions` in the source's terms,
    also when the sentence in `## Checks` already states it, because the runtime
-   reads the field and never the sentence. Without the field the host can record
-   only a pass that proves nothing, or has its `not-applicable` refused. A check
+   reads the field and never the sentence. The premise is not always in the
+   sentence: read the question against every operation the intent's description
+   names, because an intent that also serves a task of another kind (one that
+   only changes a setting, a run stopped before its first unit of work) leaves a
+   check on the main work with nothing to examine. Without the field the host
+   can record only a pass that proves nothing, or has its `not-applicable`
+   refused. A check
    that says what holds when the thing is absent ("or the report says none was
    found", "otherwise recorded as not-tested") answers every task and takes no
    condition, and no condition is declared for a check whose subject every task

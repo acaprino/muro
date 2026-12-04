@@ -207,7 +207,9 @@ sentence only states its premise ("where the file already held…", "every entry
 marked partial that was shown…", "wherever a paid placement appears"). For every
 check, also in a capability with one intent, ask whether a task the capability
 serves can lack what the check examines; when it can, that premise is the
-condition, in the source's terms. A check that says what holds without it ("or
+condition, in the source's terms. Read it against every operation the intent's
+description names: a task that only changes a setting leaves a check on the
+main work with nothing to examine. A check that says what holds without it ("or
 the report says which size could not be rendered") answers every task and takes
 none.
 

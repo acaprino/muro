@@ -203,7 +203,10 @@ Whole jobs in live host sessions (`docs/verification/2026-12-04-coordinator-live
 `not-applicable` on checks that declare no condition and see it refused. The runtime was right and the packages were
 not: each of those checks states its own premise in its sentence ("where the file already held…", "every entry marked
 partial that was shown…") and declares none in `check_conditions`. A reading of every check of six packages built
-with Muro found the same in ten checks of three packages, beside 183 checks whose condition was declared.
+with Muro found the same in ten checks of three packages, beside 183 checks whose condition was declared. A review
+of one of those packages with the item below, by a model told nothing of that reading, found its three checks and
+five more in the same package, whose premise is not in the sentence of the check but in what the intent also serves
+(a task that only changes a setting, a run stopped before its first task).
 
 The prompts stated the rule and did not ask the question. `prompts/harmonizer.md` put check scope under "after a
 merge", and seven of the ten checks belong to a capability with one intent; `prompts/intake.md` asked
@@ -212,7 +215,9 @@ for the field only where a check is written as "not applicable when…"; `prompt
 1. **Harmonization and intake ask one question of every check of every capability**, also one with a single intent,
    on every pass: can a task this capability serves lack what the check examines? Where it can, the check's own
    premise is its condition, declared in the source's terms, also when the sentence already states it: the runtime
-   reads the field and never the sentence. A check that says what holds when the thing is absent takes no condition,
+   reads the field and never the sentence. The question is read against every operation the intent's description
+   names, since the premise is not always in the sentence. A check that says what holds when the thing is absent
+   takes no condition,
    and none is declared for a check whose subject every task of the capability produces. Two checks on one premise
    carry the same condition.
 2. **The review has an item for it** ("Checks that may not apply"): a conditional check with no declared case is a
@@ -225,8 +230,8 @@ The judgment stays the AI's: no Python reads a check's sentence for a premise, a
 was added.
 
 Cost per task: none on the normal path. A step whose check declares a condition carries that sentence in its answer
-(51 to 185 characters for the ten declared here), as ADR-0018 already counted; in return the host that meets the case
-makes no refused call. The refusal grows by 76 characters, only when it occurs. The prompts grow by 1,142
-(harmonizer), 504 (intake) and 775 (review) characters, read once per intake, harmonization or review.
+(51 to 185 characters for the fifteen declared here), as ADR-0018 already counted; in return the host that meets the
+case makes no refused call. The refusal grows by 76 characters, only when it occurs. The prompts grow by 1,468
+(harmonizer), 660 (intake) and 875 (review) characters, read once per intake, harmonization or review.
 
 Results and what was not run: `docs/verification/2026-12-04-conditional-checks.md`.
