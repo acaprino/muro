@@ -1143,18 +1143,20 @@ fn a_request_during_a_held_registry_lock_succeeds_once_the_lock_is_released() {
         .unwrap();
     lock.try_lock_exclusive().unwrap();
     let data = registry.data();
-    assert!(muro_desktop_runtime::request(&data, "snapshot", json!({})).unwrap_err().to_string().contains("Registry is busy"));
+    let snapshot = muro_desktop_runtime::request(&data, "snapshot", json!({})).unwrap();
+    assert_eq!(snapshot["registry"]["targets"].as_array().unwrap().len(), 1);
+    assert!(muro_desktop_runtime::request(&data, "registry", json!({})).unwrap_err().to_string().contains("Registry is busy"));
     let release = thread::spawn(move || {
         thread::sleep(Duration::from_millis(400));
         drop(lock);
     });
     let started = std::time::Instant::now();
-    let snapshot = muro_desktop_runtime::cli::retry_while_busy(Duration::from_secs(10), Duration::from_millis(50), || {
-        muro_desktop_runtime::request(&data, "snapshot", json!({}))
+    let registry = muro_desktop_runtime::cli::retry_while_busy(Duration::from_secs(10), Duration::from_millis(50), || {
+        muro_desktop_runtime::request(&data, "registry", json!({}))
     })
     .unwrap();
     assert!(started.elapsed() >= Duration::from_millis(300), "it did not wait for the lock");
-    assert_eq!(snapshot["registry"]["targets"].as_array().unwrap().len(), 1);
+    assert_eq!(registry["targets"].as_array().unwrap().len(), 1);
     release.join().unwrap();
 }
 
@@ -1223,7 +1225,10 @@ fn continuous_watcher_fingerprint_detects_local_harness_and_project_changes_and_
     fs::write(root.join(".muro-plugin-writer.lock"), b"").unwrap();
     fs::create_dir(plugins.join(".install-123")).unwrap();
     fs::write(temp.path().join("stored.mp"), b"remote checkout").unwrap();
-    assert_eq!(fingerprint(), before, "ignore the lock, staging and remote checkout");
+    for session in ["state_5.sqlite", "state_5.sqlite-wal", "thread_history_1.sqlite-shm"] {
+        fs::write(root.join(session), b"new session activity").unwrap();
+    }
+    assert_eq!(fingerprint(), before, "ignore lock, staging, remote checkout and session databases");
 
     // Adding a plugin file in a watched subdirectory changes the fingerprint.
     fs::write(plugins.join("rogue.json"), b"{}").unwrap();

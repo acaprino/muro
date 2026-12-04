@@ -318,12 +318,20 @@ await test('a repository with an .mp shows its variants and exports a selected o
   assert.deepEqual((await options.allTextContents()).sort(), ['Claude Code', 'Codex']);
   await page.getByRole('option', { name: 'Claude Code', exact: true }).click();
   await dialog.getByRole('textbox').fill('D:/Export only');
+  await app.flags({ holdExport: true });
   await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Continue in background', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
+  await s.waitFor({ state: 'detached' });
+  await page.locator('[data-slot="toolbar-tab"]').filter({ hasText: /^Activity$/ }).click();
+  await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
+  await page.waitForFunction(() => window.calls.some(call => call.action === 'extract_plugin'));
+  await page.evaluate(() => window.behind.finishExport());
   await notice(page, 'Exported to D:/Export only/claude-code').waitFor();
   assert.deepEqual((await callsOf(app, 'extract_plugin')).map(c => c.payload), [{ id, digest, harness: 'claude-code', folder: 'D:/Export only' }]);
   for (const separate of ['apply', 'extract_project', 'adapt']) assert.equal((await callsOf(app, separate)).length, 0, separate);
 
+  await page.locator('[data-slot="toolbar-tab"]').filter({ hasText: /^Sync$/ }).click();
   await app.flags({ projectSources: { [source]: { error: 'The updated archive could not be verified' } } });
   await page.getByRole('button', { name: 'Check now', exact: true }).click();
   await page.waitForFunction(() => window.calls.some(c => c.action === 'check'));

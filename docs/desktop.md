@@ -190,10 +190,11 @@ The runs are the runtime's, not the page's. The window reads them (`jobs`) when 
 a start or a cancel, every 2 seconds while one goes and when the registry it reads shows one it did not know, so the card is
 there again after leaving the project or the tab, or after a reload. When a run ends the list and the open project are read
 again and the outcome is notified in the runtime's words. A run that failed, was cancelled or was interrupted stays on the
-card, with its log, until **Dismiss**; a run that succeeded is said once, if this window saw it going. One AI run goes at a
-time, adaptations included (the runtime's lock): while one does, no other AI run is offered and the buttons say why. The card
-of that run is on the Projects page whatever it is (the run of another project, the adaptation of a plugin: Activity shows it too), saying whose it is, so it can be stopped from there. A request the runtime refuses because another run
-goes (one that `muroctl` or another client started) makes the window read the runs again, and the card shows.
+card, with its log, until **Dismiss**. The status strip counts active runs from every page. Projects and Activity show
+their phases and cancellation controls. Confirming **Rebuild** closes the dialog immediately. Rebuilds of different
+projects can run together, alongside Sync and an AI run. Conflicting operations on the same project file share a lease.
+AI runs and adaptations share one slot. When a job needs to register its output, its card shows the registration phase
+while a registry writer finishes.
 
 **Cancel, and the saving phase.** A Cancel before the factory builds the project leaves the file as it was: between the steps
 of the run the card says *Job cancelled. The project file was not changed*, and during the agent's step *The AI run was cancelled. The project file was not changed*. A run that reaches its limit (120 minutes for
@@ -317,11 +318,17 @@ Portable distributions contain `portable.marker` and keep state under `data/` be
 
 **Quit.** **Quit Muro** in the tray, and a close with `close_to_tray` off, start no new sync, wait up to 60 seconds for the one in progress while the state line reads *Finishing the sync…*, and then exit. A sync that lasts longer is cut off at that point. `sync_now` and `apply` wait this way, whoever started them, window or tray; a settings save or another short write started from the window can still be cut by a quit. A close with `close_to_tray` off quits even while a sync holds the registry: the shell reads the setting from the registry's lock-free `status` and keeps the last value it read for when that cannot be read.
 
-**The background worker.** At startup and each interval (60 minutes by default), Muro resolves every plugin source and reads the managed harnesses. Between full checks it resolves only changed local `.mp` sources. Harness changes and a deferred Antigravity retry can check installed state using the builds already known. A busy registry or unreadable local archive leaves the change queued for retry. A `.mp` changed during a check is picked up on the next poll.
+**The background worker.** At startup and each interval (60 minutes by default), Muro resolves every plugin source and reads the managed harnesses. Between full checks it resolves only changed local `.mp` sources. Harness changes and a deferred Antigravity retry can check installed state using the builds already known. The watcher skips session databases in harness roots. A busy registry or unreadable local archive leaves the change queued for retry. A `.mp` changed during a check is picked up on the next poll.
 
-**The window beside the worker.** The window reads the recorded observation when it regains focus and every 30 seconds while focused and idle. An open dialog and its draft stay in place. The status uses the newer observation even when the desired registry has not changed.
+**The window beside the worker.** The status strip shows background checks and syncs. The window reads the updated
+registry and Activity when a sync ends, when it regains focus and every 30 seconds while focused and idle.
+**Continue in background** closes the dialog during Apply, Release or Export. The status strip tracks the operation and
+the app reports its result after the dialog closes.
 
-**Waiting for the registry.** The registry takes its writer lock without waiting and refuses a second request, and a check of sources that answer slowly holds it for as long as they take. The desktop shell does the waiting for every page, in one place: a request of the window waits for the sync in progress (10 minutes at most), then tries a busy registry again every 250 ms for 15 seconds before it returns the error. The tray and the worker read the lock-free `status` instead of a snapshot. A launch while another process holds the registry waits for it too. Inside the window the page sends its requests one after another, except `discover`, `simulate`, `cancel_simulation`, `jobs` and `cancel_job` (`ALONE` in `apps/desktop/src/queue.ts`): a simulation holds no registry lock while the AI works and can last minutes, so nothing else in the window waits for it and **Cancel** reaches the runtime while the run it stops is still going. The same holds for the AI runs of a project: `jobs`, which follows a run, and `cancel_job` do not wait behind a long `project_updates` or `edit_project` that the page sent before them. The shell holds a `simulate` back while a sync is in progress, like any request that reads the registry, and lets `cancel_simulation`, `env_present`, `discover`, `status`, `jobs` and `cancel_job` through (`WITHOUT_THE_LOCK` in `apps/desktop/src-tauri/src/main.rs`: the AI runs live in files of their own and take no registry lock).
+**Waiting for the registry.** Registry writes, checks and applies that share the writer lock go through the window's
+queue. The shell waits for the active sync for up to 10 minutes and retries a busy writer for up to 15 seconds.
+Snapshots return the last complete registry and inventory observation while the writer lock is held. Project reads, offline rebuilds, simulations,
+progress reads and cancellation requests can proceed independently.
 
 - **Automatic sync on:** Muro applies changes in the enabled categories. Removals on a harness set for removal wait for review unless you turned on **Remove unlisted plugins immediately**. A blocked harness keeps its installed plugins. Activity reports the changes that succeeded and the reasons for failures or deferrals.
 - **Automatic sync off:** it only checks. Nothing is installed or removed; the tray says how many changes are waiting (Activity: *Background check*).

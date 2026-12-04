@@ -424,19 +424,21 @@ export function startedAt(job: Job): number {
 }
 const newestFirst = (jobs: readonly Job[]): Job[] => [...jobs].sort((a, b) => startedAt(b) - startedAt(a));
 
-/** The AI run in progress, whatever it is (a project's, or the adaptation of a plugin): the runtime lets one go at a time. */
-export const runningJob = (jobs: readonly Job[]): Job | null => jobs.find(isRunning) ?? null;
+/** The AI run in progress. Offline rebuilds can run alongside AI work. */
+export const runningJob = (jobs: readonly Job[]): Job | null => jobs.find(job => isRunning(job) && job.operation !== 'rebuild') ?? null;
 /** The run that is changing this project. */
 export const runningOn = (jobs: readonly Job[], projectId: string): Job | null => jobs.find(j => isRunning(j) && isProject(j) && j.project_id === projectId) ?? null;
 /** The newest run of this project that is over, whatever came of it. */
 export const lastOver = (jobs: readonly Job[], projectId: string): Job | null => newestFirst(jobs.filter(j => !isRunning(j) && isProject(j) && j.project_id === projectId))[0] ?? null;
 /** What a run is called: its own title (a project run has one), else the plugin an adaptation adapts. */
-export const jobTitle = (job: Job): string => job.title || (isProject(job) ? 'Changing the project' : job.plugin_id ? `The adaptation of ${job.plugin_id}` : 'An adaptation');
-/** Why the page offers no other change while a run goes, in its words, or null when none does. The card of that run, with its Cancel, is on the Projects page (`JobCard`). */
+export function jobTitle(job: Job): string {
+  if (job.operation === 'rebuild' && job.project_id) return `${job.title || 'Rebuild'} · ${job.project_id}`;
+  return job.title || (isProject(job) ? 'Changing the project' : job.plugin_id ? `The adaptation of ${job.plugin_id}` : 'An adaptation');
+}
+/** Why the page cannot start another AI run. */
 export function busyReason(running: Job | null): string | null {
   if (!running) return null;
-  // A rebuild runs no AI, but it is a run of a project all the same: one run goes at a time.
-  return `${jobTitle(running)} is running: one ${running.operation === 'rebuild' ? 'run' : 'AI run'} goes at a time. Wait for it to finish${canCancel(running) ? ', or cancel it' : ''}.`;
+  return `${jobTitle(running)} is running: one AI run goes at a time. Wait for it to finish${canCancel(running) ? ', or cancel it' : ''}.`;
 }
 /** Why an edit by hand (details, records, a release, a deletion) waits: a run is changing this very project, and the runtime refuses the edit meanwhile. Not the rule of one AI run at a time,
  * which an edit is not. Null when no run changes it. */
@@ -450,7 +452,7 @@ export const SAVING_PHASE = 'Building and saving the project';
 /** What the card says instead of Cancel in that phase. */
 export const NOT_CANCELLABLE = 'The project is being saved: it cannot be cancelled now';
 /** Whether the page offers Cancel for this run: every run, but a project run that is being saved. */
-export const canCancel = (job: Job): boolean => !(isProject(job) && job.phase === SAVING_PHASE);
+export const canCancel = (job: Job): boolean => !(isProject(job) && (job.phase === SAVING_PHASE || job.phase === 'Adding the project to the list'));
 /** After how many minutes the runtime stops this run. */
 export const runLimit = (job: Job): number => (isProject(job) ? PROJECT_RUN_MINUTES : ADAPTATION_RUN_MINUTES);
 
@@ -474,7 +476,7 @@ export function activityLine(job: Job, nowSeconds: number): string | null {
 
 /** What to say when a project run is over, in the runtime's words (its title and its message), and whether it is an error. Null while it runs, and for a status this window does not know. */
 export function outcomeOf(job: Job): { text: string; error: boolean } | null {
-  const title = job.title || 'The AI run';
+  const title = job.operation === 'rebuild' ? jobTitle(job) : job.title || 'The AI run';
   const said = job.message ? `: ${job.message}` : '.';
   switch (job.status) {
     case 'completed': return { text: job.message ? `${title}: ${job.message}` : `${title}: done.`, error: false };

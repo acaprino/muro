@@ -15,13 +15,14 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
 use tauri::{
     Manager, WindowEvent,
+    ipc::Channel,
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
 };
@@ -40,13 +41,21 @@ const QUIT_WAIT: Duration = Duration::from_secs(60);
 const SYNC_WAIT: Duration = Duration::from_secs(10 * 60);
 const BUSY_WAIT: Duration = Duration::from_secs(15);
 const BUSY_STEP: Duration = Duration::from_millis(250);
-/// What the registry answers without taking its lock, and what runs no registry request: never
-/// held back behind a sync. Cancelling a simulation and asking whether a variable is set touch no
-/// registry; the jobs of the project write side live in files of their own, so reading them and
-/// cancelling one (`jobs`, `cancel_job`) do not either, and a Cancel must not wait for a sync.
-const WITHOUT_THE_LOCK: [&str; 9] = ["discover", "models", "status", "cancel_simulation", "env_present", "jobs", "cancel_job", "projects", "project"];
+/// These requests only read published registry state or work on separate files. Creating a
+/// project or adapting a plugin registers its result separately, when the job finishes.
+const INDEPENDENT: &[&str] = &[
+    "autostart", "cancel_job", "cancel_simulation", "create_project", "discover",
+    "edit_project", "env_present", "extract_project", "jobs", "mcp_status", "models",
+    "open_folder", "project", "project_job", "project_updates", "projects",
+    "rebuild_project", "release_project", "set_autostart", "simulate", "snapshot", "status",
+];
 
 /// The backend the window talks to, and what the shell itself answers.
+struct BackgroundStatus {
+    phase: &'static str,
+    subscriber: Option<Channel<Value>>,
+}
+
 #[derive(Clone)]
 struct Backend {
     client: Client,
@@ -58,6 +67,7 @@ struct Backend {
     /// Every `sync_now` and every `apply` goes through it, whoever asks: one at a time, and Quit
     /// waits for it.
     gate: Arc<SyncGate>,
+    background_status: Arc<Mutex<BackgroundStatus>>,
     /// The setting `close_to_tray` as last read: a close that cannot read it now (a sync or a
     /// check holds the registry) must not take the setting for "on".
     close_to_tray: Arc<AtomicBool>,
@@ -92,7 +102,7 @@ impl Backend {
                 .run(|| self.send(action, payload, progress))
                 .context("Muro is closing")?,
             _ => {
-                if !WITHOUT_THE_LOCK.contains(&action) {
+                if !INDEPENDENT.contains(&action) {
                     self.gate.wait_idle(SYNC_WAIT);
                 }
                 let result = self.send(action, payload, progress)?;
@@ -109,6 +119,13 @@ impl Backend {
         cli::retry_while_busy(BUSY_WAIT, BUSY_STEP, || {
             self.client.request_with_progress(action, payload.clone(), progress)
         })
+    }
+
+    fn follow_background_sync(&self, channel: Channel<Value>) -> anyhow::Result<Value> {
+        let mut status = self.background_status.lock().unwrap();
+        channel.send(json!(status.phase))?;
+        status.subscriber = Some(channel);
+        Ok(Value::Null)
     }
 
     fn remember(&self, settings: &Value) {
@@ -188,6 +205,7 @@ async fn request(
         let answer = match (action.as_str(), channel) {
             ("pick_file", _) => pick_file(&app, &payload),
             ("pick_folder", _) => pick_folder(&app),
+            ("background_sync", Some(channel)) => backend.follow_background_sync(channel),
             (_, Some(channel)) => backend.request_with_progress(&action, payload, Some(&|update| {
                 let _ = channel.send(update);
             })),
@@ -210,9 +228,25 @@ struct Background {
 impl Background {
     /// One `sync_now`. The runtime records its outcome, failures included, for the Activity page.
     fn sync(&self, payload: Value) -> anyhow::Result<Value> {
-        let result = self.backend.request("sync_now", payload);
+        let result = self.backend.gate.run(|| {
+            let phase = if payload["apply"] == false { "checking" } else { "syncing" };
+            self.background_phase(phase);
+            let result = self.backend.send("sync_now", payload, None);
+            self.background_phase("idle");
+            result
+        }).context("Muro is closing")?;
         self.refresh();
         result
+    }
+
+    fn background_phase(&self, phase: &'static str) {
+        let mut status = self.backend.background_status.lock().unwrap();
+        status.phase = phase;
+        if let Some(subscriber) = &status.subscriber {
+            if subscriber.send(json!(phase)).is_err() {
+                status.subscriber = None;
+            }
+        }
     }
 
     /// Sets the state line and the pause item from the registry's status as it is now. Once Muro
@@ -417,6 +451,7 @@ fn setup(
         data: data.to_owned(),
         autostart: autostart_name(),
         gate: Arc::new(SyncGate::new()),
+        background_status: Arc::new(Mutex::new(BackgroundStatus { phase: "idle", subscriber: None })),
         close_to_tray: Arc::new(AtomicBool::new(true)),
     };
     backend.remember(&registry["settings"]);

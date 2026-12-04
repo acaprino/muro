@@ -291,7 +291,7 @@ test('which run goes and on which project, how a run is called, when the runtime
   assert.equal(busyReason(run()), 'Harmonize again is running: one AI run goes at a time. Wait for it to finish, or cancel it.');
   assert.equal(busyReason(adaptation), 'The adaptation of p1 is running: one AI run goes at a time. Wait for it to finish, or cancel it.');
   assert.equal(busyReason(run({ phase: SAVING_PHASE })), 'Harmonize again is running: one AI run goes at a time. Wait for it to finish.', 'no cancel is offered while the project is being saved');
-  assert.equal(busyReason(run({ operation: 'rebuild', title: 'Rebuild with Muro 1.0.0' })), 'Rebuild with Muro 1.0.0 is running: one run goes at a time. Wait for it to finish, or cancel it.', 'a rebuild is no AI run');
+  assert.equal(runningJob([run({ operation: 'rebuild' })]), null, 'a rebuild leaves the AI slot free');
   assert.equal(editBlockedReason(null), null);
   assert.equal(editBlockedReason(run()), 'Harmonize again is changing this project: edits wait for it to finish, or cancel it.');
   assert.equal(editBlockedReason(run({ phase: SAVING_PHASE })), 'Harmonize again is changing this project: edits wait for it to finish.');

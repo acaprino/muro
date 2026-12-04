@@ -392,8 +392,7 @@ await test('a check and an apply say that they run; a sheet that applies cannot 
   await busy.waitFor();
   assert.equal(await busy.getAttribute('aria-busy'), 'true');
   await titled(page, 'Applying 1 change…');
-  await page.keyboard.press('Escape');
-  assert.equal(await sheet(page).count(), 1, 'Escape does not close a sheet that is applying');
+  await sheetFoot(page).getByRole('button', { name: 'Continue in background' }).click();
   await sheet(page).waitFor({ state: 'detached' });
   await notice(page, '1 change applied. 1 left out.').waitFor();
 });

@@ -72,7 +72,7 @@ export function entries(snapshot: Snapshot, live: readonly Job[] = []): Entry[] 
   const runs = finished(snapshot, live).map((job): Entry => {
     const began = startedAt(job);
     const title = job.kind === 'project' ? jobTitle(job) : `AI adaptation of ${pluginName(snapshot, job.plugin_id ?? '')}${job.harness ? ` for ${harnessName(job.harness)}` : ''}`;
-    return { key: `job:${job.id}`, time: began ? String(Math.floor(began)) : '', kind: 'ai', title, message: job.message, status: job.status, log: job.log_path };
+    return { key: `job:${job.id}`, time: began ? String(Math.floor(began)) : '', kind: job.operation === 'rebuild' ? 'other' : 'ai', title, message: job.message, status: job.status, log: job.log_path };
   });
   // Array.prototype.sort is stable: equal times keep the order of `events` then `runs`.
   return [...events, ...runs].sort((a, b) => seconds(b.time) - seconds(a.time));

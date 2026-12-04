@@ -808,9 +808,35 @@ fn a_rebuild_of_a_file_that_changed_or_while_a_run_goes_is_refused() {
     assert!(error_of(home.call("rebuild_project", json!({"id":"demo","digest":"0".repeat(64)}))).contains("changed since it was opened"));
     let started = harmonize(&home, &file, "STUB:wait");
     agent_started(&home, &started);
-    assert!(error_of(home.call("rebuild_project", json!({"id":"demo","digest":digest(&file)}))).contains("Another AI run is in progress"));
+    assert!(error_of(home.call("rebuild_project", json!({"id":"demo","digest":digest(&file)}))).contains("already in progress for this project"));
     fs::write(job_dir(&home, &started).join("go"), "go").unwrap();
     finished(&home, &started);
+}
+
+#[test]
+fn rebuild_and_activity_are_available_during_an_unrelated_ai_run_and_sync_write() {
+    let home = Home::new().with_agent();
+    let demo = home.listed("demo", json!({"plugin":plugin("Demo","demo")}));
+    let other = home.listed("other", json!({"plugin":plugin("Other","other"),"commit_waits":true}));
+    let third = home.listed("third", json!({"plugin":plugin("Third","third")}));
+    let ai = harmonize(&home, &demo, "STUB:wait");
+    agent_started(&home, &ai);
+    let writer = fs::OpenOptions::new().write(true).open(home.data.join("writer.lock")).unwrap();
+    fs2::FileExt::try_lock_exclusive(&writer).unwrap();
+    let snapshot = home.call("snapshot", json!({})).unwrap();
+    assert_eq!(snapshot["registry"]["projects"].as_array().unwrap().len(), 3);
+    let build = home.call("rebuild_project", json!({"id":"other","digest":digest(&other)})).unwrap();
+    wait(&home, &build, |state| state["phase"] == project_jobs::SAVING);
+    home.call("recover_jobs", json!({})).unwrap();
+    assert_eq!(job_of(&home, &build)["status"], "running");
+    let another = home.call("rebuild_project", json!({"id":"third","digest":digest(&third)})).unwrap();
+    assert_eq!(finished(&home, &another)["status"], "completed");
+    fs::write(job_dir(&home, &build).join("go-commit"), "go").unwrap();
+    assert_eq!(finished(&home, &build)["status"], "completed");
+    assert_eq!(job_of(&home, &ai)["status"], "running");
+    drop(writer);
+    fs::write(job_dir(&home, &ai).join("go"), "go").unwrap();
+    assert_eq!(finished(&home, &ai)["status"], "completed");
 }
 
 #[test]

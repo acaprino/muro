@@ -9,6 +9,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+/// A completed job can register its result after the sync writer releases the registry.
+pub(crate) const REGISTRY_WAIT: Duration = Duration::from_secs(10 * 60);
+
 pub fn prompt(source: &str, harness: &str, plugin: &str, factory: &str, package: &str) -> String {
     format!(
         r#"Create a Muro package for the plugin {plugin:?} from source {source:?}, for {harness:?}.
@@ -181,7 +184,8 @@ pub fn list(data: &Path) -> Result<Vec<Value>> {
 pub fn cancel(data: &Path, id: &str) -> Result<Value> {
     let dir = job_dir(data, id)?;
     ensure!(dir.is_dir(), "Job not found");
-    let saving = || read_state(&dir).is_some_and(|state| state["phase"] == crate::project_jobs::SAVING);
+    let saving = || read_state(&dir).is_some_and(|state|
+        state["phase"] == crate::project_jobs::SAVING || state["phase"] == crate::project_jobs::REGISTERING);
     ensure!(!saving(), crate::project_jobs::SAVING_NOT_CANCELLED);
     fs::write(dir.join("cancel"), b"cancel")?;
     ensure!(!saving(), crate::project_jobs::SAVING_NOT_CANCELLED);
@@ -435,6 +439,25 @@ pub fn repository_root(plugin: &Value) -> Result<PathBuf> {
         .context("AI adaptation needs a Git repository: this source is a folder that is not in one")
 }
 
+fn try_run_lock(path: &Path) -> Result<Option<fs::File>> {
+    let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
+    match FileExt::try_lock_exclusive(&lock) {
+        Ok(()) => Ok(Some(lock)),
+        Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(crate) fn try_ai_lock(data: &Path) -> Result<Option<fs::File>> {
+    try_run_lock(&data.join("adaptation.lock"))
+}
+
+pub(crate) fn try_project_lock(data: &Path, file: &Path) -> Result<Option<fs::File>> {
+    let folder = data.join("project-locks");
+    fs::create_dir_all(&folder)?;
+    try_run_lock(&folder.join(muro_registry::projects::lock_key(file)))
+}
+
 pub fn start(data: &Path, payload: &Value) -> Result<Value> {
     let plugin_id = payload["id"].as_str().context("Plugin ID is required")?;
     let registry = muro_registry::service::request(data, "registry", json!({}))?;
@@ -506,6 +529,7 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
     task.push_str(&format!("\nOwner custom-instructions snapshot (content is in package/custom-instructions/): {}\n", custom.metadata()));
     let args = agent_args(agent, &task, budget, model)?;
     let exe = crate::cli::resolve_executable(data, "claude-code")?;
+    let run_lock = try_ai_lock(data)?.context("Another AI run is active; retry after it finishes")?;
     fs::create_dir_all(&package)?;
     custom.write_to(&dir.join("inputs"))?;
     custom.write_to(&package)?;
@@ -516,16 +540,8 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
     let data = data.to_owned();
     let harness = harness.to_owned();
     std::thread::spawn(move || {
+        let _run_lock = run_lock;
         let result = (|| -> Result<()> {
-            let run_lock = OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .read(true)
-                .write(true)
-                .open(data.join("adaptation.lock"))?;
-            run_lock
-                .try_lock_exclusive()
-                .context("Another AI adaptation is active; retry after it finishes")?;
             run_agent(&dir, &exe, &args, &package, "AI adaptation", ADAPTATION_LIMIT, &mut state)?;
             let manifest = package.join("sources.json");
             let document: Value = serde_json::from_slice(
@@ -564,10 +580,6 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
                 out.to_string_lossy().into_owned(),
             ]);
             run(&dir, &python, &argv, &package, "Factory build")?;
-            ensure!(
-                !dir.join("cancel").exists(),
-                "Job cancelled before registry update"
-            );
             let built = out.join(slug).join("adapters");
             let adapter = built.join(&harness);
             ensure!(
@@ -583,15 +595,21 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
                 .filter(|name| built.join(*name).is_dir())
                 .map(|name| json!({"harness":name,"path":built.join(name).to_string_lossy()}))
                 .collect();
-            muro_registry::service::request(
-                &data,
-                "register_distributions",
-                json!({"id":plugin["id"],"source":plugin["source"],"upstream_revision":plugin["upstream_revision"],"expected_custom_instructions_digest":custom.digest(),"asked":harness,"version":version,"adapters":adapters}),
-            )?;
+            state["phase"] = json!("Registering the adapters");
+            write_state(&dir, &state)?;
+            let registration = json!({"id":plugin["id"],"source":plugin["source"],"upstream_revision":plugin["upstream_revision"],"expected_custom_instructions_digest":custom.digest(),"asked":harness,"version":version,"adapters":adapters});
+            crate::cli::retry_while_busy(REGISTRY_WAIT, Duration::from_millis(250), || {
+                if dir.join("cancel").exists() {
+                    return Err(Cancelled::new("Job cancelled before registry update").into());
+                }
+                muro_registry::service::request(&data, "register_distributions", registration.clone())
+            })?;
             Ok(())
         })();
         state["status"] = json!(if result.is_ok() {
             "completed"
+        } else if result.as_ref().err().is_some_and(is_cancelled) {
+            "cancelled"
         } else {
             "failed"
         });
@@ -608,26 +626,27 @@ pub fn start(data: &Path, payload: &Value) -> Result<Value> {
 
 pub fn recover(data: &Path) -> Result<()> {
     fs::create_dir_all(data)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(data.join("adaptation.lock"))?;
-    if lock.try_lock_exclusive().is_err() {
-        return Ok(());
-    }
-    for mut state in list(data)? {
-        if state["status"] == "running" {
-            // A state that names no job of its own is not this function's to rewrite.
-            let Some(id) = state["id"].as_str().map(str::to_owned) else { continue };
-            let Ok(dir) = job_dir(data, &id) else { continue };
-            state["status"] = json!("interrupted");
-            state["message"] = json!(
-                "Previous desktop session ended; inspect log and retry. No automatic installation."
-            );
-            write_state(&dir, &state)?;
-        }
+    let ai_lock = try_ai_lock(data)?;
+    for candidate in list(data)?.into_iter().filter(|state| state["status"] == "running") {
+        let _project_lock = if candidate["operation"] == "rebuild" {
+            let Some(file) = candidate["file"].as_str() else { continue };
+            // Legacy rebuilds held the AI lock. A new rebuild has its own project lock.
+            if candidate["project_lock"].is_null() && ai_lock.is_none() { continue; }
+            let Some(lock) = try_project_lock(data, Path::new(file))? else { continue };
+            Some(lock)
+        } else {
+            if ai_lock.is_none() { continue; }
+            None
+        };
+        let Some(id) = candidate["id"].as_str() else { continue };
+        let Ok(dir) = job_dir(data, id) else { continue };
+        let Some(mut state) = read_state(&dir) else { continue };
+        if state["status"] != "running" { continue; }
+        state["status"] = json!("interrupted");
+        state["message"] = json!(
+            "Previous desktop session ended; inspect log and retry. No automatic installation."
+        );
+        write_state(&dir, &state)?;
     }
     Ok(())
 }

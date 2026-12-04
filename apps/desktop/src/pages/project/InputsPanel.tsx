@@ -25,9 +25,9 @@ export interface InputsPanelProps {
 
 export function InputsPanel({ data, onChosen, onPin, onInstructions, onSystemPrompt }: InputsPanelProps) {
   const project = useProject();
-  const { running } = useJobs();
+  const { running, blocked } = useJobs();
   const selected = project.view?.selected ?? null;
-  const busy = busyReason(running);
+  const busy = busyReason(running) ?? (project.view ? blocked(project.view.id) : null);
   function choose(id: string): void {
     const on = selected?.kind === 'input' && selected.id === id;
     project.select(on ? null : { kind: 'input', id });

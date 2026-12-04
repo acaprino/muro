@@ -422,7 +422,7 @@ fn through_harness(data: &Path, factory: &Factory, manifest: &Path, task: &str, 
 /// `simulate {id, task, stack?, run?}`: the check result of the request against the project, plus the
 /// engine, the model or harness, the cost when the engine reports it and the time it took.
 pub fn simulate(data: &Path, payload: &Value) -> Result<Value> {
-    let registry = muro_registry::service::request(data, "registry", json!({}))?;
+    let registry = muro_registry::service::read_registry(data)?;
     let settings = &registry["settings"];
     let ai = &settings["ai"];
     muro_registry::ai::validate(ai)?;

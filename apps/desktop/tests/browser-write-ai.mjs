@@ -61,6 +61,29 @@ const focused = page => page.evaluate(() => {
   const e = document.activeElement;
   return e ? { tag: e.tagName, text: e.textContent, placeholder: e.getAttribute('placeholder'), inDialog: !!e.closest('[data-slot="dialog-content"], [data-slot="sheet-content"]') } : null;
 });
+
+await test('Rebuild releases navigation before the runtime acknowledges it, and Activity follows the run', 'projects', {}, async app => {
+  const { page } = app;
+  const status = page.locator('[data-slot="app-shell-status"]');
+  await openSample(page);
+  await app.flags({ holdRebuild: true });
+  await button(page, 'More').click();
+  await page.getByRole('menuitem', { name: 'Rebuild (no AI)…', exact: true }).click();
+  await button(dialog(page), 'Rebuild (no AI)').click();
+  await dialog(page).waitFor({ state: 'detached' });
+  await status.getByText('1 run in progress', { exact: true }).waitFor();
+  await tab(page, 'Activity').click();
+  await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
+  const rebuild = page.getByRole('region', { name: 'Rebuild', exact: true });
+  assert.equal(await rebuild.count(), 0, 'the GUI is usable before the runtime acknowledges the job');
+  await page.evaluate(() => window.behind.finishRebuild());
+  await rebuild.getByRole('heading', { name: 'Rebuild with Muro 0.12.1 · sample' }).waitFor();
+  await page.evaluate(() => window.behind.phase('Building and saving the project'));
+  await rebuild.getByText('Building and saving the project', { exact: true }).waitFor();
+  await finish(page, 'completed', 'The project was rebuilt.');
+  await status.getByText('1 run in progress', { exact: true }).waitFor({ state: 'detached' });
+  await notice(page, 'Rebuild with Muro 0.12.1 · sample: The project was rebuilt.').waitFor();
+});
 /** Waits until `check()` holds, polling: a run is read every 2 s, so what follows its end takes a moment. */
 async function until(check, what, ms = 10000) {
   const end = Date.now() + ms;
@@ -71,6 +94,23 @@ async function until(check, what, ms = 10000) {
   }
 }
 const versionShown = (page, version) => header(page).getByText(version, { exact: true }).waitFor();
+
+await test('Activity keeps a Rebuild discovered while an older jobs read is in flight', 'projects', { query: '&holdFirstJobsRead' }, async app => {
+  const { page } = app;
+  await openSample(page);
+  await versionShown(page, '0.5.0');
+  await page.waitForFunction(() => window.calls.some(call => call.action === 'jobs'));
+  await page.evaluate(() => window.behind.rebuild('sample'));
+  await tab(page, 'Activity').click();
+  await page.getByRole('region', { name: 'Rebuild', exact: true }).getByText('Running', { exact: true }).waitFor();
+  await page.evaluate(() => {
+    window.behind.finishJobsRead();
+    window.behind.finish('completed', 'The project was rebuilt.');
+  });
+  await notice(page, 'Rebuild with Muro 0.12.1 · sample: The project was rebuilt.').waitFor();
+  await tab(page, 'Projects').click();
+  await versionShown(page, '0.5.1');
+});
 
 // ---------- Add input ----------
 await test('Add input: an address that is no input and a request that is too long are said in place and nothing is sent; then the run starts on the file the page read, its card shows it, and at its end the project is read again at its new version', 'projects', {}, async app => {

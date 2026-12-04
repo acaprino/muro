@@ -53,7 +53,6 @@ export function Activity() {
 
   const all = entries(snapshot, jobs.jobs);
   const list = all.filter(entry => matches(entry, filter));
-  const running = jobs.running;
   const stop = async (): Promise<void> => {
     if (!asking) return;
     setStopping(true);
@@ -66,11 +65,12 @@ export function Activity() {
     <Page>
       <Column gap="xs">
         <Heading level={1}>Activity</Heading>
-        <Text as="p" variant="muted">Recent syncs, AI runs and problems.</Text>
+        <Text as="p" variant="muted">Recent syncs, project runs and problems.</Text>
       </Column>
-      {running ? (
-        <RunningCard job={running} elsewhere cancelling={jobs.cancelling.includes(running.id)} onCancel={() => setAsking({ job: running, open: true })} />
-      ) : null}
+      {jobs.error ? <Text as="p" role="alert">Run status could not be refreshed. {jobs.error}</Text> : null}
+      {jobs.active.map(job => (
+        <RunningCard key={job.id} job={job} elsewhere cancelling={jobs.cancelling.includes(job.id)} onCancel={() => setAsking({ job, open: true })} />
+      ))}
       <Section title="History" icon={<Icon name="history" />} gap="md">
         <Cluster>
           <ToggleGroup aria-label="Filter activity" value={filter} onValueChange={id => { if (FILTERS.some(f => f.id === id)) setFilter(id as ActivityFilter); }}>

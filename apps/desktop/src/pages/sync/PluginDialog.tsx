@@ -521,7 +521,8 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
     const staleReason = archive?.digest === checked?.digest ? undefined : 'The source changed. Close this window and check for updates.';
     return <ExtractDialog id={shown.id} name={label} action="extract_plugin" harnesses={checked?.harnesses ?? []} digest={checked?.digest}
       unavailableReason={sourceFailure || staleReason} open={open}
-      onOpenChange={next => { if (!next) back(); }} onExported={() => onOpenChange(false)} />;
+      onOpenChange={next => { if (!next) back(); }}
+      onExported={() => onOpenChange(false)} onContinueInBackground={() => onOpenChange(false)} />;
   }
 
   let title: string, description: string, body: React.ReactNode, footer: React.ReactNode;

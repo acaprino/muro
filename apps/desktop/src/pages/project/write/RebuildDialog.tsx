@@ -1,4 +1,3 @@
-import * as React from 'react';
 import { ConfirmDialog } from '@acaprino/sigrid/components';
 import { useNotify } from '@acaprino/imago';
 import { harnessNames, text } from '../../../model.ts';
@@ -28,19 +27,15 @@ export interface RebuildDialogProps {
 export function RebuildDialog({ id, info, open, onOpenChange }: RebuildDialogProps) {
   const jobs = useJobs();
   const notify = useNotify();
-  const [busy, setBusy] = React.useState(false);
   const name = text(info.project?.name) || text(info.plugin?.name) || id;
   const upgrade = exporterUpgrade(info);
   const missing = upgrade.missing.map(h => harnessNames[h] ?? h);
   async function rebuild(): Promise<void> {
-    setBusy(true);
+    onOpenChange(false);
     try {
       await jobs.start('rebuild_project', rebuildPayload(id, info.digest));
-      onOpenChange(false);
     } catch (e) {
       notify(message(e), { kind: 'error' });
-    } finally {
-      setBusy(false);
     }
   }
   const versionDetail = upgrade.current
@@ -49,12 +44,11 @@ export function RebuildDialog({ id, info, open, onOpenChange }: RebuildDialogPro
   return (
     <ConfirmDialog
       open={open}
-      onOpenChange={next => { if (!busy) onOpenChange(next); }}
+      onOpenChange={onOpenChange}
       title={`Rebuild ${name}?`}
       description={`Re-exports the same harmonized package${versionDetail}: no AI run, no cost.${missing.length ? ` Adds builds for ${missing.join(', ')}.` : ''} The version goes up by a patch, so your harnesses take the new build.`}
       confirmLabel="Rebuild (no AI)"
       destructive={false}
-      busy={busy}
       onConfirm={() => void rebuild()}
     />
   );

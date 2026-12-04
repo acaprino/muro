@@ -120,6 +120,11 @@ fn should_skip(name: &str) -> bool {
     name == ".muro-plugin-writer.lock" || name.starts_with(".tmp") || name.starts_with(".install-")
 }
 
+fn session_database(name: &str) -> bool {
+    matches!(Path::new(name).extension().and_then(|ext| ext.to_str()),
+        Some("sqlite" | "sqlite-wal" | "sqlite-shm" | "sqlite-journal"))
+}
+
 fn hash_meta(meta: &fs::Metadata, hasher: &mut DefaultHasher) {
     meta.is_dir().hash(hasher);
     meta.len().hash(hasher);
@@ -153,7 +158,10 @@ fn hash_entry(path: &Path, hasher: &mut DefaultHasher, descend_subdirs: bool) {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            (!should_skip(&name)).then(|| (name, entry.path()))
+            // Root session databases change during normal agent use. Plugin configuration is
+            // read from the manifests and configuration files that the watcher still observes.
+            (!should_skip(&name) && !(descend_subdirs && session_database(&name)))
+                .then(|| (name, entry.path()))
         })
         .collect();
     names.sort_by(|a, b| a.0.cmp(&b.0));

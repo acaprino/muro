@@ -49,26 +49,24 @@ export interface JobCardProps {
   inset?: boolean | undefined;
 }
 
-/** The card of a project's run: the one going, else the last one over while it is to be said. Nothing when there is neither.
- * One AI run goes at a time, so a run that is not this page's (another project's, the adaptation of a plugin) is why the changes are off, and its card, with its Cancel, is here too: the
- * window has no other place to stop it. It follows the outcome of this page's own last run, which is still said until it is put away. */
+/** The project's active run and its last outcome. The project list shows all active runs. */
 export function JobCard({ projectId, inset = false }: JobCardProps) {
   const jobs = useJobs();
   const notify = useNotify();
   const [, put] = React.useState(0);
   const mine = about(projectId);
   const own = projectId === null ? jobs.jobs.find(j => isRunning(j) && mine(j)) ?? null : runningOn(jobs.jobs, projectId);
-  const running = own ?? jobs.running;
-  if (running) seen.add(running.id);
+  const active = projectId === null ? jobs.active : [own ?? jobs.running].filter(job => job !== null);
+  for (const job of active) seen.add(job.id);
   const last = own ? null : projectId === null ? [...jobs.jobs].filter(j => !isRunning(j) && mine(j)).sort((a, b) => startedAt(b) - startedAt(a))[0] ?? null : lastOver(jobs.jobs, projectId);
   const said = last && !dismissed.has(last.id) && !(last.status === 'completed' && !seen.has(last.id)) ? outcomeOf(last) : null;
-  if (!running && !said) return null;
-  const cancel = (): void => { if (running) jobs.cancel(running.id).catch(e => notify(message(e), { kind: 'error' })); };
+  if (!active.length && !said) return null;
+  const cancel = (job: Job): void => { jobs.cancel(job.id).catch(e => notify(message(e), { kind: 'error' })); };
   const dismiss = (): void => { if (last) { dismissed.add(last.id); put(n => n + 1); } };
   return (
     <Column gap="md" pad={inset ? 'md' : undefined}>
       {last && said ? (
-        <Card as="section" aria-label="AI run" pad="md">
+        <Card as="section" aria-label={last.operation === 'rebuild' ? 'Rebuild' : 'AI run'} pad="md">
           <Cluster align="start" wrap={false}>
             <Cell grow>
               <Column gap="xs" role={said.error ? 'alert' : 'status'}>
@@ -82,7 +80,7 @@ export function JobCard({ projectId, inset = false }: JobCardProps) {
           </Cluster>
         </Card>
       ) : null}
-      {running ? <RunningCard job={running} elsewhere={!own} cancelling={jobs.cancelling.includes(running.id)} onCancel={cancel} /> : null}
+      {active.map(job => <RunningCard key={job.id} job={job} elsewhere={!mine(job)} cancelling={jobs.cancelling.includes(job.id)} onCancel={() => cancel(job)} />)}
     </Column>
   );
 }
@@ -100,9 +98,9 @@ export function RunningCard({ job, cancelling, onCancel, elsewhere = false }: { 
   // What the agent did last, from its log: the one sign that a long run is still at work.
   const doing = activityLine(job, now / 1000);
   const budget = typeof job.budget_usd === 'number' && Number.isFinite(job.budget_usd) ? `up to ${money(job.budget_usd)}` : '';
-  const whose = !elsewhere ? '' : ofProject ? (job.operation === 'create' ? '' : job.project_id ?? '') : job.plugin_id ? `${job.plugin_id}${job.harness ? ` for ${job.harness}` : ''}` : '';
+  const whose = !elsewhere || noAi ? '' : ofProject ? (job.operation === 'create' ? '' : job.project_id ?? '') : job.plugin_id ? `${job.plugin_id}${job.harness ? ` for ${job.harness}` : ''}` : '';
   return (
-    <Card as="section" aria-label="AI run" pad="md">
+    <Card as="section" aria-label={noAi ? 'Rebuild' : 'AI run'} pad="md">
       <Grid min="md" gap="xl">
         <Column>
           <Cluster>

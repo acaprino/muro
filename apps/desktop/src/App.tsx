@@ -10,7 +10,7 @@ import type { Page, Snapshot } from './types.ts';
 import { syncHeadline } from './model.ts';
 import { message, plural } from './words.ts';
 import { useRegistry } from './state/registry.tsx';
-import { ProjectJobsProvider } from './pages/project/write/useJobs.tsx';
+import { ProjectJobsProvider, useJobs } from './pages/project/write/useJobs.tsx';
 import { SyncProvider, useSync } from './pages/sync/useSync.tsx';
 import { checkedLine, chipOf, timesLine } from './pages/sync/words.ts';
 import { Sync, SyncActions, type SyncEntry } from './pages/sync/Sync.tsx';
@@ -36,14 +36,19 @@ const PAGES: readonly AppView<Page>[] = [
  * shows its own words while the registry is read, and on Sync the note under the row says the state, so the row there says only the times, the last sync and the automatic sync with them. */
 function StatusLine({ snapshot, onSync }: { snapshot: Snapshot | null; onSync: boolean }) {
   const sync = useSync();
-  if (!snapshot) return null;
-  if (onSync) return <Text truncate>{timesLine(snapshot)}</Text>;
-  const chip = chipOf(syncHeadline(snapshot, sync.plan));
-  const doing = sync.progress ? `Applying ${plural(sync.progress.total, 'change')}…` : sync.checking ? 'Checking…' : null;
+  const jobs = useJobs();
+  const { backgroundSync, fileOperations } = useRegistry();
+  const work = jobs.active.length + jobs.startingRebuilds;
+  const doing = !onSync && sync.progress ? `Applying ${plural(sync.progress.total, 'change')}…`
+    : !onSync && sync.checking ? 'Checking…'
+    : backgroundSync === 'syncing' ? 'Background sync…' : backgroundSync === 'checking' ? 'Background check…' : null;
+  const chip = snapshot && !onSync ? chipOf(syncHeadline(snapshot, sync.plan)) : null;
   return (
     <>
-      <Badge tone={doing ? 'info' : chip.tone === 'ok' ? 'success' : 'warning'}>{doing ?? chip.text}</Badge>
-      <Text truncate>{checkedLine(snapshot)}</Text>
+      {work ? <Badge tone="info" role="status">{`${plural(work, 'run')} in progress`}</Badge> : null}
+      {fileOperations ? <Badge tone="info" role="status">{`${plural(fileOperations, 'file operation')} in progress`}</Badge> : null}
+      {doing || chip ? <Badge tone={doing ? 'info' : chip?.tone === 'ok' ? 'success' : 'warning'}>{doing ?? chip?.text}</Badge> : null}
+      {snapshot ? <Text truncate>{onSync ? timesLine(snapshot) : checkedLine(snapshot)}</Text> : null}
     </>
   );
 }

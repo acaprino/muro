@@ -1179,12 +1179,7 @@ fn status_is_the_revision_the_settings_and_the_sync_state_and_needs_no_lock() {
     expected.as_object_mut().unwrap().remove("plan");
     assert_eq!(status,
         json!({"revision":full["registry"]["revision"],"settings":full["registry"]["settings"],"sync":expected}));
-    assert!(
-        request(&r, "snapshot", json!({}))
-            .unwrap_err()
-            .to_string()
-            .contains("Registry is busy")
-    );
+    assert_eq!(request(&r, "snapshot", json!({})).unwrap(), full);
 }
 
 #[test]

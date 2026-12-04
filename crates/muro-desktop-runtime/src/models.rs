@@ -84,7 +84,7 @@ fn codex_models(output: &str) -> Vec<Value> {
 pub fn models(data: &Path, payload: &Value) -> Result<Value> {
     let harness = payload["harness"].as_str().context("Name the coding agent")?;
     let (args, input) = question(harness)?;
-    let registry = muro_registry::service::request(data, "registry", json!({}))?;
+    let registry = muro_registry::service::read_registry(data)?;
     // An empty folder: nothing in it configures the agent.
     let work = tempfile::tempdir()?;
     let command = simulate::harness_command(&simulate::resolved(data, harness)?, args, work.path(), &registry["settings"]["ai"]);

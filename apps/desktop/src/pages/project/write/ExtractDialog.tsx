@@ -19,10 +19,11 @@ interface ExtractDialogProps {
   open: boolean;
   onOpenChange(open: boolean): void;
   onExported?(): void;
+  onContinueInBackground?(): void;
 }
 
 /** Projects and Sync export one installable harness folder with the same controls. A resolved Sync plugin knows exactly which harnesses its file carries. */
-export function ExtractDialog({ id, name, action, harnesses = EXTRACT_HARNESSES, digest, unavailableReason, open, onOpenChange, onExported }: ExtractDialogProps) {
+export function ExtractDialog({ id, name, action, harnesses = EXTRACT_HARNESSES, digest, unavailableReason, open, onOpenChange, onExported, onContinueInBackground }: ExtractDialogProps) {
   const { request } = useRegistry();
   const notify = useNotify();
   const options = harnesses.map(value => ({ value, label: harnessNames[value] ?? value }));
@@ -36,6 +37,16 @@ export function ExtractDialog({ id, name, action, harnesses = EXTRACT_HARNESSES,
   const [noPicker, setNoPicker] = React.useState(false);
   /** The request is on its way: a second press sends nothing. */
   const pending = React.useRef(false);
+  const visible = React.useRef(open);
+  React.useEffect(() => {
+    visible.current = open;
+    return () => { visible.current = false; };
+  }, [open]);
+  const close = () => {
+    visible.current = false;
+    if (pending.current && onContinueInBackground) onContinueInBackground();
+    else onOpenChange(false);
+  };
   // A dialog that opens has not failed yet; the harness and the folder stay as the person left them.
   const [was, setWas] = React.useState(open);
   if (open !== was) {
@@ -63,10 +74,15 @@ export function ExtractDialog({ id, name, action, harnesses = EXTRACT_HARNESSES,
     try {
       const payload = extractPayload(id, harness, folder);
       const done = await request<ProjectExtract>(action, digest ? { ...payload, digest } : payload);
-      if (onExported) onExported();
-      else onOpenChange(false);
+      if (visible.current) {
+        if (onExported) onExported();
+        else close();
+      }
       notify(extractedLine(done));
-    } catch (e) { setFailure(message(e)); }
+    } catch (e) {
+      if (visible.current) setFailure(message(e));
+      else notify(message(e), { kind: 'error' });
+    }
     finally {
       pending.current = false;
       setExtracting(false);
@@ -76,12 +92,12 @@ export function ExtractDialog({ id, name, action, harnesses = EXTRACT_HARNESSES,
   return (
     <Dialog
       open={open}
-      onOpenChange={next => { if (!next && pending.current) return; onOpenChange(next); }}
+      onOpenChange={next => { if (next) onOpenChange(true); else close(); }}
       title={`Export ${name}`}
       description={EXTRACT_ABOUT}
       footer={(
         <>
-          <Button variant="outline" disabled={extracting} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="outline" onClick={close}>{extracting ? 'Continue in background' : 'Cancel'}</Button>
           <Button disabled={!harness || !!unavailableReason} loading={extracting} loadingText="Exporting…" onClick={() => void extract()}>Export</Button>
         </>
       )}

@@ -10,6 +10,7 @@ use std::{fs, path::Path};
 pub const BUSY: &str = "Registry is busy";
 /// The events of the activity log that are kept: the oldest go first.
 const ACTIVITY_LIMIT: usize = 500;
+const DISPLAY_SNAPSHOT: &str = "display-snapshot.json";
 
 pub fn request(data_dir: &Path, action: &str, payload: Value) -> Result<Value> {
     request_with_progress(data_dir, action, payload, None, None)
@@ -65,17 +66,18 @@ pub fn request_with_progress(
     data_dir: &Path, action: &str, payload: Value, reader: Option<&projects::ProjectReader<'_>>,
     progress: Option<&dyn Fn(Value)>,
 ) -> Result<Value> {
-    // A read of two small files that are only ever replaced whole: it waits for no writer, so a
-    // check that lasts minutes does not blind the tray and the background worker.
+    // Display reads can use the last complete observation while a writer is active.
     if action == "status" {
         ensure_registry_folder(data_dir)?;
         return status(data_dir);
+    }
+    if action == "snapshot" {
+        return display_snapshot(data_dir);
     }
     let (_lock, mut registry) = locked_registry(data_dir)?;
     let mut receipts = optional(&data_dir.join("receipts.json"))?;
     match action {
         "registry" => Ok(registry),
-        "snapshot" => snapshot(data_dir, &registry, &receipts, false),
         "scan" => {
             sync_status::invalidate_plan(data_dir, true)?;
             snapshot(data_dir, &registry, &receipts, true)
@@ -1061,6 +1063,32 @@ fn inventories(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Resul
     }
     Ok(Value::Array(results))
 }
+fn display_snapshot(root: &Path) -> Result<Value> {
+    match locked_registry(root) {
+        Ok((_lock, registry)) => {
+            let receipts = optional(&root.join("receipts.json"))?;
+            snapshot(root, &registry, &receipts, false)
+        }
+        Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|cause| {
+            cause.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+        }) => {
+            let location = root.canonicalize()?;
+            if let Ok(cache) = read(&root.join(DISPLAY_SNAPSHOT))
+                && cache["location"] == json!(location)
+                && cache["snapshot"]["registry"]["revision"].is_u64()
+            {
+                return Ok(cache["snapshot"].clone());
+            }
+            // A new data directory can open while its first check is already running.
+            // Its registry is atomic on its own. Ownership and the plan wait for a complete read.
+            Ok(json!({"registry":read_registry(root)?,"inventory":[],"activity":[],
+                "custom_instructions":[],"sync":sync_status::unrecorded()}))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Assemble and publish the display state while the registry writer lock is held.
 fn snapshot(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Result<Value> {
     let path = root.join("activity.json");
     let activity = if path.exists() {
@@ -1085,8 +1113,19 @@ fn snapshot(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Result<V
         Value::Null
     };
     sync["plan"] = plan;
-    Ok(json!({"registry":reg,"inventory":inventory,"activity":activity,
-               "custom_instructions":instructions::states(root,reg),"sync":sync}))
+    let result = json!({"registry":reg,"inventory":inventory,"activity":activity,
+               "custom_instructions":instructions::states(root,reg),"sync":sync});
+    let cache_path = root.join(DISPLAY_SNAPSHOT);
+    if let Err(error) = (|| -> Result<()> {
+        let cached = json!({"location":root.canonicalize()?,"snapshot":&result});
+        if read(&cache_path).ok().as_ref() != Some(&cached) {
+            write(&cache_path, &cached)?;
+        }
+        Ok(())
+    })() {
+        eprintln!("Could not cache the registry display snapshot: {error:#}");
+    }
+    Ok(result)
 }
 
 fn enabled_observations(reg: &Value, inventory: &Value) -> Result<Value> {
@@ -2649,6 +2688,37 @@ mod tests {
         assert_eq!(current[0]["plugins"][0], json!({"id":"demo@m","managed":true,"registry_id":"new-owner","receipt_id":"new"}));
         let unowned = inventories(data.path(), &registry, &json!({}), false).unwrap();
         assert_eq!(unowned[0]["plugins"][0], json!({"id":"demo@m","managed":false}));
+    }
+
+    #[test]
+    fn a_snapshot_during_plugin_removal_keeps_the_last_complete_revision() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path();
+        let target = json!({"id":"claude","name":"Claude Code","harness":"claude-code","root":root});
+        let mut registry = read_registry(root).unwrap();
+        registry["targets"] = json!([target]);
+        registry["plugins"] = json!([{"id":"demo","targets":["claude"]}]);
+        save_registry(root, &mut registry).unwrap();
+        write(&root.join("inventory.json"), &json!({"claude":{
+            "target_id":"claude","target_hash":hash(&target),"complete":true,
+            "plugins":[{"id":"demo@m"}]
+        }})).unwrap();
+        let receipts = root.join("receipts.json");
+        write(&receipts, &json!({"receipt":{"target_id":"claude","native_id":"demo@m","plugin_id":"demo"}})).unwrap();
+        let before = request(root, "snapshot", json!({})).unwrap();
+        assert_eq!(before["inventory"][0]["plugins"][0]["registry_id"], "demo");
+
+        let (writer, mut registry) = locked_registry(root).unwrap();
+        registry["plugins"] = json!([]);
+        save_registry(root, &mut registry).unwrap();
+        // The new registry is on disk and the old receipts are still on disk.
+        assert_eq!(request(root, "snapshot", json!({})).unwrap(), before);
+        write(&receipts, &json!({})).unwrap();
+        drop(writer);
+
+        let after = request(root, "snapshot", json!({})).unwrap();
+        assert_eq!(after["registry"]["plugins"], json!([]));
+        assert_eq!(after["inventory"][0]["plugins"][0]["managed"], false);
     }
 
     #[test]

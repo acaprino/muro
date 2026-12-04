@@ -128,7 +128,7 @@ fn remove_args(agent: &Agent) -> Vec<String> {
 /// The target the payload names (`target_id`) and the registry's settings.
 fn place(data: &Path, payload: &Value) -> Result<(Value, Value)> {
     let id = payload["target_id"].as_str().context("Name the harness")?;
-    let registry = muro_registry::service::request(data, "registry", json!({}))?;
+    let registry = muro_registry::service::read_registry(data)?;
     let target = registry["targets"].as_array().into_iter().flatten()
         .find(|target| target["id"] == id).cloned()
         .with_context(|| format!("No harness {id} in the list"))?;

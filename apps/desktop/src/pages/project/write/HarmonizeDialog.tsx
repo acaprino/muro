@@ -78,7 +78,7 @@ export function useRunForm({ id, info, open, onOpenChange }: ChangeDialogProps, 
     }
   }
   const refusal = agentRefusal(snapshot?.registry.settings);
-  const stop = refusal ?? (busy || sent.current ? null : busyReason(jobs.running));
+  const stop = refusal ?? (busy || sent.current ? null : busyReason(jobs.running) ?? jobs.blocked(id));
 
   async function run(own: Partial<ChangeForm> | null, digest: string = info.digest): Promise<void> {
     if (pending.current) return;

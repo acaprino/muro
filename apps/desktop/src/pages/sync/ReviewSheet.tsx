@@ -5,9 +5,8 @@
 // - Removals are applied only through the main button, which names them (model.ts `removalLabel`: "Apply and uninstall 6 plugins", "Apply and clear 25 records
 //   without files", "Apply, uninstall 6 and clear 25 without files") and sends their number; "Apply without uninstalling" leaves them out. A plan of removals only
 //   has no such button. With removals the focus starts on Cancel; without, on Apply.
-// - While it applies the sheet cannot be closed (Escape and Cancel do nothing), and the button pressed says "Applying N changes…".
-// - A refusal stays in the sheet, in its own line: a notice would cover its buttons. A plan refused because the registry moved is made again by useSync, and the
-//   sheet shows the new one.
+// - While changes apply, the sheet can be dismissed. Sync tracks the operation and reports its
+//   result even if the user has left the page.
 import * as React from 'react';
 import { Badge, Button, Cluster, Column, Heading, Icon, Text } from '@acaprino/sigrid/primitives';
 import { Dialog } from '@acaprino/sigrid/components';
@@ -71,7 +70,7 @@ export function ReviewSheet() {
   const footer = (
     // Three buttons whose words count what they do: they wrap where the dialog has no room for them on one line.
     <Cluster justify="end">
-      <Button variant="outline" disabled={running} onClick={() => sync.closeReview()}>{ops.length ? 'Cancel' : 'Close'}</Button>
+      <Button variant="outline" onClick={() => sync.closeReview()}>{running ? 'Continue in background' : ops.length ? 'Cancel' : 'Close'}</Button>
       {gone.total > 0 && ops.length > gone.total ? (
         <Button variant="outline" loading={skipping} loadingText={`Applying ${plural(sync.progress?.total ?? ops.length - gone.total, 'change')}…`} disabled={running && !skipping} onClick={() => void apply('skip')}>
           Apply without uninstalling

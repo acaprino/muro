@@ -196,6 +196,8 @@ elif args[:2] == ["project", "unpack"]:
     out = Path(option("--out"))
     out.mkdir(parents=True)
     (out / "project.json").write_text(json.dumps(held.get("plugin", {})), encoding="utf-8")
+    if held.get("commit_waits"):
+        (out / "commit-waits").write_text("wait", encoding="utf-8")
     for relative, text in held.get("instructions", {}).items():
         target = out / "custom-instructions" / relative
         target.parent.mkdir(parents=True, exist_ok=True)

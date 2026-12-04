@@ -40,7 +40,7 @@
 //             releaseError       the command refuses with this sentence (the version's tag belongs to another file, the repository cannot be reached, the push was refused)
 //             releaseHeld        the repository already holds this very file: nothing is pushed, and the answer says so
 //             releaseCaller      the repository has the workflow that calls Muro's: no warning, and `init` adds nothing. Without it a release without `init` ends with the command's warning
-//             releaseDelay (ms)  the release takes that long
+//             holdRelease       the release waits for behind.finishRelease()
 //             A run is a job of kind "project" (jobs, snapshot.jobs): the runtime's fields (project_id, operation, title, file, phase, budget_usd, log_path, message, time in epoch seconds). One goes at a time,
 //             and an adaptation counts. When a run completes it does what the factory's commit does and nothing about meaning: a new project is listed (and its file exists); a change moves the version by its
 //             step, adds the run to the history and an entry to the changelog, gives the file a new digest, and adds, removes or re-pins the input it names, or writes the instruction files. A project's digest is
@@ -229,11 +229,11 @@ export function createTransport(scenario = 'default') {
     return mcpStatus(id);
   };
   Object.assign(flags, { pickFolder: 'D:/Projects', existingFiles: [], missingFolders: [], runEnds: '', runDelay: 0, runMessage: '', cancelHolds: false, updatesError: '', staleDeletes: 0 });   // the knobs of the project writes
-  Object.assign(flags, { releaseError: '', releaseHeld: false, releaseCaller: false, releaseDelay: 0 });   // the knobs of a release
+  Object.assign(flags, { releaseError: '', releaseHeld: false, releaseCaller: false, holdRelease: false });   // the knobs of a release
   // Resolved .mp sources, keyed by the source entered in Sync. A repository and a local file both supply the same result shape.
   flags.projectSources = {};
   flags.holdInspection = false;
-  let finishInspection, finishResolution;
+  let finishInspection, finishResolution, finishRebuild, finishJobsRead, finishExport, finishRelease;
   const unscanned = new Set(scenario === 'cold-codex' ? ['t1'] : []);
   const installed = data.installed, plans = new Map(), sync = data.sync, activity = data.activity, jobs = data.jobs;
   const projects = structuredClone(data.projects || []);
@@ -482,7 +482,7 @@ export function createTransport(scenario = 'default') {
   };
   const agentCheck = () => { if ((reg.settings.ai?.harness ?? reg.settings.agent ?? 'claude-code') !== 'claude-code') throw new Error(NEEDS_CLAUDE); };
   const ensureIdle = () => {
-    const going = jobs.find(j => j.status === 'running');
+    const going = jobs.find(j => j.status === 'running' && j.operation !== 'rebuild');
     if (going) throw new Error(`Another AI run is in progress (${going.title ?? going.phase ?? 'an adaptation'}): wait for it to finish, or cancel it in Activity`);
   };
   const listedFile = id => {
@@ -618,7 +618,7 @@ export function createTransport(scenario = 'default') {
     const entry = listedFile(p.id);
     digestGiven(p.digest, 'rebuild');
     if (p.digest !== entry.info.digest) throw new Error(CHANGED);
-    ensureIdle();
+    if (runningOn(p.id)) throw new Error('An operation is already in progress for this project: wait for it to finish');
     const title = 'Rebuild with Muro 0.12.1';
     return startRun({ project_id: p.id, operation: 'rebuild', title, phase: 'Opening the project', budget_usd: null, model: '', file: entry.path, message: 'No AI run: Muro builds the project again; the file is replaced only when the build succeeds' }, () => {
       if (entry.info.digest !== p.digest) throw new Error(CHANGED);
@@ -671,7 +671,7 @@ export function createTransport(scenario = 'default') {
     digestGiven(p.digest, 'release');
     const init = switchOf(p.init, 'init'), dryRun = switchOf(p.dry_run, 'dry_run');
     if (runningOn(entry.id)) throw new Error('An AI run is changing this project: wait for it to finish');
-    if (flags.releaseDelay) await new Promise(done => setTimeout(done, flags.releaseDelay));
+    if (flags.holdRelease) await new Promise(done => { finishRelease = done; });
     if (p.digest !== entry.info.digest) throw new Error(CHANGED);
     const repo = entry.info.project.repository;
     if (!repo) throw new Error('This project names no repository: give it one with `muro project edit --repository`');
@@ -787,7 +787,14 @@ export function createTransport(scenario = 'default') {
     switch (action) {
       case 'snapshot': case 'scan': return snapshot();
       case 'discover': return structuredClone(data.found);
-      case 'jobs': return structuredClone(newestFirst());
+      case 'jobs': {
+        const answer = structuredClone(newestFirst());
+        if (flags.holdNextJobsRead) {
+          flags.holdNextJobsRead = false;
+          await new Promise(done => { finishJobsRead = done; });
+        }
+        return answer;
+      }
       case 'plan': if (flags.planDelay) await new Promise(done => setTimeout(done, flags.planDelay)); return makePlan(payload.target_id, payload.reinstall, payload.plugin_id);
       case 'check': {
         const errors = flags.checkErrors && reg.plugins[0] ? [{ plugin_id: reg.plugins[0].id, message: 'Source unreachable: could not resolve the release' }] : [];
@@ -827,7 +834,9 @@ export function createTransport(scenario = 'default') {
       case 'install_project': return installProject(payload);
       case 'create_project': return createProject(payload);
       case 'project_job': return projectJob(payload);
-      case 'rebuild_project': return rebuildProject(payload);
+      case 'rebuild_project':
+        if (flags.holdRebuild) await new Promise(done => { finishRebuild = done; });
+        return rebuildProject(payload);
       case 'edit_project': return editProject(payload);
       case 'delete_project': return deleteProject(payload);
       case 'release_project': return releaseProject(payload);
@@ -837,6 +846,7 @@ export function createTransport(scenario = 'default') {
         if (plugin?.project_source_error) throw new Error('Check the plugin source again before exporting. ' + plugin.project_source_error);
         if (!plugin?.resolved_project) throw new Error('Check a .mp source before exporting the plugin');
         if (payload.digest !== undefined && payload.digest !== plugin.resolved_project.digest) throw new Error('The checked plugin changed. Reopen Export to choose its current version.');
+        if (flags.holdExport) await new Promise(done => { finishExport = done; });
         return extractBuild(payload, plugin.resolved_project.harnesses);
       }
       case 'project_updates': return projectUpdates(payload);
@@ -944,6 +954,11 @@ export function createTransport(scenario = 'default') {
     }
   };
   const behind = {
+    finishRebuild() { finishRebuild?.(); finishRebuild = null; },
+    finishJobsRead() { finishJobsRead?.(); finishJobsRead = null; },
+    finishExport() { finishExport?.(); finishExport = null; flags.holdExport = false; },
+    finishRelease() { finishRelease?.(); finishRelease = null; flags.holdRelease = false; },
+    rebuild(id) { return rebuildProject({ id, digest: listedFile(id).info.digest }); },
     finishInspection() { finishInspection?.(); finishInspection = null; },
     finishResolution() { finishResolution?.(); finishResolution = null; },
     settings(patch) { Object.assign(reg.settings, patch); reg.revision++; },

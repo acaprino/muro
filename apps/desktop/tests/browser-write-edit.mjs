@@ -322,7 +322,7 @@ const openRelease = async (page, name = 'Sample') => {
 };
 const initSwitch = dialog => dialog.getByRole('switch', { name: RELEASE_INIT, exact: true });
 
-await test('Release: it asks first with the focus on Cancel and says what the file says; the request carries the digest the page read and the switch; while the file is on its way the button waits and the window stays; the command\'s sentence is the notice', 'projects', {}, async app => {
+await test('Release confirms the archive and workflow, lets you navigate while it runs, and reports the result', 'projects', {}, async app => {
   const { page } = app;
   await openSample(page);
   const read = await digest(page);
@@ -346,17 +346,20 @@ await test('Release: it asks first with the focus on Cancel and says what the fi
   await initSwitch(dialog).focus();
   await page.keyboard.press('Space');
   assert.equal(await initSwitch(dialog).isChecked(), true);
-  await app.flags({ releaseDelay: 2000 });
+  await app.flags({ holdRelease: true });
   await dialog.getByRole('button', { name: 'Release Sample', exact: true }).click();
   await dialog.locator('button[aria-busy="true"]').getByText('Releasing…').waitFor();
-  await page.keyboard.press('Escape');
-  assert.equal(await dialog.isVisible(), true, 'the window does not close while the file is on its way');
+  await dialog.getByRole('button', { name: 'Continue in background', exact: true }).click();
   await dialog.waitFor({ state: 'detached' });
+  await tab(page, 'Activity').click();
+  await page.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
+  await page.waitForFunction(() => window.calls.some(call => call.action === 'release_project'));
+  await page.evaluate(() => window.behind.finishRelease());
   await notice(page, "Pushed sample.mp and .github/workflows/release.yml to main. The repository's workflow releases it as sample-v0.5.0.").waitFor();
   assert.deepEqual(await releasesOf(app), [{ id: 'sample', digest: read, init: true }], 'the file the page showed, and the switch');
   assert.equal(await digest(page), read, 'a release does not write the file');
   // A window that opens again starts from its first values.
-  await app.flags({ releaseDelay: 0 });
+  await tab(page, 'Projects').click();
   dialog = await openRelease(page);
   assert.equal(await initSwitch(dialog).isChecked(), false);
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
