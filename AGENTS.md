@@ -38,7 +38,7 @@ it is generated in CI by a throwaway workflow, never by an install here. That
 workflow was removed once the lockfile was committed: for the next dependency
 change restore it with `git show c59eca2:.github/workflows/lockfile.yml`, with
 the branch that is worked on. A new release of Sigrid or Imago needs no such
-workflow: `.github/workflows/suite.yml` writes their entries again (see "Git").
+workflow: `.github/workflows/suite.yml` moves their pins to their latest releases (see "Git").
 
 The native side of the window is the Rust crate `imago-shell`, a Tauri plugin pinned
 in `apps/desktop/src-tauri/Cargo.toml` and `Cargo.lock`: its material, its place, the
@@ -728,8 +728,8 @@ verification records belong in docs/verification/. Never write new docs/superpow
   the version files, `.github/scripts/release.mjs` writes them).
 - A release of Sigrid or Imago reaches `develop` through `.github/workflows/suite.yml` (the same file in Imago, Mukade,
   Xiox, Muro, Daodan and Chrysalis, with `.github/scripts/suite.mjs`): every day, or with `gh workflow run suite.yml`, it
-  writes again the lockfile entries of their tarballs and the commit of `imago-shell`, commits them to `develop` and starts
-  the checks `.github/suite.json` names. A lockfile is never refreshed by an install on the owner's computer.
+  moves the pins to their latest releases (the tarball addresses and their lockfile entries, the tag of `imago-shell` and
+  its commit), commits them to `develop` and starts the checks `.github/suite.json` names. A lockfile is never refreshed by an install on the owner's computer.
 
 ## Rust is built and tested on GitHub only (the owner's absolute rule)
 

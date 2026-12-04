@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Button, Cell, Column, Input, Text, Textarea } from '@acaprino/sigrid/primitives';
 import { Dialog, Disclosure, FormField } from '@acaprino/sigrid/components';
+import { focusInvalid } from '@acaprino/sigrid';
 import type { ProjectRepository, ProjectSummary } from '../../../types.ts';
 import { useNotify } from '@acaprino/imago';
 import { engineOf, modelLine } from '../../../model.ts';
@@ -24,7 +25,6 @@ let noFolderShell = false;
 type Key = 'name' | 'slug' | 'author' | 'folder' | 'inputs' | 'request' | 'url' | 'branch' | 'tag_prefix' | 'budget';
 type Problems = Partial<Record<Key, string>>;
 /** The fields in the order the dialog shows them: the first with a problem is where the focus goes when the form is sent wrong. */
-const ORDER: readonly Key[] = ['name', 'slug', 'author', 'folder', 'inputs', 'request', 'url', 'branch', 'tag_prefix', 'budget'];
 
 interface Form {
   name: string;
@@ -134,8 +134,7 @@ export function NewProjectDialog({ open, onOpenChange, listed, restoreFocusTo, f
   async function submit(): Promise<void> {
     if (sending || refusal || busy) return;
     setSubmitted(true);
-    const first = ORDER.find(key => found[key]);
-    if (first) { setTimeout(() => document.getElementById(fieldId(first))?.focus(), 0); return; }
+    if (Object.values(found).some(Boolean)) { requestAnimationFrame(() => focusInvalid()); return; }
     setFailure(null);
     setSending(true);
     try {
