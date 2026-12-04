@@ -683,8 +683,8 @@ repository (owner request of 2026-11-19, ADR-0011 amendment). This repository re
   ADR-0023); `imago-shell` is the window's library, not a tool, and stays a crate.
 - The factory and its desktop app, `muro-v<version>` (version in `muro/__init__.py`, `__version__`): released
   at every merge of `develop` into `main` by `.github/workflows/release.yml` (see "Git"). The GitHub Release
-  carries `Muro-<version>-windows-x64.zip`, the portable folder `build-release.bat` makes. Do not bump
-  `__version__` or create `muro-v*` tags by hand.
+  carries `Muro-<version>-windows-x64.zip`, the portable folder `build-release.bat` makes. `__version__` is raised
+  only with `release.mjs bump` on `develop`; do not create `muro-v*` tags by hand.
 - A project, `<tag_prefix><version>` (the version in its `sources.json`, `plugin.version`; the prefix in its
   `project.json`), is released by pushing its file to its repository, with `muro project release FILE.mp` or
   **Release…** in the app. The store workflow of that repository runs `--validate`, `--check-sources`, a build
@@ -712,20 +712,26 @@ verification records belong in docs/verification/. Never write new docs/superpow
 
 ## Git
 
-- Two branches, and only two: `main` (what is released) and `develop` (where work is integrated).
-- Work always on `develop`, or on a short branch from `develop` that is merged back into `develop` and then
-  deleted. Never merge or push into `main`, and leave no other branch, locally or on GitHub.
-- A release is the pull request `develop` → `main`, opened and merged by the owner: every merge into `main`
-  is a release (`.github/workflows/release.yml`, the same in Shinatama, Mukade, Xiox, Muro, Ethel and
-  artcraft-web).
-  The version goes up by a patch, or by a minor or major step when the pull request has the label
-  `release:minor` or `release:major`; `build-release.bat` builds on Windows; the tag `muro-v<version>` and the GitHub
-  Release (the installer of `release\installer\` and one portable zip with all of `release\` in a folder; no loose
-  program) are published, and `main` is merged back into
-  `develop`. Nothing is published when the build fails.
-- A release is the pull request develop → main, merged only when the Verify run on develop's tip is green: the release workflow builds and publishes, it does not run the tests again.
-- Never change the version or create release tags by hand: the workflow does it (`.github/release.json` lists
-  the version files, `.github/scripts/release.mjs` writes them).
+- Two branches, and only two: `main` (what is released) and `develop` (where work is integrated). Work always on
+  `develop`, or on a short branch from `develop` that is merged back into `develop` and then deleted. Leave no other
+  branch, locally or on GitHub.
+- `main` is changed only by the pull request `develop` → `main`, opened and merged by the owner with a merge commit:
+  no push, no squash, no rebase (the ruleset on `main`).
+- A push to `develop` builds no program. Started by hand on `develop` (`gh workflow run release.yml --ref develop`, or
+  "Run workflow" on GitHub), `.github/workflows/release.yml` (with `release-plan.yml`, `release-desktop.yml` and
+  `release-publish.yml` beside it) builds it with the release build (`build-release.bat` on Windows: the installer
+  of `release\installer\` and one portable zip with all of `release\` in a folder, no program loose), the version
+  the files hold and a quick profile (`lto = false`, `codegen-units = 16`: only Muro's own crates are compiled and
+  linked), and publishes it as the pre-release `dev-<commit>`; the ten newest are kept. It is a program to try, not
+  the optimized one.
+- Before the pull request, on `develop`: `node .github/scripts/release.mjs bump <patch|minor|major>` writes the next
+  version in every file `.github/release.json` lists, and `CHANGELOG.md` gets its section `## <version>`: what changed
+  for whoever uses the app. The pull request has a body. Its check "version and changelog" refuses it without them; it
+  is merged when that check and Tests are green.
+- The merge builds the program with the release profile of `Cargo.toml` and publishes the tag `muro-v<version>` and its
+  GitHub Release, with the `CHANGELOG.md` section as its notes. Nothing is committed to `main`. A published version
+  is never replaced and its tag never moves; nothing is published when the build fails.
+- Never create a tag or a release by hand, and never change a version except with `release.mjs bump` on `develop`.
 - A release of Sigrid or Imago reaches `develop` through `.github/workflows/suite.yml` (the same file in Imago, Mukade,
   Xiox, Muro, Daodan and Chrysalis, with `.github/scripts/suite.mjs`): every day, or with `gh workflow run suite.yml`, it
   moves the pins to their latest releases (the tarball addresses and their lockfile entries, the tag of `imago-shell` and
