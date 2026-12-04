@@ -555,7 +555,7 @@ project's validation, its source check, its build and its repository's own tests
 store workflow of that repository, on the pushed file unpacked, with Muro at the commit its
 caller pins (ADR-0034). The release of Muro
 (`release.yml`) runs no package test or check and bundles no package (owner decision of
-2026-11-25, below): `build-release.bat` runs `scripts/desktop_resources.py`, which stages
+2026-11-25, below): its build (`.github/release.json`) runs `scripts/desktop_resources.py`, which stages
 the private Python and the factory and nothing else. Muro ships no project and reserves no
 id: a project that an earlier Muro copied into its data folder stays listed as an ordinary
 project (`docs/desktop-cli.md`).
@@ -694,7 +694,7 @@ repository (owner request of 2026-11-19, ADR-0011 amendment). This repository re
   ADR-0023); `imago-shell` is the window's library, not a tool, and stays a crate.
 - The factory and its desktop app, `muro-v<version>` (version in `muro/__init__.py`, `__version__`, and in the desktop's files `.github/release.json` lists): released
   at every merge of `develop` into `main` by `.github/workflows/release.yml` (see "Git"). The GitHub Release
-  carries `Muro-<version>-windows-x64.zip`, the portable folder `build-release.bat` makes. `__version__` is raised
+  carries `Muro-<version>-windows-x64.zip`, the portable folder the release build makes. `__version__` is raised
   only with `release.mjs bump` on `develop`; do not create `muro-v*` tags by hand.
 - A project, `<tag_prefix><version>` (the version in its `sources.json`, `plugin.version`; the prefix in its
   `project.json`), is released by pushing its file to its repository, with `muro project release FILE.mp` or
@@ -741,8 +741,8 @@ program, otherwise nowhere.
   no push, no squash, no rebase (the ruleset on `main`).
 - A push to `develop` builds no program. Started by hand on `develop` (`gh workflow run release.yml --ref develop`, or
   "Run workflow" on GitHub), `.github/workflows/release.yml` (with `release-plan.yml`, `release-desktop.yml` and
-  `release-publish.yml` beside it) builds it with the release build (`build-release.bat` on Windows: the installer
-  of `release\installer\` and one portable zip with all of `release\` in a folder, no program loose), the version
+  `release-publish.yml` beside it) builds it with the release build of the suite (`.github/scripts/build.mjs`, from what
+  `.github/release.json` says, on Windows: the installer of `release\installer\` and one portable zip with all of `release\` in a folder, no program loose), the version
   the files hold and a quick profile (`lto = false`, `codegen-units = 16`: only Muro's own crates are compiled and
   linked), and publishes it as the pre-release `dev-<commit>`; the ten newest are kept. It is a program to try, not
   the optimized one.

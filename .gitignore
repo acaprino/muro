@@ -12,5 +12,5 @@ target/
 apps/desktop/src-tauri/resources/
 apps/desktop/tests/shots/
 
-# assembled by build-release.bat
+# made by .github/scripts/build.mjs
 release/
