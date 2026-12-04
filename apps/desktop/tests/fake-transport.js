@@ -199,9 +199,9 @@ function scenarioData(scenario) {
       const installed = { claude: [installedPlugin('sample', 'Sample', done ? '0.4.0' : '0.3.0'), installedPlugin('commit-helper', 'commit-helper', '2.1.0'), installedPlugin('docs-writer', 'docs-writer', '1.2.0'), ...(done ? [] : [installedPlugin('old-snippets', 'old-snippets', '0.2.0', false)])], codex: [installedPlugin('sample', 'Sample', '0.4.0'), installedPlugin('commit-helper', 'commit-helper', '2.1.0')], opencode: [installedPlugin('sample', 'Sample', '0.4.0'), ...(done ? [installedPlugin('test-runner', 'test-runner', '1.0.4'), installedPlugin('docs-writer', 'docs-writer', '1.2.0')] : [])] };
       const [checkedAgo, syncedAgo] = done ? [3, 3] : [14, 1500];
       const synced = { claude: { checked: ago(checkedAgo), synced: ago(syncedAgo) }, codex: { checked: ago(checkedAgo), synced: ago(syncedAgo) }, opencode: { checked: ago(checkedAgo), synced: ago(syncedAgo) } };
-      const jobs = done ? [] : [{ id: 'job-1', plugin_id: 'docs-writer', harness: 'opencode', status: 'running', phase: 'harmonization', budget_usd: 2, log_path: 'C:/Users/you/Muro/data/jobs/job-1/log.txt', message: 'Claude Code is adapting the plugin for OpenCode.', time: ago(3) }];
-      const earlier = scenario === 'demo-activity' ? [{ id: 'a0', time: ago(2900), action: 'check', status: 'failed', message: 'Plan calculated; sources not resolved: sql-companion' }] : [], between = scenario === 'demo-activity' ? [{ id: 'a3', time: ago(75), action: 'Automatic sync', status: 'complete', message: '2 changes applied' }] : [];
-      const activity = [...earlier, { id: 'a1', time: ago(1500), action: 'sync', status: 'complete', message: '3 operations applied. Inventory refreshed.' }, ...between, { id: 'a2', time: ago(14), action: 'check', status: 'complete', message: 'Sources resolved and plan calculated' }];
+      const jobs = done ? [] : [{ id: 'job-1', plugin_id: 'docs-writer', harness: 'opencode', status: 'running', phase: 'AI intake and harmonization', budget_usd: 2, log_path: 'C:/Users/you/Muro/data/jobs/job-1/log.txt', message: 'Claude Code is adapting the plugin for OpenCode.', time: ago(3) }];
+      const earlier = scenario === 'demo-activity' ? [{ id: 'a0', time: ago(2900), action: 'check', status: 'failed', message: 'No answer from the source of sql-companion. The rest of your list was compared with what is installed.' }] : [], between = scenario === 'demo-activity' ? [{ id: 'a3', time: ago(75), action: 'Automatic sync', status: 'complete', message: '2 changes applied' }] : [];
+      const activity = [...earlier, { id: 'a1', time: ago(1500), action: 'sync', status: 'complete', message: '3 changes applied and checked' }, ...between, { id: 'a2', time: ago(14), action: 'check', status: 'complete', message: 'Every source answered. Your list was compared with what is installed.' }];
       return { ...base, auto_sync: true, targets, plugins, installed, found: [foundHarness('pi', 'Pi', { version: '0.9.1' }), foundHarness('hermes', 'Hermes Agent', { version: '0.7.0' })], jobs, activity, sync: { last_check: ago(checkedAgo), last_sync: ago(syncedAgo), revision: null, pending: null, blockers: null, errors: null, targets: synced } };
     }
     default: return { ...base, found: [foundHarness('codex', 'Codex', { version: 'test' })] };
@@ -771,7 +771,7 @@ export function createTransport(scenario = 'default') {
       sync.last_sync = time;
       sync.pending = Math.max(0, (sync.pending ?? 0) - executed.length);
     }
-    if (touched.length) log('sync', 'complete', `${executed.length} operations applied`);
+    if (touched.length) log('sync', 'complete', `${executed.length} ${executed.length === 1 ? 'change' : 'changes'} applied and checked`);
     if (touched.length && flags.observePlans) Object.assign(sync, { plan: null, observation: String(++observation) });
     const result = snapshot();
     result.applied = executed.length;
@@ -781,7 +781,7 @@ export function createTransport(scenario = 'default') {
   }
   // An AI adaptation of a plugin: a job with no kind, no title and no project.
   function startAdaptation({ id, harness, budget_usd }) {
-    const job = { id: 'job-' + (jobs.length + 1), plugin_id: id, harness, status: 'running', phase: 'harmonization', budget_usd, log_path: 'D:/isolated/data/jobs/log.txt', message: 'Started', time: ago(0) };
+    const job = { id: 'job-' + (jobs.length + 1), plugin_id: id, harness, status: 'running', phase: 'AI intake and harmonization', budget_usd, log_path: 'D:/isolated/data/jobs/log.txt', message: 'Started', time: ago(0) };
     jobs.push(job);
     return structuredClone(job);
   }
@@ -809,7 +809,7 @@ export function createTransport(scenario = 'default') {
         onProgress?.({ phase: 'plan' });
         const plan = makePlan(payload.target_id);
         if (!payload.target_id) sync.errors = errors.length;
-        log('check', errors.length ? 'failed' : 'complete', errors.length ? 'Plan calculated; sources not resolved' : 'Sources resolved and plan calculated');
+        log('check', errors.length ? 'failed' : 'complete', errors.length ? 'No answer from a source. The rest of your list was compared with what is installed.' : 'Every source answered. Your list was compared with what is installed.');
         return { snapshot: snapshot(), plan, errors };
       }
       case 'apply': return apply(payload);

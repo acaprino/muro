@@ -3,16 +3,16 @@
 // but the cancel: the events are the registry's (`useRegistry`), read again when the page opens because the worker writes them while the window is elsewhere, and the runs are the runtime's
 // (`useJobs`), which already says by itself when one ends, so this page does not notify it again. Sigrid has no timeline: each entry is a row of its own parts (RunsPanel does the same).
 import * as React from 'react';
-import { Badge, Cluster, Column, Heading, Icon, Page, Section, Text, ToggleGroup, ToggleGroupItem, type BadgeTone } from '@acaprino/sigrid/primitives';
+import { Badge, Button, Cluster, Column, Heading, Icon, Page, Section, Text, ToggleGroup, ToggleGroupItem, type BadgeTone } from '@acaprino/sigrid/primitives';
 import { ConfirmDialog, Empty } from '@acaprino/sigrid/components';
 import { useNotify } from '@acaprino/imago';
 import type { ActivityFilter, Job, Snapshot } from '../../types.ts';
-import { harnessNames, stamp } from '../../model.ts';
+import { stamp } from '../../model.ts';
 import { message } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
 import { useJobs } from '../project/write/useJobs.tsx';
 import { RunningCard } from '../project/write/JobCard.tsx';
-import { jobTitle } from '../project/write/jobs.ts';
+import { adaptationTitle, jobTitle } from '../project/write/jobs.ts';
 import { FILTERS, emptyWords, entries, isOk, matches, type Entry } from './entries.ts';
 
 /** How an outcome that is not a success is said: a status the window does not know is shown humanized and with no tone. */
@@ -20,8 +20,7 @@ const TONES: Readonly<Record<string, BadgeTone>> = { failed: 'danger', error: 'd
 const outcome = (status: string): string => (status === 'failed' || status === 'error' ? 'Failed' : status === 'partial' ? 'Some items left out' : status.charAt(0).toUpperCase() + status.slice(1));
 
 /** What stopping a run is called in the question. */
-const whatIs = (job: Job, snapshot: Snapshot | null): string => (job.kind === 'project' ? jobTitle(job)
-  : `The adaptation of ${snapshot?.registry.plugins.find(p => p.id === job.plugin_id)?.name ?? job.plugin_id ?? 'a plugin'}${job.harness ? ` for ${harnessNames[job.harness] ?? job.harness}` : ''}`);
+const whatIs = (job: Job, snapshot: Snapshot | null): string => (job.kind === 'project' ? jobTitle(job) : adaptationTitle(job, snapshot?.registry.plugins ?? []));
 
 function Row({ entry }: { entry: Entry }) {
   const when = entry.time ? stamp(entry.time) : '';
@@ -81,7 +80,7 @@ export function Activity() {
           <Column as="ul" gap="lg" aria-label="Activity">
             {list.map(entry => <Row key={entry.key} entry={entry} />)}
           </Column>
-        ) : <Empty title={words.title} description={words.description} />}
+        ) : <Empty title={words.title} description={words.description} action={filter === 'all' ? undefined : <Button variant="outline" onClick={() => setFilter('all')}>Show all</Button>} />}
       </Section>
       {asking ? (
         <ConfirmDialog

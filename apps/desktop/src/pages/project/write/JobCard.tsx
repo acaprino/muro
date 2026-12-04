@@ -5,7 +5,8 @@ import type { ButtonProps } from '@acaprino/sigrid/primitives';
 import type { Job } from '../../../types.ts';
 import { useNotify } from '@acaprino/imago';
 import { message, money } from '../../../words.ts';
-import { NOT_CANCELLABLE, activityLine, canCancel, isRunning, jobTitle, lastOver, outcomeOf, runLimit, runningOn, startedAt } from './jobs.ts';
+import { useRegistry } from '../../../state/registry.tsx';
+import { NOT_CANCELLABLE, activityLine, adaptationTitle, canCancel, isRunning, jobTitle, lastOver, outcomeOf, phaseWords, runLimit, runningOn, startedAt } from './jobs.ts';
 import { useJobs } from './useJobs.tsx';
 
 /** The AI run of a project (mockup board 3): while it goes, its title, phase, time, budget and log, and Cancel; once it is over, what came of it in the runtime's words, until
@@ -86,7 +87,7 @@ export function JobCard({ projectId, inset = false }: JobCardProps) {
 }
 
 /** A run that goes: what it is, where it is, what its agent did last (`activity`, read from its log), for how long, on which model, at most what it costs, when the runtime stops it, where it writes its
- * log, and Cancel. The agent reports no fraction, so the bar says only that it is in progress, and the phase is the runtime's. A run asked to stop says so until the runtime ends it. In the phase where the project is built and saved the runtime
+ * log, and Cancel. The agent reports no fraction, so the bar says only that it is in progress (the same words as the card's badge and the status row), and the phase is the runtime's, in the card's words (`phaseWords`). A run asked to stop says so until the runtime ends it. In the phase where the project is built and saved the runtime
  * ignores a Cancel, so the card offers none and says why. `elsewhere` is a run that is not this page's own (another project's, an adaptation): the card says whose it is. */
 export function RunningCard({ job, cancelling, onCancel, elsewhere = false }: { job: Job; cancelling: boolean; onCancel(): void; elsewhere?: boolean | undefined }) {
   const [now, setNow] = React.useState(() => Date.now());
@@ -94,20 +95,25 @@ export function RunningCard({ job, cancelling, onCancel, elsewhere = false }: { 
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  const title = jobTitle(job), began = startedAt(job), saving = !canCancel(job), ofProject = job.kind === 'project', noAi = job.operation === 'rebuild';
+  const { snapshot } = useRegistry();
+  const began = startedAt(job), saving = !canCancel(job), ofProject = job.kind === 'project', noAi = job.operation === 'rebuild';
+  // An adaptation is called by the names of its plugin and its harness, as in Activity, never by their ids.
+  const title = ofProject ? jobTitle(job) : adaptationTitle(job, snapshot?.registry.plugins ?? []);
   // What the agent did last, from its log: the one sign that a long run is still at work.
   const doing = activityLine(job, now / 1000);
   const budget = typeof job.budget_usd === 'number' && Number.isFinite(job.budget_usd) ? `up to ${money(job.budget_usd)}` : '';
-  const whose = !elsewhere || noAi ? '' : ofProject ? (job.operation === 'create' ? '' : job.project_id ?? '') : job.plugin_id ? `${job.plugin_id}${job.harness ? ` for ${job.harness}` : ''}` : '';
+  // Whose run it is, for a run that is not this page's own. An adaptation says it in its title.
+  const whose = !elsewhere || noAi || !ofProject || job.operation === 'create' ? '' : job.project_id ?? '';
   return (
     <Card as="section" aria-label={noAi ? 'Rebuild' : 'AI run'} pad="md">
       <Grid min="md" gap="xl">
         <Column>
           <Cluster>
             <Heading size="small" level={2} icon={<Icon name="ai" />}><Text truncate>{title}</Text></Heading>
-            <Badge tone={cancelling && !saving ? 'warning' : 'info'}>{cancelling && !saving ? 'Stopping' : 'Running'}</Badge>
+            {/* That it goes is said once, by the bar (Sigrid's own "In progress"): the badge is only for a run asked to stop. */}
+            {cancelling && !saving ? <Badge tone="warning">Stopping</Badge> : null}
           </Cluster>
-          <Text as="p" variant="soft" role="status">{job.phase}</Text>
+          <Text as="p" variant="soft" role="status">{phaseWords(job.phase)}</Text>
           <Progress value={null} size="sm" aria-label={`${title}: in progress`} />
           {job.message ? <Text as="p" variant="note">{job.message}</Text> : null}
         </Column>
@@ -116,7 +122,7 @@ export function RunningCard({ job, cancelling, onCancel, elsewhere = false }: { 
             items={[
               ofProject && { name: 'Agent', value: noAi ? 'None: no AI run, no cost' : 'Claude Code' },
               doing !== null && { name: 'Now', value: <Text pre truncate title={doing}>{doing}</Text> },
-              whose !== '' && { name: ofProject ? 'Project' : 'Plugin', value: <Text pre>{whose}</Text> },
+              whose !== '' && { name: 'Project', value: <Text pre>{whose}</Text> },
               !!job.model && { name: 'Model', value: job.model },
               budget !== '' && { name: 'Budget', value: budget },
               began ? { name: 'Time', value: since(now / 1000 - began) } : null,

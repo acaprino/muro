@@ -144,7 +144,7 @@ Then, on **Sync**, **Add plugin**: give its source (a repository, a local folder
 
 In the demo, `docs-writer` has a build for Claude Code only. Ticked for OpenCode too, its OpenCode cell shows **Not available**.
 
-1. Open the plugin, then **More → Adapt with AI**. The harness without a build is preselected; set the maximum budget.
+1. Open the plugin, then **Other actions → Adapt with AI**. The harness without a build is preselected; set the maximum budget.
 2. Follow the job in **Activity**. When it succeeds, the cell shows the new version.
 3. **Apply all** installs it.
 
@@ -152,11 +152,11 @@ Adaptation runs the coding agent chosen under **Settings → AI** (today it need
 
 ### Remove what you did not choose
 
-Under **Installed, not in your list**, choose **Uninstall, asking first** to review removals before they run. The review button names how many plugins it uninstalls. **Apply without uninstalling** applies the other changes. **Remove immediately in realtime** enables automatic removal on harnesses set for removal. A harness can use its own rule. To keep an installed plugin, press **Add to my list** beside it.
+Under **Installed, not in your list**, choose **Uninstall, asking first** to review removals before they run. The review button names how many plugins it uninstalls. **Apply without uninstalling** applies the other changes. **Uninstall at once, without asking** lets the continuous scan remove them by itself on the harnesses set to uninstall. A harness can use its own rule. To keep an installed plugin, press **Add to my list** beside it.
 
 ### Your own instructions for a plugin
 
-Open the plugin, then **More → Open instructions folder**, and write Markdown notes there. Press **Reload files** under **Custom instructions**, then **More → Adapt with AI** again for each harness listed under *Instructions changed*. The AI decides whether each note becomes session guidance, a capability or a hook, and records why. See [custom instructions](docs/custom-instructions.md).
+Open the plugin, then **Other actions → Open instructions folder**, and write Markdown notes there. Press **Reload files** under **Custom instructions**, then **Other actions → Adapt with AI** again for each harness listed under *Instructions changed*. The AI decides whether each note becomes session guidance, a capability or a hook, and records why. See [custom instructions](docs/custom-instructions.md).
 
 ### From the command line
 

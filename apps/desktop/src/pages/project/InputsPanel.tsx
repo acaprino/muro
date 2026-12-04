@@ -21,9 +21,11 @@ export interface InputsPanelProps {
   onPin(input: string, remove: boolean): void;
   onInstructions(): void;
   onSystemPrompt(): void;
+  /** Add an input: what the empty list offers. */
+  onAdd(): void;
 }
 
-export function InputsPanel({ data, onChosen, onPin, onInstructions, onSystemPrompt }: InputsPanelProps) {
+export function InputsPanel({ data, onChosen, onPin, onInstructions, onSystemPrompt, onAdd }: InputsPanelProps) {
   const project = useProject();
   const { running, blocked } = useJobs();
   const selected = project.view?.selected ?? null;
@@ -62,7 +64,7 @@ export function InputsPanel({ data, onChosen, onPin, onInstructions, onSystemPro
               );
             })}
           </ItemList>
-        ) : <Empty title="No input yet" description="A project absorbs the plugins and skills it lists here." />}
+        ) : <Empty title="No input yet" description="A project absorbs the plugins and skills it lists here." action={<GatedButton off={busy} variant="outline" size="sm" onClick={onAdd}>Add input…</GatedButton>} />}
       </Section>
       <Section level={3} title="Custom instructions" icon={<Icon name="rename" />}>
         <Text as="p" pre>{instructionsOf(data.info)}</Text>

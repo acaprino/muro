@@ -91,6 +91,7 @@ export function ExtractDialog({ id, name, action, harnesses = EXTRACT_HARNESSES,
 
   return (
     <Dialog
+      drawer
       open={open}
       onOpenChange={next => { if (next) onOpenChange(true); else close(); }}
       title={`Export ${name}`}

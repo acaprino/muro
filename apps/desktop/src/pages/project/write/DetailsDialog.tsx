@@ -173,7 +173,7 @@ export function DetailsDialog({ id, info, open, onOpenChange }: DetailsDialogPro
       footer={(
         <>
           <Button variant="outline" disabled={edit.sending} onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form={formId} loading={saving} loadingText="Saving…" disabled={!dirty || edit.blocked !== null}>Save</Button>
+          <Button type="submit" form={formId} loading={saving} loadingText="Saving…" disabled={!dirty || edit.blocked !== null} disabledReason={edit.blocked ?? (dirty ? undefined : 'Nothing has changed yet')}>Save</Button>
         </>
       )}
     >

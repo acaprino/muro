@@ -29,7 +29,7 @@ export function Settings() {
     <Page>
       <Column gap="xs">
         <Heading level={1}>Settings</Heading>
-        <Text as="p" variant="muted">Realtime sync, AI engine and appearance.</Text>
+        <Text as="p" variant="muted">Sync, AI engine and appearance.</Text>
       </Column>
       <SyncSettings />
       <AiEngineSettings />
@@ -45,7 +45,7 @@ export function Settings() {
         />
         <SettingRow
           label="Glass"
-          description="What is behind the window shows through it. Windows only, in Muro's own window."
+          description="What is behind the window shows through it. Windows only, in Muro’s own window."
           control={own ? <Switch aria-label="Glass" checked={glass} onCheckedChange={setGlass} /> : undefined}
         />
       </Section>
@@ -83,31 +83,31 @@ function SyncSettings() {
   const subDisabled = saving || !settings.auto_sync;
 
   return (
-    <Section title="Realtime sync" icon={<Icon name="refresh" />}>
+    <Section title="Sync" icon={<Icon name="refresh" />}>
       <SettingRow
         label="Continuous scan"
-        description="Watches tracked .mp files and harness folders continuously with minimal overhead, and applies enabled actions automatically."
+        description="Watches your project files and harness folders, and applies by itself what is switched on below."
         control={<Switch aria-label="Continuous scan" checked={settings.auto_sync} disabled={saving} onCheckedChange={on => void save({ auto_sync: on })} />}
       />
       <Column pad="md">
         <Column gap="md">
           <Text variant="strong">Apply automatically during continuous scan</Text>
           <SettingRow
-            label="Install and update tracked plugins"
-            description="Installs newly selected plugins and updates tracked builds automatically."
-            control={<Switch aria-label="Install and update tracked plugins" checked={policy.installUpdate} disabled={subDisabled}
+            label="Install and update your plugins"
+            description="Installs what you add to your list and updates a plugin when its source has a new build."
+            control={<Switch aria-label="Install and update your plugins" checked={policy.installUpdate} disabled={subDisabled}
               onCheckedChange={on => void save({ auto_install_update: on })} />}
           />
           <SettingRow
-            label="Re-enable and restore missing files"
-            description="Re-activates switched-off managed plugins and restores missing files."
-            control={<Switch aria-label="Re-enable and restore missing files" checked={policy.restore} disabled={subDisabled}
+            label="Switch back on and restore missing files"
+            description="Switches a plugin of your list back on, and puts back files that went missing."
+            control={<Switch aria-label="Switch back on and restore missing files" checked={policy.restore} disabled={subDisabled}
               onCheckedChange={on => void save({ auto_restore: on })} />}
           />
           <SettingRow
-            label="Remove unlisted plugins immediately"
-            description="Immediately uninstalls any plugin outside your list on harnesses set for removal, without waiting for manual confirmation."
-            control={<Switch aria-label="Remove unlisted plugins immediately" checked={policy.removeUnlisted} disabled={subDisabled}
+            label="Uninstall plugins outside your list"
+            description="On the harnesses set to uninstall them, at once and without asking first."
+            control={<Switch aria-label="Uninstall plugins outside your list" checked={policy.removeUnlisted} disabled={subDisabled}
               onCheckedChange={on => void save({ auto_remove_unlisted: on })} />}
           />
         </Column>

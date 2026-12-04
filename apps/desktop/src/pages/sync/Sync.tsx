@@ -9,7 +9,7 @@ import * as React from 'react';
 import { Button, Card, Cluster, Column, Count, Grid, Heading, Icon, Section, Separator, Split, Text } from '@acaprino/sigrid/primitives';
 import { Empty, Note } from '@acaprino/sigrid/components';
 import type { Snapshot } from '../../types.ts';
-import { harnessWarnings, syncHeadline } from '../../model.ts';
+import { harnessWarnings, syncHeadline, unlisted } from '../../model.ts';
 import { plural } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
 import { indexProjectPlugins } from '../project/write/jobs.ts';
@@ -47,10 +47,11 @@ export function Sync({ openHarness, entry }: SyncProps) {
 
   const { plugins, targets } = snapshot.registry;
   const noHarness = targets.length === 0, noPlugin = plugins.length === 0;
-  const addPlugin = <Button variant="outline" onClick={() => { setInitialSource(undefined); setAddingPlugin(true); }}><Icon name="plus" />Add plugin</Button>;
-  const addHarness = <Button variant="outline" onClick={() => setAddingHarness(true)}><Icon name="plus" />Add harness</Button>;
-  // Each button once on the page: where an empty state offers it, the head does not.
+  // Each button once on the page: where an empty state offers it, the head does not, and there it is the page's one solid button (the first step of a first run).
   const listEmpty = noPlugin && !noHarness && availableProjects.length === 0;
+  const addPlugin = <Button variant={listEmpty ? 'default' : 'outline'} onClick={() => { setInitialSource(undefined); setAddingPlugin(true); }}><Icon name="plus" />Add plugin</Button>;
+  const addHarness = <Button variant={noHarness ? 'default' : 'outline'} onClick={() => setAddingHarness(true)}><Icon name="plus" />Add harness</Button>;
+  const hasUnlisted = unlisted(snapshot).length > 0;
   return (
     <Column gap="xl" pad="xl">
       {/* The head and what the last check found are one polite live region that stays for the page's life: a note that comes, changes or gives way to another while the page is
@@ -63,14 +64,14 @@ export function Sync({ openHarness, entry }: SyncProps) {
           </Column>
           <Cluster>
             {noHarness ? null : addHarness}
-            {listEmpty ? null : addPlugin}
+            {listEmpty || noHarness ? null : addPlugin}
           </Cluster>
         </Split>
         {noHarness ? (
           <Column pad="xl">
             <Empty
               title="No harness is managed"
-              description="Muro needs at least one harness to install plugins into: add the coding agents whose plugins it keeps in line with your list."
+              description="Add the coding agents whose plugins Muro keeps in line with your list."
               action={addHarness}
             />
           </Column>
@@ -110,7 +111,7 @@ export function Sync({ openHarness, entry }: SyncProps) {
       <Column gap="xl">
         {listEmpty ? (
           <Card pad="xl">
-            <Empty title="Your list is empty" description="Add a plugin by its source, or take one that is already installed from the list below." action={addPlugin} />
+            <Empty title="Your list is empty" description={hasUnlisted ? 'Add a plugin by its source, or take one that is already installed from the list below.' : 'Add a plugin by its source: a folder, a repository or a project file.'} action={addPlugin} />
           </Card>
         ) : noPlugin ? null : (
           <Card pad="lg" gap="md">
@@ -178,7 +179,7 @@ function harnessNote(snapshot: Snapshot): React.ReactNode {
       title={<Text>{nameList(names)} {names.length > 1 ? 'hold' : 'holds'} {warnings.length > 1 ? 'entries' : 'an entry'} that cannot be loaded</Text>}
       items={warnings.map(w => <><Text variant="strong">{w.target.name}</Text>: {w.message}</>)}
     >
-      <Text>Muro read what is installed there from the harness's own files, and still installs, updates and removes its plugins. The next sync repairs it: what is not in your list is removed from the harness, and what is in your list is installed again.</Text>
+      <Text>Muro read what is installed there from the harness’s own files, and still installs, updates and removes its plugins. The next sync repairs it: what is not in your list is removed from the harness, and what is in your list is installed again.</Text>
     </Note>
   );
 }
@@ -224,9 +225,12 @@ export function SyncActions() {
     try { await work(); } finally { setPressed(null); }
   }
 
+  // With no harness there is nothing to check: the page's one step is to add one (Sync above). With no plugin a check is possible (it reads what is installed) and is not the next step.
+  if (!snapshot.registry.targets.length) return null;
+  const lead = note.lead && snapshot.registry.plugins.length > 0;
   return (
     <Cluster justify="end">
-      <Button variant={note.lead ? 'default' : 'outline'} loading={sync.checking} disabled={sync.progress !== null} onClick={() => void sync.check()}>
+      <Button variant={lead ? 'default' : 'outline'} loading={sync.checking} disabled={sync.progress !== null} onClick={() => void sync.check()}>
         <Icon name="refresh" />Check now
       </Button>
       {review || pressed === 'review' ? (

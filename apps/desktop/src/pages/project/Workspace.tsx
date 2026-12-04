@@ -148,7 +148,7 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
   }
   const name = text(info.project?.name) || text(info.plugin?.name) || view.id, version = text(info.plugin?.version), about = aboutLine(info);
   const summary = [plural(data.inputs.length, 'input'), plural(data.entries.length, 'entry', 'entries'), plural(data.caps.length, 'capability', 'capabilities'), plural(data.examples.length, 'example')].join(' · ');
-  const panel = <LeftPanel data={data} panel={view.panel} onPanel={p => project.setPanel(p)} onChosen={chosen} onPin={showPin} onInstructions={() => show('instructions')} onSystemPrompt={() => show('prompt')} />;
+  const panel = <LeftPanel data={data} panel={view.panel} onPanel={p => project.setPanel(p)} onChosen={chosen} onPin={showPin} onInstructions={() => show('instructions')} onSystemPrompt={() => show('prompt')} onDialog={show} />;
   const litLine = input ? (marked.length ? `The capabilities ${input.id} went to are marked on the graph.` : `${input.id} went to no capability on the graph.`)
     : shown?.kind === 'decision' && shown.steps.length ? (shown.example !== null ? `The steps of “${shown.example}” are numbered on the graph.` : 'The steps of the answer are numbered on the graph.') : '';
 
@@ -181,7 +181,7 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
           />
         </>
       ) : (
-        <Empty title="No decision graph" description="This project's plugin has no capabilities to choose between, so there is nothing to draw or to simulate." />
+        <Empty title="No decision graph" description="This project’s plugin has no capabilities to choose between, so there is nothing to draw or to simulate." />
       )}
     </Column>
   );
@@ -203,8 +203,8 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
           {narrow ? null : (
             <Cluster>
               {file ? <Text mono truncate>{file}</Text> : null}
-              {file && !noFolder ? <Button variant="outline" size="sm" onClick={() => void openFolder()}>Open folder</Button> : null}
               <Text variant="note" truncate>{about}</Text>
+              {file && !noFolder ? <Button variant="outline" size="sm" onClick={() => void openFolder()}>Open folder</Button> : null}
             </Cluster>
           )}
         </Column>
@@ -257,17 +257,17 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
 }
 
 /** The left panel: a segmented control of its four panels, and the panel chosen, which scrolls. */
-function LeftPanel({ data, panel, onPanel, onChosen, onPin, onInstructions, onSystemPrompt }: { data: ProjectData; panel: Panel; onPanel(p: Panel): void; onChosen(): void; onPin(input: string, remove: boolean): void; onInstructions(): void; onSystemPrompt(): void }) {
+function LeftPanel({ data, panel, onPanel, onChosen, onPin, onInstructions, onSystemPrompt, onDialog }: { data: ProjectData; panel: Panel; onPanel(p: Panel): void; onChosen(): void; onPin(input: string, remove: boolean): void; onInstructions(): void; onSystemPrompt(): void; onDialog(dialog: ProjectDialog): void }) {
   return (
     <Column fill pad="md" gap="md">
       <ToggleGroup fill value={panel} onValueChange={onPanel} aria-label="Project panels">
         {PANELS.map(p => <ToggleGroupItem key={p} value={p}>{PANEL_LABELS[p]}</ToggleGroupItem>)}
       </ToggleGroup>
       <ScrollArea aria-label={PANEL_LABELS[panel]}>
-        {panel === 'inputs' ? <InputsPanel data={data} onChosen={onChosen} onPin={onPin} onInstructions={onInstructions} onSystemPrompt={onSystemPrompt} />
+        {panel === 'inputs' ? <InputsPanel data={data} onChosen={onChosen} onPin={onPin} onInstructions={onInstructions} onSystemPrompt={onSystemPrompt} onAdd={() => onDialog('add')} />
           : panel === 'examples' ? <ExamplesPanel data={data} onChosen={onChosen} />
           : panel === 'records' ? <RecordsPanel data={data} />
-          : <RunsPanel data={data} />}
+          : <RunsPanel data={data} onHarmonize={() => onDialog('harmonize')} />}
       </ScrollArea>
     </Column>
   );

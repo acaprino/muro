@@ -60,6 +60,7 @@ export function ReleaseDialog({ id, info, open, onOpenChange }: ChangeDialogProp
 
   return (
     <Dialog
+      drawer
       open={open}
       onOpenChange={next => { if (next) onOpenChange(true); else close(); }}
       title={`Release ${name}?`}

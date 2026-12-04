@@ -1,7 +1,7 @@
 import type {
   ChangeOperation, InstructionEdit, InstructionFile, Job, Plugin, ProjectFile, ProjectOperation, ProjectRecord, ProjectRelease, ProjectRepository, Transport, VersionStep,
 } from '../../../types.ts';
-import { MURO_HARNESSES } from '../../../model.ts';
+import { MURO_HARNESSES, harnessNames } from '../../../model.ts';
 
 /** The write side of a project, as plain data (ADR-0032): the shapes of the requests the runtime reads (`crates/muro-desktop-runtime/src/project_jobs.rs`), the checks of what a person typed
  * that the runtime makes again, and the words of the operations and of the runs. Pure (no React, no toolkit), so it is tested under Node and the dialogs, the job card and the
@@ -74,6 +74,15 @@ const WORDS: Record<ProjectOperation, OperationWords> = {
 };
 /** The words of a dialog and its button for an operation (`create` is a new project). */
 export const operationWords = (operation: ProjectOperation): OperationWords => WORDS[operation];
+
+/** What a new project starts with: the author and the folder of the project changed last, so a second project does not ask again what the first one answered. Both stay
+ * fields a person can change; with no project yet, or one whose file says neither, they start empty. */
+export function newProjectDefaults(listed: readonly { path: string; project?: { author?: string; changed?: string } | undefined }[]): { author: string; folder: string } {
+  const last = [...listed].sort((a, b) => (b.project?.changed ?? '').localeCompare(a.project?.changed ?? ''))[0];
+  if (!last) return { author: '', folder: '' };
+  const cut = Math.max(last.path.lastIndexOf('/'), last.path.lastIndexOf('\\'));
+  return { author: last.project?.author ?? '', folder: cut > 0 ? last.path.slice(0, cut) : '' };
+}
 
 /** How the version moves when the person does not say: an input added or removed is a minor step, the rest a patch (the runtime's own defaults). */
 export const defaultStep = (operation: ChangeOperation): VersionStep => (operation === 'add_input' || operation === 'remove_input' ? 'minor' : 'patch');
@@ -168,6 +177,10 @@ export function checkBudget(text: string): string | null {
   const budget = parseBudget(text);
   return budget > 0 && budget <= MAX_BUDGET ? null : BAD_BUDGET;
 }
+
+/** The words of a button that starts an AI run, with the most it may spend as the form says it now ("Harmonize · up to $5"): the cost is read where the click is, not only in
+ * a field above. A budget that is no budget adds nothing: the field says what is wrong with it. */
+export const costLabel = (submit: string, budget: string): string => (checkBudget(budget) === null ? `${submit} · up to $${parseBudget(budget)}` : submit);
 
 export type RepositoryErrors = Partial<Record<keyof ProjectRepository, string>>;
 /** The repository of the form as the request carries it: null when the address is empty (none, or taken away), else the three fields trimmed, an empty branch being `main`. */
@@ -435,6 +448,22 @@ export function jobTitle(job: Job): string {
   if (job.operation === 'rebuild' && job.project_id) return `${job.title || 'Rebuild'} · ${job.project_id}`;
   return job.title || (isProject(job) ? 'Changing the project' : job.plugin_id ? `The adaptation of ${job.plugin_id}` : 'An adaptation');
 }
+/** An adaptation by the names a person knows: the plugin's name in the list (its id only when it left the list) and the harness's name. One wording for the card of the run
+ * that goes and for its line in Activity. */
+export function adaptationTitle(job: Job, plugins: readonly { id: string; name: string }[]): string {
+  const plugin = plugins.find(p => p.id === job.plugin_id)?.name || job.plugin_id || '';
+  if (!plugin) return 'An AI adaptation';
+  return `AI adaptation of ${plugin}${job.harness ? ` for ${harnessNames[job.harness] || job.harness}` : ''}`;
+}
+/** The phases the runtime names in its own terms (`jobs.rs`, `project_jobs.rs`), in the words of the card. A phase this table does not know is shown as the runtime said it;
+ * the comparisons of `canCancel` are on the runtime's own words, never on these. */
+const PHASES: Readonly<Record<string, string>> = {
+  'AI intake and harmonization': 'The AI is reading and harmonizing',
+  'Factory validation and staged build': 'Checking and building the result',
+  'Registering the adapters': 'Saving the adapted build',
+};
+export const phaseWords = (phase: string | null | undefined): string => (phase && Object.hasOwn(PHASES, phase) ? PHASES[phase]! : phase ?? '');
+
 /** Why the page cannot start another AI run. */
 export function busyReason(running: Job | null): string | null {
   if (!running) return null;

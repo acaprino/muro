@@ -16,12 +16,12 @@ export function RecordsPanel({ data }: { data: ProjectData }) {
   const [target, setTarget] = React.useState<RecordTarget | null>(null);
   /** The heading of the panel: where focus goes when the record whose Delete was pressed is gone. */
   const heading = React.useRef<HTMLSpanElement>(null);
+  const add = <Button variant="outline" size="sm" disabled={blocked !== null || !id} disabledReason={blocked ?? undefined} onClick={() => setTarget({ kind: 'add' })}><Icon name="plus" />Add record…</Button>;
   return (
     <Section level={3} title={<span ref={heading} tabIndex={-1}>Decision records</span>} icon={<Icon name="archive" />} end={<Count value={data.records.length} label={data.records.length === 1 ? 'record' : 'records'} />}>
       <Text as="p" variant="note">Why the project is the way it is. Muro writes a record when a harmonization takes a decision that shapes the project. A binding record is a rule the next harmonization has to follow.</Text>
-      <Cluster>
-        <Button variant="outline" size="sm" disabled={blocked !== null || !id} disabledReason={blocked ?? undefined} onClick={() => setTarget({ kind: 'add' })}><Icon name="plus" />Add record…</Button>
-      </Cluster>
+      {/* Add record once in the panel: over the list, or as the step of the empty state. */}
+      {data.records.length ? <Cluster>{add}</Cluster> : null}
       {blocked ? <Text as="p" variant="note" role="status">{blocked}</Text> : null}
       {data.records.length ? (
         <Column as="ul" gap="lg" aria-label="Decision records">
@@ -44,7 +44,7 @@ export function RecordsPanel({ data }: { data: ProjectData }) {
             );
           })}
         </Column>
-      ) : <Empty title="No record yet" description="The first harmonization writes them; you can add your own." />}
+      ) : <Empty title="No record yet" description="The first harmonization writes them; you can add your own." action={add} />}
       <RecordsEditor id={id} info={data.info} records={data.records} target={target} onClose={() => setTarget(null)} focusAfterDelete={heading} />
     </Section>
   );

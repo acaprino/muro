@@ -97,6 +97,7 @@ export function PinDialog(props: PinDialogProps) {
 
   if (remove) return (
     <Dialog
+      drawer
       open={props.open}
       onOpenChange={form.onOpenChange}
       title={`Remove ${input}`}
@@ -112,6 +113,7 @@ export function PinDialog(props: PinDialogProps) {
   const pin = held ? pinnedOf(held) : null, words = operationWords('move_pin'), update = check.update;
   return (
     <Dialog
+      drawer
       open={props.open}
       onOpenChange={form.onOpenChange}
       title={`Move the pin of ${input}`}

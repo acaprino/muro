@@ -21,6 +21,10 @@ export function noteText(e: Engine): string {
   return `Free-text requests use ${name}${e.harnessModel ? ` (${e.harnessModel})` : ''} on this computer, with its own credentials.${cost} Documented examples run no AI.`;
 }
 
+/** The words of the button that sends a free-text request, with the most one may cost where Muro sets it ("Simulate · up to $0.50"): the same button above the graph and in
+ * the Examples panel. An API is billed by its provider and Codex has no budget of Muro's, so there the button says no amount; the panel's note says who is asked. */
+export const simulateLabel = (e: Engine): string => (!e.api && e.harness !== 'codex' && e.budget !== null ? `Simulate · up to ${money(e.budget)}` : 'Simulate');
+
 /** Who answered a free-text request, what it cost and how long it took, as far as the runtime knows. */
 export function whoLine(w: Who | null): string {
   if (!w) return '';

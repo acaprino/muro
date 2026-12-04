@@ -120,9 +120,14 @@ export const noteShown = (n: Note): boolean => n.kind !== 'ok';
  * note's tone already says (and reads first to a screen reader). */
 export const WARNINGS_TITLE = 'A host may pick the wrong skill';
 
-/** The chip of the status row: the state in a few words, `ok` only when in sync. */
-export interface Chip { text: string; tone: 'ok' | 'warn' }
-export function chipOf(h: SyncHeadline): Chip {
+/** The kinds of the headline that say something is wrong (a harness, a source or a plugin that cannot be read or is not ready): the others are a step still to take. */
+const WRONG: readonly SyncHeadline['kind'][] = ['blocked', 'unreadable', 'sources', 'projects'];
+
+/** The chip of the status row: the state in a few words. `ok` only when in sync, `warn` only when something is wrong (`WRONG`); a step still to take (a check, changes to
+ * apply, a first harness) is `info`, so the warning colour stays for what is wrong. With `named` the words name Sync first ("Sync: 3 changes waiting"): on the other pages
+ * the row has nothing else that says what the chip is about; in sync the words already name it. */
+export interface Chip { text: string; tone: 'ok' | 'info' | 'warn' }
+export function chipOf(h: SyncHeadline, named = false): Chip {
   const text = {
     'no-harness': 'No harness',
     'not-checked': 'Not checked yet',
@@ -135,17 +140,21 @@ export function chipOf(h: SyncHeadline): Chip {
     projects: 'A plugin needs attention',
     ok: 'In sync',
   }[h.kind];
-  return { text, tone: h.kind === 'ok' ? 'ok' : 'warn' };
+  const tone = h.kind === 'ok' ? 'ok' : WRONG.includes(h.kind) ? 'warn' : 'info';
+  return { text: named && h.kind !== 'ok' ? `Sync: ${text[0]!.toLowerCase()}${text.slice(1)}` : text, tone };
 }
 
-/** The status row's line: when the registry was last checked and whether continuous realtime scan is active. */
+/** The continuous scan in the status row: one name for it everywhere (Settings, the rule of the plugins outside the list, here), and what it does to them when it removes. */
+const SCAN_ON = 'Continuous scan on', SCAN_REMOVES = 'Continuous scan on · removes unlisted plugins';
+
+/** The status row's line: when the registry was last checked and whether the continuous scan is on, in the words of `timesLine` and of Settings. */
 export function checkedLine(snapshot: Snapshot): string {
   const mode = nextCheck(snapshot);
-  return `Last check ${stamp(snapshot.sync.last_check)}${mode ? ` · continuous scan ${mode === 'continuous' ? 'on' : 'on (auto-delete)'}` : ''}`;
+  return `Last check ${stamp(snapshot.sync.last_check)}${mode ? ` · ${mode === 'continuous' ? SCAN_ON : SCAN_REMOVES}` : ''}`;
 }
-/** The note's line: the last check, the last sync, and whether continuous realtime scan is on or off. */
+/** The line of the Sync page: the last check, the last sync, and whether the continuous scan is on or off. */
 export function timesLine(snapshot: Snapshot): string {
   const mode = nextCheck(snapshot);
-  const scan = !mode ? 'Continuous scan off' : mode === 'continuous' ? 'Continuous scan on' : 'Continuous scan on · auto-delete on';
+  const scan = !mode ? 'Continuous scan off' : mode === 'continuous' ? SCAN_ON : SCAN_REMOVES;
   return `Last check ${stamp(snapshot.sync.last_check)} · Last sync ${stamp(snapshot.sync.last_sync)} · ${scan}`;
 }

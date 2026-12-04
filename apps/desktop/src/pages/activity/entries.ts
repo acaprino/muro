@@ -1,7 +1,6 @@
 // What the Activity page lists: the events the service and the shell wrote (`snapshot.activity`) and the AI runs that are over (`jobs`), newest first. Pure: no React, no toolkit.
 import type { ActivityFilter, Job, Snapshot } from '../../types.ts';
-import { harnessNames } from '../../model.ts';
-import { isRunning, jobTitle, startedAt } from '../project/write/jobs.ts';
+import { adaptationTitle, isRunning, jobTitle, startedAt } from '../project/write/jobs.ts';
 
 /** What the service and the shell record, in the words of the interface: the names of the actions the service writes, each with `[done, failed]`. An action this table does not know is shown as the
  * service named it. Nothing here reads a message. */
@@ -50,8 +49,6 @@ export interface Entry {
   log: string;
 }
 
-const pluginName = (snapshot: Snapshot, id: string): string => snapshot.registry.plugins.find(p => p.id === id)?.name || id;
-const harnessName = (id: string): string => harnessNames[id] || id;
 const seconds = (value: string | number): number => { const n = Number(value); return Number.isFinite(n) && n > 0 ? n : 0; };
 
 /** The runs that are over: what the window reads (`live`, the newer) over what the registry's snapshot carried, by id. A run that is going is not an entry, it has its card. */
@@ -71,7 +68,7 @@ export function entries(snapshot: Snapshot, live: readonly Job[] = []): Entry[] 
   });
   const runs = finished(snapshot, live).map((job): Entry => {
     const began = startedAt(job);
-    const title = job.kind === 'project' ? jobTitle(job) : `AI adaptation of ${pluginName(snapshot, job.plugin_id ?? '')}${job.harness ? ` for ${harnessName(job.harness)}` : ''}`;
+    const title = job.kind === 'project' ? jobTitle(job) : adaptationTitle(job, snapshot.registry.plugins);
     return { key: `job:${job.id}`, time: began ? String(Math.floor(began)) : '', kind: job.operation === 'rebuild' ? 'other' : 'ai', title, message: job.message, status: job.status, log: job.log_path };
   });
   // Array.prototype.sort is stable: equal times keep the order of `events` then `runs`.
@@ -83,5 +80,5 @@ export const matches = (entry: Entry, filter: ActivityFilter): boolean => filter
 /** The empty page: the first words when there is nothing at all, the second when the filter hides everything. */
 export const emptyWords = (filter: ActivityFilter): { title: string; description: string } =>
   filter === 'all'
-    ? { title: 'Nothing yet', description: 'Sync runs and AI runs show up here.' }
+    ? { title: 'Nothing yet', description: 'A check, a sync or an AI run is listed here once it has run.' }
     : { title: 'Nothing here', description: 'No entry matches this filter.' };

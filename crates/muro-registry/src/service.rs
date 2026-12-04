@@ -113,7 +113,7 @@ pub fn request_with_progress(
                 let _ = write(&data_dir.join("receipts.json"), &before);
                 return Err(error);
             }
-            log(data_dir, action, "complete", "Installed copy taken over")?;
+            log(data_dir, action, "complete", "Muro now manages the copy that was already installed.")?;
             snapshot(data_dir, &registry, &receipts, false)
         }
         "save_plugin" | "select_plugin_target" | "remove_plugin" | "save_target" | "remove_target" | "settings" | "set_removal_policy"
@@ -311,7 +311,7 @@ pub fn request_with_progress(
                 let to = registry["revision"].as_u64().context("revision")?;
                 sync_status::carry_revision(data_dir, from, to)?;
             }
-            log(data_dir, action, "complete", "Registry configuration saved")?;
+            log(data_dir, action, "complete", "The change is saved.")?;
             snapshot(data_dir, &registry, &receipts, false)
         }
         "plan" => check_plan(
@@ -374,7 +374,7 @@ pub fn request_with_progress(
                     data_dir,
                     "check",
                     "complete",
-                    "Sources resolved and plan calculated",
+                    "Every source answered. Your list was compared with what is installed.",
                 )?;
             } else {
                 // The names a person reads, as Activity shows them; an id only for a plugin gone from the list.
@@ -393,7 +393,7 @@ pub fn request_with_progress(
                     "check",
                     "failed",
                     &format!(
-                        "Plan calculated; sources not resolved: {}",
+                        "No answer from the source of {}. The rest of your list was compared with what is installed.",
                         failed.join(", ")
                     ),
                 )?;
@@ -429,7 +429,7 @@ pub fn request_with_progress(
                 data_dir,
                 "resolve",
                 "complete",
-                "Source resolved and native distributions inspected",
+                "The source answered and its build for each harness was read.",
             )?;
             snapshot(data_dir, &registry, &receipts, false)
         }
@@ -483,7 +483,7 @@ pub fn request_with_progress(
                 data_dir,
                 action,
                 "complete",
-                "Adapter distributions recorded",
+                "The adapted build is saved with the plugin.",
             )?;
             snapshot(data_dir, &registry, &receipts, false)
         }
@@ -551,7 +551,7 @@ pub fn save_project_install(
     validate_plugin(&plugin, &registry)?;
     upsert(&mut registry["plugins"], plugin.clone())?;
     save_registry(data, &mut registry)?;
-    log(data, "save_plugin", "complete", "Project variants and installation targets saved")?;
+    log(data, "save_plugin", "complete", "The project's builds and the harnesses it installs on are saved.")?;
     Ok(plugin)
 }
 
@@ -2604,7 +2604,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
     let all_left_out: Vec<_> = left_out.iter().chain(&deferred).cloned().collect();
     write(&journal, &json!({"plan_id":pid,"status":status,"completed":done,"left_out":all_left_out}))?;
 
-    let mut message = format!("{} operations verified", done.len());
+    let mut message = format!("{} {} applied and checked", done.len(), if done.len() == 1 { "change" } else { "changes" });
     if !deferred.is_empty() || !left_out.is_empty() {
         let reasons = left_out.iter().chain(&deferred).filter_map(Value::as_str).collect::<Vec<_>>().join(". ");
         message.push_str(&format!(". Left out: {reasons}"));
@@ -2625,7 +2625,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             persist_plan(root, reg, &remaining, (None, None, None), None)
         })();
         if let Err(error) = publish {
-            log(root, "plan", "failed", &format!("Refresh after sync: {error:#}"))?;
+            log(root, "plan", "failed", &format!("The harnesses could not be read again after the sync: {error:#}"))?;
         }
     }
     if done.is_empty() && !allow_blocked {
@@ -2696,7 +2696,7 @@ fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<
                 root,
                 "maintenance",
                 "complete",
-                "Unused artifacts removed; existing plans must be recalculated",
+                "Unused builds removed. Check again before the next sync.",
             )?;
             Ok(
                 json!({"message":format!("Removed {} unused artifacts",removed.len()),"details":removed}),

@@ -1,10 +1,11 @@
 // The review sheet: what a plan would change, harness by harness, each operation with its reason, and what is not ready yet. A port of the Imago window's
-// `reviewSheet` (sheets.ts of commit 5e33a82) on Sigrid's dialog. It shows the sheet useSync holds (`review`: the whole plan, the plan of one harness, or a
+// `reviewSheet` (sheets.ts of commit 5e33a82) on Sigrid's dialog, as a side panel (`drawer`): its title and its buttons stay in place while a long list scrolls
+// between them, at any height of the window, and the table stays in view beside it. It shows the sheet useSync holds (`review`: the whole plan, the plan of one harness, or a
 // reinstall someone else planned) and asks useSync to apply it; it sends nothing itself.
 // - With blockers, Apply still applies what is ready (`allow_blocked`): each item left out says so, and the notice afterwards counts them.
 // - Removals are applied only through the main button, which names them (model.ts `removalLabel`: "Apply and uninstall 6 plugins", "Apply and clear 25 records
 //   without files", "Apply, uninstall 6 and clear 25 without files") and sends their number; "Apply without uninstalling" leaves them out. A plan of removals only
-//   has no such button. With removals the focus starts on Cancel; without, on Apply.
+//   has no such button. With removals the focus starts on Cancel; without, on Apply. The button that uninstalls is the destructive one, never the accent.
 // - While changes apply, the sheet can be dismissed. Sync tracks the operation and reports its
 //   result even if the user has left the page.
 import * as React from 'react';
@@ -68,7 +69,7 @@ export function ReviewSheet() {
 
   const skipping = running && choice === 'skip';
   const footer = (
-    // Three buttons whose words count what they do: they wrap where the dialog has no room for them on one line.
+    // Three buttons whose words count what they do: they wrap where the panel has no room for them on one line.
     <Cluster justify="end">
       <Button variant="outline" onClick={() => sync.closeReview()}>{running ? 'Continue in background' : ops.length ? 'Cancel' : 'Close'}</Button>
       {gone.total > 0 && ops.length > gone.total ? (
@@ -78,7 +79,7 @@ export function ReviewSheet() {
       ) : null}
       {ops.length ? (
         <Button
-          variant="default"
+          variant={gone.uninstall > 0 ? 'destructive' : 'default'}
           autoFocus={gone.total === 0}
           data-autofocus={gone.total === 0 ? '' : undefined}
           loading={running && !skipping}
@@ -94,6 +95,7 @@ export function ReviewSheet() {
 
   return (
     <Dialog
+      drawer
       open={sync.review !== null}
       onOpenChange={open => { if (!open) sync.closeReview(); }}
       title={plugin ? (scope ? `Review ${plugin} on ${scope}` : `Reinstall ${plugin}`) : scope ? `Sync ${scope}` : 'Review changes'}

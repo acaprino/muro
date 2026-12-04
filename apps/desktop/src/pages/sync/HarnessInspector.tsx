@@ -29,6 +29,14 @@ export type HarnessProblems = Partial<Record<'name' | 'root' | 'executable', str
 /** The fields that can be wrong, in the order of the form: the first wrong one takes the focus. */
 const ORDER = ['name', 'root', 'executable'] as const;
 const KINDS = Object.entries(harnessNames).map(([value, label]) => ({ value, label }));
+/** Where the configuration folder of a harness is, for the harnesses whose folder is not the obvious one: said for the harness chosen, never as a list of the others. */
+const ROOT_HELP: Readonly<Record<string, string>> = {
+  opencode: 'The folder of opencode.json.',
+  pi: 'The folder of settings.json.',
+  antigravity: 'The .gemini\\config folder of your user folder.',
+  'antigravity-ide': 'The .gemini\\config folder of your user folder.',
+};
+const rootHelp = (harness: string): string => `Where the harness keeps its settings.${Object.hasOwn(ROOT_HELP, harness) ? ` ${ROOT_HELP[harness]}` : ''}`;
 
 /** What is wrong with a harness the form describes, in the old window's words, in the order of the form. */
 export function harnessProblems(values: HarnessValues): HarnessProblems {
@@ -65,7 +73,7 @@ export function HarnessFields({ values, problems, refs, onChange }: { values: Ha
       <FormField label="Harness">
         <Select options={KINDS} value={values.harness} onValueChange={harness => onChange({ harness })} />
       </FormField>
-      <FormField label="Configuration folder" required help="Where the harness keeps its settings. OpenCode: the folder of opencode.json. Pi: the folder of settings.json. Antigravity: the .gemini\config folder of your user folder." error={problems.root}>
+      <FormField label="Configuration folder" required help={rootHelp(values.harness)} error={problems.root}>
         <Input ref={refs.root} name="root" mono autoComplete="off" spellCheck={false} value={values.root} onChange={e => onChange({ root: e.currentTarget.value })} />
       </FormField>
       <FormField label="Executable" required error={problems.executable}>
@@ -85,6 +93,9 @@ const dirtyOf = (edits: Partial<Form>, target: Target | undefined): boolean => {
   const base = formOf(target);
   return (Object.keys(edits) as (keyof Form)[]).some(key => !same(edits[key], base[key]));
 };
+
+/** Why Save is off in a form that holds what is saved already. */
+export const NOTHING_CHANGED = 'Nothing has changed yet';
 
 type Confirm = 'discard' | 'stop' | null;
 /** One opening of the inspector on one harness. `edits` are the fields the person changed; `declined` is the harness they asked to move to while the form had changes and chose to stay on this one. */
@@ -119,7 +130,7 @@ function InstalledHere({ snapshot, target, adding, error, note, noteRef, onAdd }
     <Column as="section" aria-labelledby={`${target.id}-installed`}>
       <Heading size="small" id={`${target.id}-installed`}>Installed here</Heading>
       {inventory && !inventory.complete && inventory.error ? <RefusalLine>{inventory.error}</RefusalLine> : null}
-      {inventory?.warnings?.length ? <Note tone="warning" announce={false} title={<Text>Read from the harness's own files</Text>} items={inventory.warnings} /> : null}
+      {inventory?.warnings?.length ? <Note tone="warning" announce={false} title={<Text>Read from the harness’s own files</Text>} items={inventory.warnings} /> : null}
       {plugins.length ? (
         <Column as="ul" gap="xs">
           {plugins.map(p => {
@@ -297,7 +308,7 @@ export function HarnessInspector({ targetId, open, onOpenChange }: HarnessInspec
             <Button variant="outline" disabled={saving} onClick={() => patch({ confirm: 'stop', stopError: null })}>Stop managing</Button>
             <Cluster wrap={false}>
               <Button variant="outline" onClick={requestClose}>Cancel</Button>
-              <Button variant="secondary" type="submit" form={formId} loading={saving} loadingText="Saving…" disabled={!dirty}>Save</Button>
+              <Button variant="secondary" type="submit" form={formId} loading={saving} loadingText="Saving…" disabled={!dirty} disabledReason={dirty ? undefined : NOTHING_CHANGED}>Save</Button>
             </Cluster>
           </Split></Cell>
         ) : undefined}
@@ -312,7 +323,7 @@ export function HarnessInspector({ targetId, open, onOpenChange }: HarnessInspec
             ) : null}
             <HarnessFields values={form} problems={shown} refs={refs} onChange={values => edit(values)} />
             <CheckRow id={`${formId}-enabled`} label="Keep this harness in sync" help="Switch off to pause: Muro leaves it alone." checked={form.enabled} onChange={enabled => edit({ enabled })} />
-            <CheckRow id={`${formId}-exclusive`} label="Uninstall plugins that are not in my list" help="Muro asks before it uninstalls (unless immediate removal is enabled in Settings → Realtime sync). Only on this harness." checked={form.exclusive} onChange={exclusive => edit({ exclusive })} />
+            <CheckRow id={`${formId}-exclusive`} label="Uninstall plugins that are not in my list" help="Muro asks first, unless the continuous scan is set to uninstall at once (Settings, under Sync). Only on this harness." checked={form.exclusive} onChange={exclusive => edit({ exclusive })} />
             <McpServer target={target} dirty={dirty} />
             <InstalledHere snapshot={snapshot} target={target} adding={adding} error={session.listError} note={session.listNote} noteRef={note} onAdd={installed => void addToList(installed)} />
             {session.saveError ? <NotSaved text={session.saveError} /> : null}

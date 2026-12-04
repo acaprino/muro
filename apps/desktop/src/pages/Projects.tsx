@@ -146,12 +146,15 @@ function ProjectList({ list, error, loadList, showOpened }: {
     } finally { setRemoving(false); }
   }
 
-  // The one solid button of the list is New project; opening a file is the other way in, so it is an outline.
+  // The one solid button of the page is New project; opening a file is the other way in, so it is an outline. With no project yet New project is the step of the empty
+  // state, and the head keeps only the other way in: each button once on the page.
+  const empty = list !== null && !list.length;
+  const newProject = <Button ref={newButton} disabled={busy !== null} disabledReason={busy ?? undefined} onClick={() => setMaking(true)}><Icon name="plus" />New project…</Button>;
   const openButton = noPicker ? null : <Button variant="outline" loading={opening} loadingText="Opening the project file…" onClick={() => void openFile()}>Open project file…</Button>;
   let body: React.ReactNode;
   if (list === null && error) body = <Empty title="Projects could not be read" description={error} action={<Button variant="outline" onClick={() => void loadList()}>Try again</Button>} />;
   else if (list === null) body = <Text as="p" variant="muted" role="status">Reading the projects…</Text>;
-  else if (!list.length) body = <Empty title="No project yet" description="Make one from the plugins and skills you want in it, or open a project file to add it here." action={openButton} />;
+  else if (!list.length) body = <Empty title="No project yet" description="Make one from the plugins and skills you want in it, or open a project file to add it here." action={newProject} />;
   else body = (
     <Table aria-label="Projects">
       <TableHeader>
@@ -187,8 +190,8 @@ function ProjectList({ list, error, loadList, showOpened }: {
           <Text as="p" variant="muted">A project turns plugins and skills into one plugin, harmonized by the AI, for every harness.</Text>
         </Column>
         <Cluster>
-          {list && !list.length ? null : openButton}
-          <Button ref={newButton} disabled={busy !== null} disabledReason={busy ?? undefined} onClick={() => setMaking(true)}><Icon name="plus" />New project…</Button>
+          {openButton}
+          {empty ? null : newProject}
         </Cluster>
       </Split>
       <JobCard projectId={null} />

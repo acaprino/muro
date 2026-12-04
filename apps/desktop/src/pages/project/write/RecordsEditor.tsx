@@ -98,6 +98,7 @@ function RecordDialog({ id, info, records, target, open, onClose }: Props & { op
 
   return (
     <Dialog
+      drawer
       open={open}
       onOpenChange={next => { if (!next && !edit.sending) onClose(); }}
       title={adding ? 'Add a record' : `Edit the record of ${record?.date ?? 'the project'}`}

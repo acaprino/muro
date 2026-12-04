@@ -17,7 +17,7 @@ Master UX documentation aligned with the shipped Muro Desktop implementation (`P
 | Sync Completed | Post-apply feedback & link to Activity log | [sync-done.html](wireframes/sync-done.html) | UC-001 |
 | Plugin Detail Drawer | Plugin targets, source policy, custom instructions, and AI adaptation | [plugin-detail.html](wireframes/plugin-detail.html) | UC-001, UC-002 |
 | Harness Inspector (Always-Overlay) | Non-modal right `Sheet` (`OverlayInspector`) floating over Sync without shifting layout: status, per-harness sync, config fields, MCP server, installed list, stop managing | [harness-inspector.html](wireframes/harness-inspector.html) | UC-004 |
-| Sync — Installed, not in your list | Inline section on Sync with responsive 3-way radio (`Leave alone`, `Uninstall, asking first`, `Remove immediately in realtime`) synchronized with Settings, plus `Add to my list` | [sync-unlisted.html](wireframes/sync-unlisted.html) | UC-004 |
+| Sync — Installed, not in your list | Inline section on Sync with responsive 3-way radio (`Leave alone`, `Uninstall, asking first`, `Uninstall at once, without asking`) synchronized with Settings, plus `Add to my list` | [sync-unlisted.html](wireframes/sync-unlisted.html) | UC-004 |
 | Projects List | `.mp` project list showing plugin version, `· Muro <builtWith>`, monospace path, `Exporter update` badge, direct row `Rebuild (no AI)` CTA, and `More` menu | [projects.html](wireframes/projects.html) | UC-002, UC-005 |
 | Project Workspace | Header with `· Muro <builtWith>`, proactive exporter upgrade banner, left panel (`Inputs`, `Examples`, `Records`, `Runs`), always-visible `PromptSimulatorBar` above `<GraphCanvas>`, always-overlay `ProjectInspector`, and 5-button action bar (`Rebuild (no AI)…` promoted out of `More`) | [project-workspace.html](wireframes/project-workspace.html) | UC-002, UC-003, UC-005 |
 | Rebuild (No AI) Dialog | Shared `RebuildDialog` confirmation used by both Projects list and Workspace: shows current vs installed Muro version, missing harnesses added, patch bump, zero AI/cost | [project-rebuild.html](wireframes/project-rebuild.html) | UC-002 |
@@ -25,7 +25,7 @@ Master UX documentation aligned with the shipped Muro Desktop implementation (`P
 | Update Project Inputs | Upstream pin checks and free-pin vs Claude Code AI update dialog | [project-inputs-update.html](wireframes/project-inputs-update.html) | UC-003 |
 | Export to Folder | Pick harness & destination folder (`extract_project`) | [project-export.html](wireframes/project-export.html) | UC-002, UC-005 |
 | Activity Log | Unified Sync (including continuous `Automatic sync` / `Background check`) and Project/AI run history | [activity.html](wireframes/activity.html) | UC-001, UC-003, UC-005 |
-| Settings | **Realtime sync** (`Continuous scan` + quiet card 3-toggle sublist incl. `Remove unlisted plugins immediately`), **AI** (dynamic `Coding agent` from configured harnesses + sync-only secondary group, agent models, budget/API), **Appearance** (theme & Windows glass) | [settings.html](wireframes/settings.html) | UC-001, UC-003, UC-004, UC-005 |
+| Settings | **Sync** (`Continuous scan` + quiet card 3-toggle sublist incl. `Uninstall plugins outside your list`), **AI** (dynamic `Coding agent` from configured harnesses + sync-only secondary group, agent models, budget/API), **Appearance** (theme & Windows glass) | [settings.html](wireframes/settings.html) | UC-001, UC-003, UC-004, UC-005 |
 
 ## Use Case Diagrams
 
@@ -63,11 +63,11 @@ Master UX documentation aligned with the shipped Muro Desktop implementation (`P
 | `sync.html` | Unlisted section link (`Installed, not in your list (2)`) | `sync-unlisted.html` |
 | `sync.html` | Plugin row title (`dreamdiver` + `.mp` badge) | `plugin-detail.html` |
 | `sync.html` | Not-built cell remediation (`Open in Projects → Rebuild (no AI)`) | `project-rebuild.html` |
-| `sync-unlisted.html` | 3-way radio (`Remove immediately in realtime`) / Settings link | `settings.html` / `sync.html` |
+| `sync-unlisted.html` | 3-way radio (`Uninstall at once, without asking`) / Settings link | `settings.html` / `sync.html` |
 | `harness-inspector.html` | `[Sync 2 changes]` / `[Close]` | `sync-review.html` / `sync.html` |
 | `projects.html` | Row `[Rebuild (no AI)]` / Project name | `project-rebuild.html` / `project-workspace.html` |
 | `project-workspace.html` | Banner or Action Bar `[Rebuild (no AI)… ]` | `project-rebuild.html` |
-| `project-workspace.html` | `PromptSimulatorBar` (`Test activation`) | Lights graph & opens `ProjectInspector` overlay |
+| `project-workspace.html` | `PromptSimulatorBar` (`Try a request`, `Simulate · up to $…`) | Lights graph & opens `ProjectInspector` overlay |
 | `project-workspace.html` | `[Install via Sync…]` / `More → Export to folder…` | `sync.html` / `project-export.html` |
 | `project-rebuild.html` | `[Rebuild (no AI)]` confirm | `project-rebuild-done.html` |
 | `settings.html` | `Continuous scan` + 3 auto-apply toggles / `Coding agent` | Synchronized with `sync.html` & `sync-unlisted.html` |

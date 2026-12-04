@@ -48,17 +48,17 @@ const SCREENS = [
   ['project-details', 'projects', async page => { await project(page); await button(page, 'Edit details…').click(); await page.locator('[data-slot="dialog-content"], [data-slot="sheet-content"][data-side="right"]').waitFor(); }],
   ['project-add-input', 'projects', addInput],
   ['project-harmonize', 'projects', async page => { await project(page); await button(page, 'Harmonize again…').click(); await page.locator('[data-slot="dialog-content"], [data-slot="sheet-content"][data-side="right"]').waitFor(); }],
-  ['project-release', 'projects', async page => { await project(page); await button(page, 'More').click(); await page.getByRole('menuitem', { name: 'Release…', exact: true }).click(); await page.locator('[data-slot="dialog-content"]').waitFor(); }],
+  ['project-release', 'projects', async page => { await project(page); await button(page, 'More').click(); await page.getByRole('menuitem', { name: 'Release…', exact: true }).click(); await page.locator('[data-slot="sheet-content"][data-side="right"]').waitFor(); }],
   ['project-rebuild', 'projects', async page => { await project(page); await button(page, 'More').click(); await page.getByRole('menuitem', { name: 'Rebuild (no AI)…', exact: true }).click(); await page.locator('[data-slot="confirm-dialog-action"]').waitFor(); }],
   ['project-move-pin', 'projects', async page => { await project(page); await panel(page, 'Inputs'); await button(page, 'Move pin of taste-skill').click(); await page.getByText('v9.9.9 available', { exact: true }).waitFor(); }],
-  ['project-extract', 'projects', async page => { await project(page); await button(page, 'More').click(); await page.getByRole('menuitem', { name: 'Export to folder…', exact: true }).click(); await page.locator('[data-slot="dialog-content"]').waitFor(); }],
+  ['project-extract', 'projects', async page => { await project(page); await button(page, 'More').click(); await page.getByRole('menuitem', { name: 'Export to folder…', exact: true }).click(); await page.locator('[data-slot="sheet-content"][data-side="right"]').waitFor(); }],
   ['project-running', 'projects', async page => {
     await addInput(page);
     const form = page.locator('[data-slot="dialog-content"], [data-slot="sheet-content"][data-side="right"]');
     await form.getByRole('textbox', { name: 'Input', exact: true }).fill('https://github.com/example/x');
     await form.getByRole('textbox', { name: 'Your request', exact: true }).fill('Take its layout rules.');
     await form.getByRole('textbox', { name: 'Maximum budget (USD)', exact: true }).fill('2.5');
-    await button(form, 'Add input').click();
+    await button(form, 'Add input · up to $2.5').click();
     await page.getByRole('region', { name: 'AI run', exact: true }).waitFor();
   }],
   ['project-new', 'projects', async page => { await projects(page); await button(page, 'New project…').click(); await page.locator('[data-slot="sheet-content"][data-side="right"]').waitFor(); }],
