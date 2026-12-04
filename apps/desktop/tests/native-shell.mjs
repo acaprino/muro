@@ -151,8 +151,14 @@ async function launch(args = [], { dataDir = data } = {}) {
       return (await fetch(`${at}/json/version`)).ok && at;
     });
     const browser = await chromium.connectOverCDP(endpoint);
-    const page = await until('page', () => browser.contexts().flatMap(c => c.pages()).find(p => !p.url().startsWith('devtools:')));
-    await page.waitForFunction(() => window.__TAURI_INTERNALS__?.invoke);
+    // The page that has the shell's bridge, asked again of every page there is at each turn. A wait inside the first page found
+    // (page.waitForFunction) once ended the release build after 30 s with nothing said: it goes by the page's frames, which a window
+    // still hidden need not draw, and it stays with a page the engine may have made anew while it started.
+    const pages = () => browser.contexts().flatMap(c => c.pages()).filter(p => !p.url().startsWith('devtools:'));
+    const page = await until('the shell in the page', async () => {
+      for (const p of pages()) if (await p.evaluate(() => typeof window.__TAURI_INTERNALS__?.invoke === 'function').catch(() => false)) return p;
+      throw Error(`no page has it yet (${pages().map(p => p.url()).join(', ') || 'no page'})`);
+    });
     // Straight to the shell's command: the registry answers one writer at a time, and waiting for it is the shell's own doing.
     const call = (action, payload = {}) => page.evaluate(([a, p]) => window.__TAURI_INTERNALS__.invoke('request', { action: a, payload: p }), [action, payload]);
     const save = async (action, key, value) => call(action, { revision: (await call('registry')).revision, [key]: value });
