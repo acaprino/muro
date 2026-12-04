@@ -66,6 +66,7 @@ def test_policy_only_release_has_no_fabricated_capability(policy_project, tmp_pa
     assert guide.payload["examples"][0]["status"] == "no_match"
     assert guide.payload["examples"][0]["path"] == []
     assert POLICY in text
+    assert not (release / "adapters" / "vscode-copilot" / "mcp.json").exists()
     for host in HOSTS:
         adapter = release / "adapters" / host
         skill = adapter / "skills" / "policy-guide"
