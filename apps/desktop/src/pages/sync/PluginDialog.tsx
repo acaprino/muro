@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Button, Card, Cell, Checkbox, Cluster, Column, Icon, Input, RadioGroup, RadioGroupItem, Select, Text } from '@acaprino/sigrid/primitives';
+import { Button, Cell, Checkbox, Cluster, Column, Icon, Input, RadioGroup, RadioGroupItem, Select, Text } from '@acaprino/sigrid/primitives';
 import { Dialog, Disclosure, FormField, Note } from '@acaprino/sigrid/components';
 import type { Distribution, Plan, Plugin, ResolvedProject, Snapshot, Target, Transport } from '../../types.ts';
 import { engineOf, harnessNames, modelLine, versionOf } from '../../model.ts';
@@ -271,7 +271,7 @@ export function PluginFields({ ids, form, onChange, problems, targets, saved, so
           <Text variant="strong" id={fieldId(ids, 'builds')}>Prepared builds</Text>
           <Text as="p" variant="muted">Leave empty: Check for updates or Adapt with AI fills this in. Add one by hand only for a build you made yourself.</Text>
           {form.builds.map((row, i) => (
-            <Card key={row.key} variant="quiet" pad="md" role="group" aria-label={`Build ${i + 1}`}>
+            <Column key={row.key} pad="md" gap="md" role="group" aria-label={`Build ${i + 1}`}>
               <FormField id={fieldId(ids, `build-${row.key}-harness`)} label="Harness">
                 <Select options={optionsFor(row.harness)} value={row.harness} onValueChange={harness => editBuild(row.key, { harness })} />
               </FormField>
@@ -282,7 +282,7 @@ export function PluginFields({ ids, form, onChange, problems, targets, saved, so
                 <Input name="distribution_version" autoComplete="off" spellCheck={false} value={row.version} onChange={e => editBuild(row.key, { version: e.currentTarget.value })} />
               </FormField>
               <Cell align="start"><Button variant="outline" size="sm" aria-label={`Remove build ${i + 1}`} onClick={() => removeBuild(row.key)}><Icon name="delete" />Remove build</Button></Cell>
-            </Card>
+            </Column>
           ))}
           {problems.builds ? <RefusalLine>{problems.builds}</RefusalLine> : null}
           <Cell align="start"><Button ref={add} variant="outline" size="sm" onClick={addBuild}><Icon name="plus" />Add build</Button></Cell>

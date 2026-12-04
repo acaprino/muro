@@ -80,7 +80,7 @@ export function PromptSimulatorBar({ data }: { data: ProjectData }) {
   const outcome = sim.example === null ? sim.result : null;
   const hasLit = sim.example !== null || (outcome?.kind === 'decision' && outcome.steps.length > 0);
   return (
-    <Card variant="quiet" pad="sm">
+    <Column pad="sm">
       <Column gap="xs">
         <Cluster gap="sm">
           <Cell grow>
@@ -118,7 +118,7 @@ export function PromptSimulatorBar({ data }: { data: ProjectData }) {
           <Text variant="note" tone="danger" role="status">Invalid AI answer: {outcome.errors[0] ?? 'check Settings → AI.'}</Text>
         ) : null}
       </Column>
-    </Card>
+    </Column>
   );
 }
 

@@ -262,7 +262,7 @@ fn changed_artifact_blocks_removal() {
     fs::write(a.join("index.js"), "changed").unwrap();
     let error = request(&r, "apply", json!({"plan_id":plan["id"],"confirm_removals":1}))
         .unwrap_err();
-    assert_eq!(error.to_string(), "Artifact changed since plan; prepare again");
+    assert_eq!(error.to_string(), "Test: Artifact changed since plan; prepare again");
     assert!(
         fs::read_to_string(p.join("opencode.json"))
             .unwrap()

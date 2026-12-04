@@ -372,6 +372,8 @@ fn made() -> Made {
         if let Some(project) = project {
             plugin["project"] = json!(project);
             plugin["distributions"][0]["project_digest"] = json!(digest);
+            plugin["distributions"][0]["project_artifact_digest"] =
+                json!(muro_registry::artifact_digest(&build).unwrap());
         }
         // `origin: muro` is checked against the upstream revision at plan time: record the same one
         plugin["upstream_revision"] = json!("r");

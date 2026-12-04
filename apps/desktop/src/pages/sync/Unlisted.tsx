@@ -142,7 +142,7 @@ export function Unlisted() {
               : removal === 'held' ? <Badge variant="outline" title={`A harness with something not ready gets no removal: ${target.name} keeps it until the plan is clear`}>Kept until the harness is ready</Badge>
               : <Text variant="note">Uninstalled after a check, when you confirm</Text>;
             return (
-              <Card key={key} as="li" variant="quiet" pad="sm" gap="xs">
+              <Column key={key} as="li" pad="sm" gap="xs">
                 <Split gap="sm">
                   <Text variant="strong" truncate>{plugin.name}</Text>
                   {listable(plugin)
@@ -151,7 +151,7 @@ export function Unlisted() {
                 </Split>
                 <Text variant="note" pre>{lineOf(plugin, target)}{listable(plugin) ? '' : ` ${NO_FOLDER}`}</Text>
                 <Cluster>{fate}</Cluster>
-              </Card>
+              </Column>
             );
           })}
         </Grid>
