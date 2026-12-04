@@ -168,7 +168,8 @@ function HarnessWarnings({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
-/** Non-blocking activation warnings from the latest full plan (co-authoritative skill overlaps and harness skill-surface budget). */
+/** The activation warnings of the latest full plan (two plugins that answer for one skill, a harness with more skills than a host chooses well from). Each says what it
+ * found and what lowers it, in the service's words, so the note adds no text of its own; they hold nothing back, which the note's tone already says. */
 function PlanWarnings({ snapshot }: { snapshot: Snapshot }) {
   const sync = useSync();
   const rev = snapshot.registry.revision;
@@ -185,9 +186,7 @@ function PlanWarnings({ snapshot }: { snapshot: Snapshot }) {
       announce={false}
       title={<Text>{plural(warnings.length, 'activation warning')}</Text>}
       items={warnings.map(message => <Text pre>{message}</Text>)}
-    >
-      <Text>Sync is not blocked. Review overlaps or exposed skill counts to keep automatic activation reliable.</Text>
-    </Note>
+    />
   );
 }
 

@@ -1420,6 +1420,38 @@ fn text(value: &Value) -> String {
 /// Grounded in empirical skill dilution findings (6 -> 25 skills drops compliance by 11.7 pp).
 const SKILL_SURFACE_WARNING_THRESHOLD: usize = 15;
 
+/// What one harness exposes above the budget: its name, the count and who brings it.
+struct SurfaceLine {
+    target_name: String,
+    total: usize,
+    breakdown: String,
+}
+
+/// The surface warnings in words, one for the harnesses that expose the same skills of the same plugins
+/// (a list synced to three harnesses is one fact, not three), in the order the harnesses were read:
+/// the count, who brings it, what it costs and what lowers it.
+fn surface_messages(lines: &[SurfaceLine]) -> Vec<String> {
+    let mut groups: Vec<(usize, &str, Vec<&str>)> = vec![];
+    for line in lines {
+        match groups.iter_mut().find(|(total, breakdown, _)| *total == line.total && *breakdown == line.breakdown) {
+            Some((_, _, names)) => names.push(line.target_name.as_str()),
+            None => groups.push((line.total, line.breakdown.as_str(), vec![line.target_name.as_str()])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(total, breakdown, names)| {
+            let who = match names.split_last() {
+                Some((last, rest)) if !rest.is_empty() => format!("{} and {last} each expose", rest.join(", ")),
+                _ => format!("{} exposes", names.concat()),
+            };
+            format!(
+                "{who} {total} skills: {breakdown}. Above {SKILL_SURFACE_WARNING_THRESHOLD} a host picks the right skill less often. Sync fewer plugins to a harness, or harmonize a package into fewer, wider entries."
+            )
+        })
+        .collect()
+}
+
 fn is_regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
 }
@@ -1522,7 +1554,7 @@ fn record_target_surface(
     installed: &[Value],
     desired_native: &[Value],
     removed_native: &BTreeSet<&str>,
-    warnings: &mut Vec<String>,
+    surface_lines: &mut Vec<SurfaceLine>,
     surface_warnings: &mut Vec<Value>,
 ) {
     if selected_plugin.is_some_and(|sel| blocked_plugins.contains(sel) || !skills_by_plugin.contains_key(sel)) {
@@ -1576,9 +1608,7 @@ fn record_target_surface(
         .iter()
         .map(|(pid, name, count)| json!({"plugin_id": pid, "name": name, "skills": count}))
         .collect();
-    warnings.push(format!(
-        "{target_name}: {total} exposed skills exceed recommended budget of {SKILL_SURFACE_WARNING_THRESHOLD} ({breakdown}); high skill count degrades automatic activation"
-    ));
+    surface_lines.push(SurfaceLine { target_name, total, breakdown });
     let mut entry = json!({
         "target_id": tid,
         "exposed_skills": total,
@@ -1685,6 +1715,7 @@ fn plan(
     let mut warnings: Vec<String> = vec![];
     let mut overlaps: Vec<Value> = vec![];
     let mut surface_warnings: Vec<Value> = vec![];
+    let mut surface_lines: Vec<SurfaceLine> = vec![];
     for target in targets {
         let tid = str_field(target, "id")?;
         let h = str_field(target, "harness")?;
@@ -1815,7 +1846,7 @@ fn plan(
         if selected_plugin.is_some() {
             let empty_removed = BTreeSet::new();
             record_target_overlaps(target, tid, h, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &empty_removed, &mut warnings, &mut overlaps);
-            record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &empty_removed, &mut warnings, &mut surface_warnings);
+            record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &empty_removed, &mut surface_lines, &mut surface_warnings);
             continue;
         } // Installing one plugin never cleans up the harness.
         // The list is the truth (the owner, 2026-11-25): a marketplace the harness cannot load keeps
@@ -1879,8 +1910,9 @@ fn plan(
             })
             .collect();
         record_target_overlaps(target, tid, h, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut warnings, &mut overlaps);
-        record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut warnings, &mut surface_warnings);
+        record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut surface_lines, &mut surface_warnings);
     }
+    warnings.extend(surface_messages(&surface_lines));
     ops.sort_by_key(uninstalls);
     ensure!(instructions::bindings(root, reg)? == instruction_bindings,
             "custom-instructions changed while preparing the plan; calculate a new plan");
@@ -2642,6 +2674,31 @@ fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn harnesses_that_expose_the_same_skills_share_one_surface_warning() {
+        let line = |target: &str, total, breakdown: &str| SurfaceLine { target_name: target.to_owned(), total, breakdown: breakdown.to_owned() };
+        let tail = "Above 15 a host picks the right skill less often. Sync fewer plugins to a harness, or harmonize a package into fewer, wider entries.";
+        assert_eq!(surface_messages(&[]), Vec::<String>::new());
+        assert_eq!(
+            surface_messages(&[line("Claude Code", 16, "Suite A (8), Suite B (8)")]),
+            vec![format!("Claude Code exposes 16 skills: Suite A (8), Suite B (8). {tail}")]
+        );
+        // The same list on three harnesses is said once; a harness with another count keeps its own line, in the order they were read.
+        assert_eq!(
+            surface_messages(&[
+                line("Claude Code", 16, "Suite A (8), Suite B (8)"),
+                line("Pi", 20, "Suite A (8), Suite B (8), unmanaged (4)"),
+                line("Codex CLI", 16, "Suite A (8), Suite B (8)"),
+                line("Antigravity CLI", 16, "Suite A (8), Suite B (8)"),
+            ]),
+            vec![
+                format!("Claude Code, Codex CLI and Antigravity CLI each expose 16 skills: Suite A (8), Suite B (8). {tail}"),
+                format!("Pi exposes 20 skills: Suite A (8), Suite B (8), unmanaged (4). {tail}"),
+            ]
+        );
+        // The same count from other plugins is another fact.
+        assert_eq!(surface_messages(&[line("Claude Code", 16, "Suite A (16)"), line("Pi", 16, "Suite B (16)")]).len(), 2);
+    }
     #[test]
     fn startup_recognizes_an_interrupted_install_only_from_verified_installed_bytes() {
         let temporary = tempfile::tempdir().unwrap();

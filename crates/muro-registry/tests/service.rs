@@ -3013,8 +3013,7 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
     );
     let warn_text = over["warnings"].to_string();
     assert!(
-        warn_text.contains("16 exposed skills exceed recommended budget of 15")
-            && warn_text.contains("Suite A (8), Suite B (8)"),
+        warn_text.contains("Antigravity CLI exposes 16 skills: Suite A (8), Suite B (8). Above 15 a host picks the right skill less often."),
         "{warn_text}"
     );
 
