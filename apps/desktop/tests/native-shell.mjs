@@ -196,6 +196,7 @@ const backends = dir => {
 const results = [];
 // What section 8 starts and the finally ends: the processes that hold the registry, and the server that never answers.
 const holders = [];
+const stalledConnections = new Set();
 let stall;
 try {
   // 1. Started as a user starts it: the window is shown once the backend answers.
@@ -329,7 +330,19 @@ try {
   // 8. A registry that is held while the window asks. `muroctl request check` is another process that holds it for as long as the
   // source takes to answer; `sync_now` is the shell's own worker doing the same.
   let stallMs = 6000;
-  stall = createServer(socket => { socket.on('error', () => {}); setTimeout(() => socket.destroy(), stallMs); });
+  stall = createServer(socket => {
+    socket.on('error', () => {});
+    if (stallMs === null) {
+      stalledConnections.add(socket);
+      socket.once('close', () => stalledConnections.delete(socket));
+    } else {
+      setTimeout(() => socket.destroy(), stallMs);
+    }
+  });
+  const releaseStall = () => {
+    stallMs = 6000;
+    for (const socket of stalledConnections) socket.destroy();
+  };
   await new Promise(done => stall.listen(0, '127.0.0.1', done));
   const slowData = join(root, 'slow-data'), slowProfile = join(root, 'slow-profile');
   await mkdir(slowProfile);
@@ -337,14 +350,15 @@ try {
   await writeRegistry(slowData, 'save_target', () => ({ target: { id: 'slow-oc', harness: 'opencode', name: 'OpenCode slow test', root: slowProfile, executable: '', exclusive: false, enabled: true } }));
   await writeRegistry(slowData, 'save_plugin', () => ({ plugin: { id: 'slow', name: 'Slow source', source: `https://127.0.0.1:${stall.address().port}/slow/plugin.git`, policy: 'pinned', pinned_version: 'v1', targets: [], distributions: [] } }));
   const startHolder = () => { const holder = spawn(ctl, ['--data', slowData, 'request', 'check'], { stdio: 'ignore', windowsHide: true }); holders.push(holder); return holder; };
-  const registryBusy = () => /Registry is busy/.test(spawnSync(ctl, ['--data', slowData, 'request', 'snapshot'], { encoding: 'utf8' }).stderr);
+  const registryBusy = () => /Registry is busy/.test(spawnSync(ctl, ['--data', slowData, 'request', 'registry'], { encoding: 'utf8' }).stderr);
   // A check that meets another reader at its start is refused and ends, the probe's own included: it is given a second alone, and started again.
-  const holdRegistry = async () => {
+  const holdRegistry = async (controlled = false) => {
     let holder;
     await until('the registry is held', async () => {
       if (!holder || holder.exitCode !== null) { holder = startHolder(); await delay(1000); }
-      return registryBusy();
+      return holder.exitCode === null && (!controlled || stalledConnections.size > 0) && registryBusy();
     }, 30000);
+    return holder;
   };
   const slowAutomation = () => json(join(slowData, 'automation-status.json'));
 
@@ -369,48 +383,61 @@ try {
   assert.deepEqual([recorded.errors, recorded.pending, recorded.blockers], [1, 0, 0]);
   results.push('a check that could not resolve a source is recorded as failed, with its name, and counted in sync-status.json');
 
-  // 8c. A window opened while the registry is held, after that check: its first request waits for the lock, never reads
-  // "Registry not available", and the strip shows what was recorded (not "Not checked yet").
+  // 8c. The window opens on the last recorded check while another process still holds the registry.
   await slow.page.addInitScript(() => {
     window.__unavailable = false;
     new MutationObserver(() => { if (document.body?.innerText.includes('Registry not available')) window.__unavailable = true; }).observe(document, { subtree: true, childList: true, characterData: true });
   });
-  await holdRegistry();
-  const began = Date.now();
+  stallMs = null;
+  const externalCheck = await holdRegistry(true);
   await slow.page.reload();
   await sync();
-  await slow.page.getByText('1 source could not be checked').first().waitFor({ timeout: 60000 });
-  assert.ok(Date.now() - began >= 1000, `the first request did not wait (${Date.now() - began} ms)`);
+  await slow.page.getByText('1 source could not be checked').first().waitFor({ timeout: 15000 });
+  assert.ok(externalCheck.exitCode === null && stalledConnections.size > 0 && registryBusy(),
+    'the page opened after the external check released the registry');
   assert.equal(await slow.page.evaluate(() => window.__unavailable), false, 'the page said the registry is not available');
-  results.push('a request that meets a held registry waits for it; the window opens on the recorded check, with the source it could not resolve');
+  releaseStall();
+  assert.equal(await exited(externalCheck, 30000), true);
+  results.push('the window opens on the recorded check while another process holds the registry');
 
-  // 8d. A sync in progress is waited for by any request, however long it lasts (here longer than the 15 s a busy registry is
-  // tried again for), and its failure is recorded whole.
-  stallMs = 18000;
+  // 8d. Snapshot also answers during the shell's own sync. Requests that take the writer
+  // lock wait for Sync, even past the 15 seconds of the registry's busy retry.
+  stallMs = null;
   const before = Number((await slowAutomation()).time);
   const syncing = slow.call('sync_now', { apply: false });
   syncing.catch(() => {});
-  await delay(1500);
-  const asked = Date.now();
-  const snapshot = await slow.call('snapshot');
-  assert.ok(Date.now() - asked >= 10000, `a request did not wait for the sync (${Date.now() - asked} ms)`);
+  await until('the sync is holding the registry', () => stalledConnections.size > 0 && registryBusy());
+  let registryFinished = false;
+  const registryRequest = slow.call('registry').finally(() => { registryFinished = true; });
+  registryRequest.catch(() => {});
+  const snapshot = await Promise.race([
+    slow.call('snapshot'),
+    delay(10000).then(() => assert.fail('Snapshot did not answer during Sync')),
+  ]);
   assert.equal(snapshot.registry.plugins.length, 1);
+  assert.equal(registryFinished, false, 'the registry request finished before Snapshot');
+  await delay(16000);
+  assert.equal(registryFinished, false, 'the registry request finished while Sync held the writer lock');
+  assert.ok(stalledConnections.size > 0 && registryBusy(), 'Sync stopped holding the registry before the test released it');
+  releaseStall();
   const result = await syncing;
+  assert.equal((await registryRequest).plugins.length, 1);
   assert.equal(result.errors.length, 1);
   assert.ok(Number((await slowAutomation()).time) > before);
-  results.push('a request waits for the sync in progress, past the time a busy registry is tried again for');
+  results.push('Snapshot answers during Sync and a request that needs the writer lock waits for Sync to finish');
 
   // 8e. Close with "Keep running when the window is closed" off, in the middle of a sync: the window goes at once, the process
   // waits for the sync (and records it) and then ends. Before, a registry that was busy meant "stay".
-  stallMs = 6000;
+  stallMs = null;
   await slow.settings({ close_to_tray: false });
   const earlier = Number((await slowAutomation()).time);
   const midSync = slow.call('sync_now', { apply: false });
   midSync.catch(() => {});
-  await delay(1500);
+  await until('the closing sync is holding the registry', () => stalledConnections.size > 0 && registryBusy());
   windowOf(slow.app, 'close');
   assert.equal(windowOf(slow.app, 'look').visible, false, 'the window stayed');
   assert.equal(await exited(slow.app, 2500), false, 'it ended in the middle of the sync');
+  releaseStall();
   assert.equal(await exited(slow.app, 40000), true, 'it did not end after the sync');
   const ended = await slowAutomation();
   assert.ok(Number(ended.time) > earlier, 'the sync was cut off before it recorded itself');
@@ -424,6 +451,7 @@ try {
 } finally {
   for (const app of running) app.kill();
   for (const holder of holders) holder.kill();
+  for (const socket of stalledConnections) socket.destroy();
   stall?.close();
   spawnSync(reg, ['delete', runKey, '/v', valueName, '/f']);
   await delay(500);
