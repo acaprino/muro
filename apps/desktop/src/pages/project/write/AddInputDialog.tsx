@@ -20,6 +20,7 @@ export function AddInputDialog(props: ChangeDialogProps) {
   }
   return (
     <Dialog
+      drawer
       open={props.open}
       onOpenChange={form.onOpenChange}
       title={words.title}

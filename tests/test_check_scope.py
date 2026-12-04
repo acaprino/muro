@@ -105,7 +105,7 @@ def test_not_applicable_needs_a_declared_condition(package, tmp_path):
     coordinator, first = start(package, tmp_path)
     claimed = passed(EDIT_CHECKS[:1] + EDIT_CHECKS[2:]) + [
         {"name": "edit_verified", "status": "not-applicable", "evidence": "Skipped."}]
-    with pytest.raises(ValueError, match="declares no condition"):
+    with pytest.raises(ValueError, match="declares no condition.*not-tested.*absent in this task, say so in the evidence"):
         coordinator.step_atomic({"outputs": outputs("#1"), "checks": claimed}, first["map_id"], "manuscript-files#1")
 
 

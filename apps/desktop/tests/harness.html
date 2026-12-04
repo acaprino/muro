@@ -5,7 +5,9 @@
 // The stylesheet is Sigrid's and comes with the window (start.tsx imports it), as in the program; the window around it is browser-helper.mjs's.
 import {start} from '/src/start.tsx';
 import {createTransport} from './fake-transport.js';
-const {request,calls,flags,behind}=createTransport(new URLSearchParams(location.search).get('scenario')||'default');
+const query=new URLSearchParams(location.search);
+const {request,calls,flags,behind}=createTransport(query.get('scenario')||'default');
+flags.holdNextJobsRead=query.has('holdFirstJobsRead');
 window.calls=calls;window.flags=flags;window.behind=behind;
 start(document.querySelector('#app'),request);
 </script></body></html>

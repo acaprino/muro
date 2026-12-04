@@ -5,12 +5,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Job, Plugin } from '../src/types.ts';
 import {
-  ADAPTATION_RUN_MINUTES, AI_RUN_NOTE, BUDGET_HINT, CHANGED, DEFAULT_BUDGET, FROZEN_PIN, MAX_BUDGET, NEEDS_CLAUDE, NOT_CANCELLABLE, NO_RELEASE_REPOSITORY, PROJECT_RUN_MINUTES, RELEASE_ABOUT,
+  ADAPTATION_RUN_MINUTES, AI_RUN_NOTE, BUDGET_HINT, CHANGED, DEFAULT_BUDGET, MAX_BUDGET, MOVE_FROZEN_HELP, MOVE_TO_HELP, NEEDS_CLAUDE, NOT_CANCELLABLE, NO_RELEASE_REPOSITORY, PROJECT_RUN_MINUTES, RELEASE_ABOUT,
   RELEASE_INIT, RELEASE_INIT_HINT, RELEASE_NOTE, REPOSITORY_FIELDS, SAVING_PHASE, VERSION_STEPS,
   agentRefusal, busyReason, canCancel, editBlockedReason, changePayload, checkBudget, checkFolder, checkInputs, checkInstructions, checkRecords, checkRepository, checkSlug, checkSource, checkText,
   defaultStep, deletePayload, editPayload, endedBetween, inputLines, instructionDiff, isFullPath, jobTitle, lastOver, newProjectPayload, newRecordId,
   operationWords, outcomeOf, parseBudget, releasePayload, releasedLine, repositoryOf, runLimit, runningJob, runningOn, slugOf, startedAt, upsertJob,
   EXTRACT_HARNESSES, extractPayload, extractedLine, indexProjectPlugins, ACTIONS_NOTE, activityLine, exporterUpgrade, missingBuilds, rebuildPayload,
+  adaptationTitle, costLabel, frozenNeedsCommit, moveTarget, newProjectDefaults, phaseWords,
 } from '../src/pages/project/write/jobs.ts';
 import { createTransport } from './fake-transport.js';
 
@@ -291,7 +292,7 @@ test('which run goes and on which project, how a run is called, when the runtime
   assert.equal(busyReason(run()), 'Harmonize again is running: one AI run goes at a time. Wait for it to finish, or cancel it.');
   assert.equal(busyReason(adaptation), 'The adaptation of p1 is running: one AI run goes at a time. Wait for it to finish, or cancel it.');
   assert.equal(busyReason(run({ phase: SAVING_PHASE })), 'Harmonize again is running: one AI run goes at a time. Wait for it to finish.', 'no cancel is offered while the project is being saved');
-  assert.equal(busyReason(run({ operation: 'rebuild', title: 'Rebuild with Muro 1.0.0' })), 'Rebuild with Muro 1.0.0 is running: one run goes at a time. Wait for it to finish, or cancel it.', 'a rebuild is no AI run');
+  assert.equal(runningJob([run({ operation: 'rebuild' })]), null, 'a rebuild leaves the AI slot free');
   assert.equal(editBlockedReason(null), null);
   assert.equal(editBlockedReason(run()), 'Harmonize again is changing this project: edits wait for it to finish, or cancel it.');
   assert.equal(editBlockedReason(run({ phase: SAVING_PHASE })), 'Harmonize again is changing this project: edits wait for it to finish.');
@@ -303,7 +304,6 @@ test('which run goes and on which project, how a run is called, when the runtime
   assert.equal(canCancel(run({ phase: SAVING_PHASE })), false);
   assert.equal(canCancel({ ...adaptation, phase: SAVING_PHASE }), true);
   assert.equal(NOT_CANCELLABLE, 'The project is being saved: it cannot be cancelled now');
-  assert.match(FROZEN_PIN, /^A frozen commit is held at the commit that was reviewed/);
 });
 
 test('the last run of a project that is over, newest first, whatever came of it', () => {
@@ -405,7 +405,7 @@ test('one AI run goes at a time, an adaptation counts, and the project that is b
   assert.deepEqual([done.status, done.phase, done.message], ['completed', 'Finished', 'The project was saved. Use Install via Sync… to bring the change to your harnesses']);
   // an adaptation of a plugin is a run too
   await fake.request('adapt', { id: 'commit-helper', harness: 'codex', budget_usd: 2 });
-  await assert.rejects(fake.request('project_job', harmonize(fake)), { message: 'Another AI run is in progress (harmonization): wait for it to finish, or cancel it in Activity' });
+  await assert.rejects(fake.request('project_job', harmonize(fake)), { message: 'Another AI run is in progress (AI intake and harmonization): wait for it to finish, or cancel it in Activity' });
   fake.behind.finish('failed');
   assert.ok(await fake.request('project_job', harmonize(fake)), 'it goes once the other is over');
 });
@@ -762,6 +762,18 @@ test('a Move pin can take other inputs along: the runtime reads `moves`, the fir
   assert.equal(changePayload('demo', DIGEST, 'harmonize', { ...form, also: ['beta'] }).moves, undefined, 'only a Move pin moves pins');
 });
 
+test('a frozen input moves only to a commit that is named; any other may leave the field empty for the newest', () => {
+  const commit = 'c'.repeat(40);
+  assert.deepEqual(moveTarget('alpha', '', false), { to: '', error: null });
+  assert.deepEqual(moveTarget('alpha', '  ', true), { to: '', error: 'alpha is frozen at the commit that was reviewed: name the commit to move it to' }, "the runtime's own sentence");
+  assert.equal(frozenNeedsCommit('alpha'), moveTarget('alpha', '', true).error);
+  assert.deepEqual(moveTarget('alpha', commit, true), { to: commit, error: null });
+  assert.deepEqual(moveTarget('alpha', 'v2', false), { to: 'v2', error: null });
+  assert.match(moveTarget('alpha', 'x'.repeat(201), false).error ?? '', /^The release to move to must be one line/);
+  assert.match(MOVE_FROZEN_HELP, /moves only to the commit named here/);
+  assert.match(MOVE_TO_HELP, /Leave it empty for the newest release/);
+});
+
 test('the builds a file lacks are the harnesses Muro builds that it does not hold; a rebuild names the file the page read', () => {
   assert.deepEqual(missingBuilds(['claude-code', 'codex', 'hermes', 'opencode', 'pi']), ['antigravity']);
   assert.deepEqual(missingBuilds([...EXTRACT_HARNESSES]), []);
@@ -797,4 +809,39 @@ test('the fake runtime rebuilds with no AI and moves several pins in one run', a
   const info: any = await fake.request('project', { id: 'sample' });
   assert.ok(info.export_harnesses.includes('antigravity'));
   await assert.rejects(fake.request('rebuild_project', { id: 'sample', digest }), { message: CHANGED });
+});
+
+// ---------- the words that say a cost, a run and a first form ----------
+test('a button that starts an AI run says the most it may spend, as the form says it now; a budget that is no budget adds nothing', () => {
+  assert.equal(costLabel('Harmonize', '5'), 'Harmonize · up to $5');
+  assert.equal(costLabel('Add input', ' 2.50 '), 'Add input · up to $2.5');
+  assert.equal(costLabel('Create project', ''), 'Create project');
+  assert.equal(costLabel('Create project', '0'), 'Create project');
+  assert.equal(costLabel('Create project', '500'), 'Create project', 'above the most the runtime accepts: the field says so, the button names no amount');
+});
+
+test('an adaptation is called by the names of its plugin and its harness, and by the id only of a plugin that left the list', () => {
+  const job = { id: 'a', status: 'running', phase: '', budget_usd: 2, log_path: '', message: '', time: 1, plugin_id: 'docs-writer', harness: 'opencode' } as Job;
+  assert.equal(adaptationTitle(job, [{ id: 'docs-writer', name: 'Docs Writer' }]), 'AI adaptation of Docs Writer for OpenCode');
+  assert.equal(adaptationTitle(job, []), 'AI adaptation of docs-writer for OpenCode');
+  assert.equal(adaptationTitle({ ...job, harness: 'my-harness' }, []), 'AI adaptation of docs-writer for my-harness');
+  assert.equal(adaptationTitle({ ...job, plugin_id: undefined, harness: undefined }, []), 'An AI adaptation');
+});
+
+test('the phases the runtime names in its own terms are said in the words of the card; any other phase stays as the runtime said it', () => {
+  assert.equal(phaseWords('AI intake and harmonization'), 'The AI is reading and harmonizing');
+  assert.equal(phaseWords('Factory validation and staged build'), 'Checking and building the result');
+  assert.equal(phaseWords('Registering the adapters'), 'Saving the adapted build');
+  assert.equal(phaseWords(SAVING_PHASE), SAVING_PHASE);
+  assert.equal(phaseWords('constructor'), 'constructor');
+  assert.equal(phaseWords(undefined), '');
+});
+
+test('a new project starts with the author and the folder of the project changed last, and empty with none', () => {
+  assert.deepEqual(newProjectDefaults([]), { author: '', folder: '' });
+  const older = { path: 'D:/Old/First.mp', project: { author: 'someone', changed: '2026-11-10T09:00:00Z' } };
+  const newer = { path: String.raw`C:\Users\you\Projects\Second.mp`, project: { author: 'you', changed: '2026-11-18T12:00:00Z' } };
+  assert.deepEqual(newProjectDefaults([older, newer]), { author: 'you', folder: String.raw`C:\Users\you\Projects` });
+  assert.deepEqual(newProjectDefaults([newer, older]), { author: 'you', folder: String.raw`C:\Users\you\Projects` });
+  assert.deepEqual(newProjectDefaults([{ path: 'First.mp' }]), { author: '', folder: '' }, 'a file that says neither starts the form empty');
 });

@@ -1,0 +1,24 @@
+{
+  "jobs": {
+    "checks": {
+      "runner": "ubuntu-latest",
+      "cargo-workspace": ".",
+      "prepare": [
+        "sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev llvm",
+        "rustup target add x86_64-pc-windows-msvc",
+        "python -m pip install pytest",
+        "npm ci",
+        "mkdir -p apps/desktop/dist apps/desktop/src-tauri/resources"
+      ],
+      "checks": [
+        "python -m pytest -q -rf --tb=short",
+        "npx tsc --noEmit",
+        "npm test",
+        "npx --no sigrid-check apps/desktop/src",
+        "npx --no imago-check",
+        "cargo test --locked --workspace -- --test-threads=1",
+        "cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc"
+      ]
+    }
+  }
+}

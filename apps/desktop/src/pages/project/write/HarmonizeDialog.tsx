@@ -6,7 +6,7 @@ import type { ChangeOperation, ProjectInfo, VersionStep } from '../../../types.t
 import { engineOf, modelLine, text } from '../../../model.ts';
 import { useRegistry } from '../../../state/registry.tsx';
 import { message } from '../../../words.ts';
-import { AI_RUN_NOTE, BUDGET_HINT, DEFAULT_BUDGET, STEP_HINT, VERSION_STEPS, agentRefusal, busyReason, changePayload, checkBudget, checkText, defaultStep, operationWords } from './jobs.ts';
+import { AI_RUN_NOTE, BUDGET_HINT, DEFAULT_BUDGET, STEP_HINT, VERSION_STEPS, agentRefusal, busyReason, changePayload, checkBudget, checkText, costLabel, defaultStep, operationWords } from './jobs.ts';
 import type { ChangeForm } from './jobs.ts';
 import { useJobs } from './useJobs.tsx';
 
@@ -78,7 +78,7 @@ export function useRunForm({ id, info, open, onOpenChange }: ChangeDialogProps, 
     }
   }
   const refusal = agentRefusal(snapshot?.registry.settings);
-  const stop = refusal ?? (busy || sent.current ? null : busyReason(jobs.running));
+  const stop = refusal ?? (busy || sent.current ? null : busyReason(jobs.running) ?? jobs.blocked(id));
 
   async function run(own: Partial<ChangeForm> | null, digest: string = info.digest): Promise<void> {
     if (pending.current) return;
@@ -144,14 +144,14 @@ export function RunFields({ form }: { form: RunForm }) {
   );
 }
 
-/** The foot of a dialog of a change: Cancel, and the button that starts the run (off, saying why, while a run cannot start). A destructive change has the filled red button,
+/** The foot of a dialog of a change: Cancel, and the button that starts the run, which says the most it may spend (`costLabel`; off, saying why, while a run cannot start). A destructive change has the filled red button,
  * and `cancelFirst` puts the focus on Cancel when the dialog opens. */
 export function RunFooter({ form, submit, destructive = false, cancelFirst = false }: { form: RunForm; submit: string; destructive?: boolean; cancelFirst?: boolean }) {
   return (
     <>
       <Button variant="outline" disabled={form.busy} autoFocus={cancelFirst} data-autofocus={cancelFirst ? '' : undefined} onClick={() => form.onOpenChange(false)}>Cancel</Button>
       <Column title={form.stop ?? undefined}>
-        <Button type="submit" form={form.formId} variant={destructive ? 'destructive' : 'default'} disabled={form.stop !== null} title={form.stop ?? undefined} loading={form.busy} loadingText="Starting…">{submit}</Button>
+        <Button type="submit" form={form.formId} variant={destructive ? 'destructive' : 'default'} disabled={form.stop !== null} title={form.stop ?? undefined} loading={form.busy} loadingText="Starting…">{costLabel(submit, form.budget)}</Button>
       </Column>
     </>
   );
@@ -172,6 +172,7 @@ export function HarmonizeDialog(props: ChangeDialogProps) {
   const words = operationWords('harmonize');
   return (
     <Dialog
+      drawer
       open={props.open}
       onOpenChange={form.onOpenChange}
       title={words.title}

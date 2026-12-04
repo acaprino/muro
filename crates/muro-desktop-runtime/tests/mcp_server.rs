@@ -6,7 +6,9 @@
 mod common;
 
 use common::install;
-use muro_desktop_runtime::{factory::Factory, request};
+#[cfg(windows)]
+use muro_desktop_runtime::factory::Factory;
+use muro_desktop_runtime::request;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
@@ -45,6 +47,7 @@ impl Home {
     }
 
     /// The server as this Muro starts it: what a current entry holds.
+    #[cfg(windows)]
     fn wanted(&self) -> (String, Vec<String>) {
         let settings = request(&self.data, "registry", json!({})).unwrap()["settings"].clone();
         Factory::from_settings(&settings).unwrap().invocation(&["mcp".to_owned()])
@@ -55,10 +58,14 @@ fn error_of(result: anyhow::Result<Value>) -> String {
     format!("{:#}", result.expect_err("the action must fail"))
 }
 
+#[cfg(windows)]
 fn status(registered: bool, current: bool) -> Value {
     json!({"target_id":"cc","supported":true,"registered":registered,"current":current})
 }
 
+// A harness of Claude Code or Codex is saved through the released Mukade, beside the test only on Windows
+// (`scripts/desktop_tools.py --only-mukade`): these tests run on Windows only.
+#[cfg(windows)]
 #[test]
 fn claude_codes_own_file_says_whether_the_server_is_there_and_whether_it_starts_this_muro() {
     let home = Home::new();
@@ -79,6 +86,7 @@ fn claude_codes_own_file_says_whether_the_server_is_there_and_whether_it_starts_
     assert_eq!(home.call("mcp_status", "cc").unwrap(), status(false, false), "another server is not Muro's");
 }
 
+#[cfg(windows)]
 #[test]
 fn a_file_that_cannot_be_read_is_an_error_not_a_server_that_is_missing() {
     let home = Home::new();
@@ -100,6 +108,7 @@ fn a_harness_muro_does_not_register_in_is_said_and_nothing_is_written() {
     assert!(error_of(request(&home.data, "mcp_status", json!({}))).contains("Name the harness"));
 }
 
+#[cfg(windows)]
 #[test]
 fn without_an_executable_nothing_is_installed_or_removed() {
     let home = Home::new();

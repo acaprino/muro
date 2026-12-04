@@ -16,7 +16,6 @@
 //! passes the request on and answers what the command printed; it asks for no credential and keeps none.
 use crate::{exec::Captured, factory::Factory, jobs, projects};
 use anyhow::{Context, Result, bail, ensure};
-use fs2::FileExt;
 use muro_registry::projects as list;
 use serde_json::{Value, json};
 use std::{
@@ -46,6 +45,7 @@ pub const PROJECT_LIMIT: Duration = Duration::from_secs(120 * 60);
 /// The phase in which a run builds the package and replaces the project file (`muro project commit`). From its
 /// start a Cancel is not obeyed: stopped half way, the file could be replaced while the run said it was not.
 pub const SAVING: &str = "Building and saving the project";
+pub const REGISTERING: &str = "Adding the project to the list";
 /// What `cancel_job` answers for a run in that phase.
 pub const SAVING_NOT_CANCELLED: &str =
     "The run is building and saving the project: it can no longer be cancelled, and it ends by itself";
@@ -79,7 +79,7 @@ const DEVICES: [&str; 22] = [
 ];
 
 fn registry(data: &Path) -> Result<Value> {
-    muro_registry::service::request(data, "registry", json!({}))
+    muro_registry::service::read_registry(data)
 }
 
 // --- what a request may say -------------------------------------------------------------------------
@@ -250,7 +250,8 @@ fn agent(registry: &Value) -> Result<&'static str> {
 
 /// One AI run at a time, for projects and adaptation alike: the page says so before anything starts.
 fn ensure_idle(data: &Path) -> Result<()> {
-    if let Some(running) = jobs::list(data)?.into_iter().find(|job| job["status"] == "running") {
+    if let Some(running) = jobs::list(data)?.into_iter()
+        .find(|job| job["status"] == "running" && job["operation"] != "rebuild") {
         bail!(
             "Another AI run is in progress ({}): wait for it to finish, or cancel it in Activity",
             running["title"].as_str().or(running["phase"].as_str()).unwrap_or("an adaptation")
@@ -267,7 +268,7 @@ pub fn prompt(factory: &str, python: &str, work: &str, name: &str, slug: &str, t
 
 {task}
 
-The contract. Read the factory's README.md, AGENTS.md, prompts/intake.md, prompts/harmonizer.md, prompts/delivery.md and prompts/review.md before you change anything, and follow them. YOU own intake and harmonization: inspect each input's license and published releases, pin published releases first (pin: release; head only for an upstream without releases), read every file you select or leave out, classify every supported outcome, and author sources.json, capabilities/, ROUTER.md, guide-examples.json, eval-cases.json and, as appropriate, delivery.json, entries.json and trigger-eval-cases.json. Scope comes from the inputs. Never alter what a source prescribes except to make two of them coexist, and record each such change with its collision. No keyword or regex classification. A preparation command alone is not completed intake.
+The contract. Read the factory's README.md, AGENTS.md, prompts/intake.md, prompts/harmonizer.md, prompts/delivery.md and prompts/review.md before you change anything, and follow them. YOU own intake and harmonization: inspect each input's license and published releases, pin published releases first (pin: release; for an upstream without releases, pin: static at the commit you read; pin: head only when the user asks to follow a source commit by commit), read every file you select or leave out, classify every supported outcome, and author sources.json, capabilities/, ROUTER.md, guide-examples.json, eval-cases.json and, as appropriate, delivery.json, entries.json and trigger-eval-cases.json. Scope comes from the inputs. Never alter what a source prescribes except to make two of them coexist, and record each such change with its collision. No keyword or regex classification. A preparation command alone is not completed intake.
 The factory's commands, run with its own Python in UTF-8 mode from the work folder: {python:?} -X utf8 {factory:?}/muro_build.py --manifest {work:?}/sources.json followed by --prepare-intake <source id>, --harmonize, --validate or --check-sources (and subcommands review, eval prepare [--trigger --runs N], eval score [--trigger]). The intake workbench's coverage.json says which files the selected ones name: select every file the method uses at run time, or explain it in omissions.
 The work folder holds the package files at its top. inputs/<source id>/ (when present) is each current input at its pin and release/ the last build: read them as evidence, never edit them.
 Decision records: keep every record in records.json and add one for each decision of this run that shapes the project: {{"id": "<short-unique-id>", "date": "<today, YYYY-MM-DD>", "subjects": [<capability or input ids>], "text": "<the decision and its reason, grounded in the sources>", "author": "muro", "binding": false}}. A record with "binding": true is the owner's rule: follow it, and if the request cannot be done without breaking one, stop and say so instead.
@@ -353,7 +354,8 @@ pub fn task(operation: &str, payload: &Value, inputs: &[Value]) -> Result<(Strin
 }
 
 /// The pins a Move pin moves: `moves: [{input, to?}]`, or one `input` with its `to`. Each is an input of the project,
-/// named once and not frozen at a reviewed commit; an empty `to` is the newest release (or latest commit).
+/// named once; an empty `to` is the newest release (or latest commit). An input frozen at a reviewed commit follows
+/// nothing, so it moves only to a commit that is named.
 pub fn moves(payload: &Value, inputs: &[Value]) -> Result<Vec<(String, String)>> {
     let asked: Vec<Value> = match payload["moves"].as_array() {
         Some(items) => items.clone(),
@@ -365,12 +367,12 @@ pub fn moves(payload: &Value, inputs: &[Value]) -> Result<Vec<(String, String)>>
     for item in &asked {
         let id = line(&item["input"], "The input")?;
         let held = inputs.iter().find(|input| input["id"] == id.as_str()).with_context(|| format!("This project has no input {id}"))?;
-        ensure!(held["pin"] != "static", "{id} is frozen at the commit that was reviewed: its pin is not moved from here");
         ensure!(!moving.iter().any(|(known, _)| *known == id), "The input {id} is named twice");
         let to = match item["to"].as_str().map(str::trim) {
             Some(to) if !to.is_empty() => line(&json!(to), "The release to move to")?,
             _ => String::new(),
         };
+        ensure!(held["pin"] != "static" || !to.is_empty(), "{id} is frozen at the commit that was reviewed: name the commit to move it to");
         moving.push((id, to));
     }
     Ok(moving)
@@ -608,8 +610,6 @@ fn commit_reason(stderr: &str, status: std::process::ExitStatus) -> String {
 /// The run itself, on its own thread: prepare the folder, run the agent, check it, commit. `saved` is set once
 /// the factory has written the project file.
 fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Result<()> {
-    let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(data.join("adaptation.lock"))?;
-    lock.try_lock_exclusive().context("Another AI run is active; retry after it finishes")?;
     sweep_work_folders(data);
     let factory = Factory::from_settings(&run.settings)?;
     let path = |p: &Path| p.to_string_lossy().into_owned();
@@ -731,7 +731,9 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
     }
     *saved = true;
     if run.create.is_some() {
-        projects::open(data, &json!({"path": path(&run.file)})).map_err(|error| {
+        state["phase"] = json!(REGISTERING);
+        jobs::write_state(&run.dir, state)?;
+        projects::open_with_registry_wait(data, &json!({"path": path(&run.file)}), jobs::REGISTRY_WAIT).map_err(|error| {
             anyhow::anyhow!(
                 "The project file was written to {} but could not be added to your list ({error:#}): open it with Open project file",
                 run.file.display()
@@ -763,11 +765,24 @@ fn file_after_failure(run: &Run, saved: bool, error: &str) -> String {
 
 /// Writes the first state of a run and starts its thread.
 fn launch(data: &Path, run: Run, mut state: Value) -> Result<Value> {
+    let project_lock = jobs::try_project_lock(data, &run.file)?
+        .context("An operation is already in progress for this project: wait for it to finish")?;
+    let ai_lock = if run.operation == "rebuild" {
+        state["project_lock"] = json!(true);
+        None
+    } else {
+        Some(jobs::try_ai_lock(data)?.context("Another AI run is active; retry after it finishes")?)
+    };
+    // The preflight ran before the lease was acquired. Recheck before publishing a job.
+    if let Some(expected) = &run.expect {
+        ensure!(list::file_digest(&run.file)? == *expected, CHANGED);
+    }
     fs::create_dir_all(&run.dir)?;
     jobs::write_state(&run.dir, &state)?;
     let initial = state.clone();
     let data = data.to_owned();
     std::thread::spawn(move || {
+        let _locks = (project_lock, ai_lock);
         let mut saved = false;
         let result = execute(&data, &run, &mut state, &mut saved);
         // Cancelled is where the run stopped, not whether a cancel file is there: one that reached the commit is not obeyed.
@@ -927,9 +942,7 @@ pub fn rebuild(data: &Path, payload: &Value) -> Result<Value> {
     let file = projects::listed_file(&current, id)?;
     let digest = payload["digest"].as_str().unwrap_or("");
     ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "Open the project again: the rebuild names no version of its file");
-    ensure!(list::file_digest(&file)? == digest, CHANGED);
     let step = step(payload, "patch")?;
-    ensure_idle(data)?;
     let factory = Factory::from_settings(&current["settings"])?;
     let version = factory_version(&factory);
     let title = match &version { Some(v) => format!("Rebuild with Muro {v}"), None => "Rebuild".to_owned() };
@@ -957,6 +970,7 @@ pub fn edit(data: &Path, payload: &Value) -> Result<Value> {
     let digest = payload["digest"].as_str().unwrap_or("");
     ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "Open the project again: the edit names no version of its file");
     ensure!(!running_on(data, id)?, "An AI run is changing this project: wait for it to finish");
+    let _lock = jobs::try_project_lock(data, &file)?.context("An operation is already in progress for this project")?;
     let scratch = tempfile::Builder::new().prefix(".muro-edit-").tempdir_in(data)?;
     let mut args = vec!["project".to_owned(), "edit".into(), file.to_string_lossy().into_owned(), "--expect-digest".into(), digest.to_owned()];
     let mut changed = false;
@@ -1025,6 +1039,7 @@ pub fn release(data: &Path, payload: &Value) -> Result<Value> {
     ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "Open the project again: the release names no version of its file");
     let (init, dry_run) = (switch(payload, "init")?, switch(payload, "dry_run")?);
     ensure!(!running_on(data, id)?, "An AI run is changing this project: wait for it to finish");
+    let _lock = jobs::try_project_lock(data, &file)?.context("An operation is already in progress for this project")?;
     let mut args = vec!["project".to_owned(), "release".into(), file.to_string_lossy().into_owned(), "--expect-digest".into(), digest.to_owned(),
         "--cache".into(), projects::cache_dir(data).to_string_lossy().into_owned()];
     if init {
@@ -1062,8 +1077,9 @@ pub fn delete(data: &Path, payload: &Value) -> Result<Value> {
     ensure!(!running_on(data, id)?, "An AI run is changing this project: wait for it to finish, or cancel it");
     let path = entry["path"].as_str().context("A project needs a path")?.to_owned();
     list::validate_path(&path)?;
-    let result = projects::remove(data, payload)?;
     let file = Path::new(&path);
+    let _lock = jobs::try_project_lock(data, file)?.context("An operation is already in progress for this project")?;
+    let result = projects::remove(data, payload)?;
     if file.is_file() {
         fs::remove_file(file).with_context(|| format!("The project left your list, but its file could not be deleted: {path}"))?;
     }

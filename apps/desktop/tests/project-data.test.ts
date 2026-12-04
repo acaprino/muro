@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { ProjectInfo, ProjectInput } from '../src/types.ts';
 import { engineOf, modelLine } from '../src/model.ts';
 import { brief } from '../src/words.ts';
-import { aboutLine, asking, countsOf, harnessName, noteText, whoLine } from '../src/pages/project/lines.ts';
+import { aboutLine, asking, countsOf, harnessName, noteText, simulateLabel, whoLine } from '../src/pages/project/lines.ts';
 import { becameParts, pinnedOf, projectData, releaseOf, runsOf, said, tagOf } from '../src/pages/project/data.ts';
 
 // ---------- fixtures ----------
@@ -150,4 +150,11 @@ test('systemPrompt reads the composed system prompt from project info and stays 
   assert.equal(projectData(info({ system_prompt: '# Muro system: Sample\n\nRules.' })).systemPrompt, '# Muro system: Sample\n\nRules.');
   assert.equal(projectData(info()).systemPrompt, '');
   assert.equal(projectData(info({ system_prompt: { text: 'bad' } })).systemPrompt, '');
+});
+
+test('the button that sends a free-text request says the most one may cost where Muro sets it, and no amount for an API or for Codex', () => {
+  assert.equal(simulateLabel(engineOf({ ai: ai() })), 'Simulate · up to $0.50');
+  assert.equal(simulateLabel(engineOf({ ai: ai({ budget_usd: 2 }) })), 'Simulate · up to $2.00');
+  assert.equal(simulateLabel(engineOf({ ai: ai({ harness: 'codex' }) })), 'Simulate');
+  assert.equal(simulateLabel(engineOf({ ai: ai({ engine: 'api', model: 'gpt' }) })), 'Simulate');
 });

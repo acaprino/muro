@@ -56,7 +56,7 @@ Your list says which plugin goes on which harness. The strip at the top of **Syn
 - If an Antigravity session holds a plugin folder, Sync applies the other ready installs and updates, then retries the deferred update. Activity names changes that failed or were deferred. Codex plugins marked as installed by default stay installed.
 - A check right after a sync finds nothing to do.
 
-<img src="docs/assets/screenshots/sync-in-sync.png" alt="Sync page after a sync: Everything is in sync, with the last check and last sync times, and every plugin's installed version in each harness column." width="880">
+<img src="docs/assets/screenshots/sync-in-sync.png" alt="Sync page after a sync: the status row says In sync beside the last check and last sync times, each harness column says In sync, and every plugin's installed version is ticked in its harness column." width="880">
 
 <img src="docs/assets/screenshots/review.png" alt="The Review changes sheet: one plugin is updated on Claude Code, old-snippets is removed from it, test-runner is installed on OpenCode, and docs-writer is listed under Not ready yet because OpenCode has no version of it." width="880">
 
@@ -144,7 +144,7 @@ Then, on **Sync**, **Add plugin**: give its source (a repository, a local folder
 
 In the demo, `docs-writer` has a build for Claude Code only. Ticked for OpenCode too, its OpenCode cell shows **Not available**.
 
-1. Open the plugin, then **More → Adapt with AI**. The harness without a build is preselected; set the maximum budget.
+1. Open the plugin, then **Other actions → Adapt with AI**. The harness without a build is preselected; set the maximum budget.
 2. Follow the job in **Activity**. When it succeeds, the cell shows the new version.
 3. **Apply all** installs it.
 
@@ -152,11 +152,11 @@ Adaptation runs the coding agent chosen under **Settings → AI** (today it need
 
 ### Remove what you did not choose
 
-Under **Installed, not in your list**, choose **Uninstall, asking first** to review removals before they run. The review button names how many plugins it uninstalls. **Apply without uninstalling** applies the other changes. **Remove immediately in realtime** enables automatic removal on harnesses set for removal. A harness can use its own rule. To keep an installed plugin, press **Add to my list** beside it.
+Under **Installed, not in your list**, choose **Uninstall, asking first** to review removals before they run. The review button names how many plugins it uninstalls. **Apply without uninstalling** applies the other changes. **Uninstall at once, without asking** lets the continuous scan remove them by itself on the harnesses set to uninstall. A harness can use its own rule. To keep an installed plugin, press **Add to my list** beside it.
 
 ### Your own instructions for a plugin
 
-Open the plugin, then **More → Open instructions folder**, and write Markdown notes there. Press **Reload files** under **Custom instructions**, then **More → Adapt with AI** again for each harness listed under *Instructions changed*. The AI decides whether each note becomes session guidance, a capability or a hook, and records why. See [custom instructions](docs/custom-instructions.md).
+Open the plugin, then **Other actions → Open instructions folder**, and write Markdown notes there. Press **Reload files** under **Custom instructions**, then **Other actions → Adapt with AI** again for each harness listed under *Instructions changed*. The AI decides whether each note becomes session guidance, a capability or a hook, and records why. See [custom instructions](docs/custom-instructions.md).
 
 ### From the command line
 
@@ -242,8 +242,8 @@ Intake sets the package scope. The host AI owns the meaning of intents and judge
 <summary>Runtime protocol and evidence</summary>
 
 1. `plan --task "..." --project <path>` returns the classification context. The host AI copies `task`, `stack_tokens`, and `catalog_digest` into the decision and authors `status`, `selections`, `reason`, and `questions`, plus any declared `needs` judgments. Repeated capabilities can carry a distinct `step_id` such as `office-files#1`.
-2. The host passes its decision as the `payload` of the coordinator’s `plan` tool call. The same runtime also accepts `--classification-json` or stdin through the CLI. Use `--brief` for the index and `--compact --focus <ids>` to read selected capabilities in full; a discovery entry's name in `--focus` stands for all its capabilities, so the first call can name every area the result needs. The selection is sized to the result the user wants, not to the words of the request ([ADR-0037](docs/adr/ADR-0037-natural-use.md)). `direct` returns one step, `confirm` returns an ordered plan to approve with `--confirm`, and `no_match` or `needs_clarification` stops execution. When the user asked for the work to be done, `--confirm` goes on the classification call itself and the result is the first step.
-3. Submit outputs and checks with the returned `step --project <path> --map-id <id> --capability <step> --step-json <json>` arguments. A step answers only the checks its result lists: those its capability declares for the intent chosen for that step (`intent_checks`). A check recorded on the wrong step is rejected, and `not-applicable` is accepted only for a check with a declared condition (`check_conditions`, [ADR-0018](docs/adr/ADR-0018-checks-scoped-to-the-step-intent.md)). The runtime also accepts separate `record`, `check`, and `complete` calls. The coordinator holds a tokened writer lock during state changes. Use `unlock --token <token>` to recover after a crash.
+2. The host passes its decision as the `payload` of the coordinator’s `plan` tool call. The same runtime also accepts `--classification-json` or stdin through the CLI. Use `--brief` for the index and `--compact --focus <ids>` to read selected capabilities in full; a discovery entry's name in `--focus` stands for all its capabilities, so the first call can name every area the result needs. The selection is sized to the result the user wants, not to the words of the request ([ADR-0037](docs/adr/ADR-0037-natural-use.md)). `direct` returns one step, `confirm` returns an ordered plan to approve with `--confirm`, and `no_match` or `needs_clarification` stops execution. When the user asked for the work to be done, `--confirm` goes on the classification call itself and the result is the first step. A capability in focus through an entry's name lists its tools by name; what it uses each for comes with its step, and before that when `--focus` names the capability. Every answer carries the arguments of the tool call that follows it (`submit_arguments`), and a catalog answer names in `needs_to_judge` the capabilities whose selection carries a `needs` judgment ([ADR-0043](docs/adr/ADR-0043-coordinator-transport-and-state.md), amendment of 2026-12-04).
+3. Submit outputs and checks with the returned `step --project <path> --map-id <id> --capability <step> --step-json <json>` arguments. A step answers only the checks its result lists: those its capability declares for the intent chosen for that step (`intent_checks`). A check recorded on the wrong step is rejected, and `not-applicable` is accepted only for a check with a declared condition (`check_conditions`, [ADR-0018](docs/adr/ADR-0018-checks-scoped-to-the-step-intent.md)). An output handed over as an object or a list is recorded as its JSON text. The runtime also accepts separate `record`, `check`, and `complete` calls. The coordinator holds a tokened writer lock during state changes. Use `unlock --token <token>` to recover after a crash.
 4. Use `resume --project <path>` to continue the saved decision. When the user changes the request, classify it again and use `plan --amend`. By default the steps run again. The host may pass `--preserve-completed <steps>` for work it has checked against the revised request. For example, a change to a site's animation can reuse an approved page outline, while a change to its audience and offer requires a new outline. Confirmation archives the previous map. Use `--new` to start a separate task.
 
 Capabilities hand outputs over through their `## Output handoff` sections using the step's recorded outputs and state directory. State lives in the user profile, keyed by checkout identity, project path and plugin. Set `MURO_STATE_HOME` to an absolute user-writable directory to override its location. The coordinator owns the map, and helpers resolve under the package root. `python muro.py session-context` prints the Muro system section and the declared policy for inspection. Policy changes invalidate earlier decisions through the catalog digest.
@@ -346,7 +346,7 @@ activate permanent instructions.
 <details>
 <summary>Source pins, licenses, and runtime dependencies</summary>
 
-Each source records a full commit SHA. `pin: release` ties it to a published tag, `pin: head` follows an upstream without releases or tags, and `pin: static` freezes a reviewed commit. Re-pinning calls for a review of the selected paths and license notices.
+Each source records a full commit SHA. `pin: release` ties it to a published tag, `pin: static` holds a reviewed commit, which is how an upstream without releases or tags is pinned, and `pin: head` follows an upstream commit by commit, so each of its commits stops the check until the pin is moved. Re-pinning calls for a review of the selected paths and license notices.
 
 The source gate accepts MIT and Apache-2.0, checks selected paths for nested licenses and SPDX conflicts, and ships applicable licenses and notices. A declared `license_path` covers its own subtree. A source that bundles third-party code in a prebuilt file declares the file listing those notices in `notice_paths`; it ships with the source and the aggregated notice points at it. Images, fonts and other binary files are refused unless the source declares them in `media_paths`, which the intake does after reading how the source licenses them; the gate does not read those rights. A file that the selected files name must be selected or explained in `omissions`, or the check and the build fail.
 
@@ -367,7 +367,7 @@ Upstream code stays inert during intake and build. If a selected capability need
 
 See [AGENTS.md](AGENTS.md) for repository conventions. [Architecture decisions](docs/adr/README.md), the [functional requirements](docs/frd/README.md), and [verification records](docs/verification/) explain how the desktop app, the factory and the adapters fit together.
 
-Muro's tests run in GitHub Actions, in the `Tests` workflow (the Verify run of the gate below), on every push to and pull request to `develop` (and by hand on any branch). The whole Python suite runs there: no test names a package, and the tests that need one use the fixture in `tests/fixtures/package/`. A package has its tests, its source check and its build in its own repository, so a problem of a package cannot fail `Tests` or block a release of Muro. Locally, run the tests of what you changed:
+Muro's tests run in GitHub Actions, in the Verify workflow (`.github/verify.json` lists its checks), on every push to and pull request to `develop` (and by hand on any branch), in one job on Linux. The whole Python suite runs there: no test names a package, and the tests that need one use the fixture in `tests/fixtures/package/`. A package has its tests, its source check and its build in its own repository, so a problem of a package cannot fail Verify or block a release of Muro. Locally, run the tests of what you changed:
 
 ```sh
 python -m pytest -q tests/test_<area>.py
@@ -375,14 +375,13 @@ python muro_build.py --manifest tests/fixtures/package/sources.json --validate
 cargo test -p muro-registry -p muro-desktop-runtime
 npm test
 npx tsc --noEmit
-node apps/desktop/tests/browser.mjs
 ```
 
-The test that drives the real executable, `native-shell.mjs`, is described in [the desktop app in detail](docs/desktop.md#verification).
+The checks that drive the real executable, `native-shell.mjs` and `.github/scripts/desktop-smoke.ps1`, run in the release, on the program it publishes: see [the desktop app in detail](docs/desktop.md#verification).
 
 For source and packaging changes, also run `--check-sources` with a real package's manifest and stage a fresh release with `--build --out <fresh-directory>`. Use `--check-sources --offline-pins` to check manifest pins and local repositories offline. For changes to the routing prompt or catalog, use `--prepare-eval` and score the host AI's decisions with `--score-eval <decisions.json>`.
 
-The screenshots in this README come from `node apps/desktop/tests/screenshots.mjs`, which uses demo data; `MURO_GUIDE=<a release's GUIDE.html>` adds that release's guide. Since the window moved to React on Sigrid the script draws only the Projects list and the project workspace, and it has not been run on the React window yet: the pictures of Sync, the review sheet, the harness panel, Settings, Activity, Adapt with AI and the first run are those of the earlier window, and stay as they are until those pages return ([the desktop app in detail](docs/desktop.md#the-window)). A release is the pull request develop → main, merged only when the Verify run on develop's tip is green: the release workflow builds and publishes, it does not run the tests again. Every merge of `develop` into `main` publishes a Muro release. A package is released from its own repository, by its own workflow.
+The screenshots in this README come from `node apps/desktop/tests/screenshots.mjs`, which uses demo data; `MURO_GUIDE=<a release's GUIDE.html>` adds that release's guide. Since the window moved to React on Sigrid the script draws only the Projects list and the project workspace, and it has not been run on the React window yet: the pictures of Sync, the review sheet, the harness panel, Settings, Activity, Adapt with AI and the first run are those of the earlier window, and stay as they are until those pages return ([the desktop app in detail](docs/desktop.md#the-window)). A release is the pull request develop → main, merged only when the Verify run on develop's tip is green: the release workflow builds, starts the program it built on a real window (the checks above), and publishes only when they pass; it does not run the tests again. Every merge of `develop` into `main` publishes a Muro release. A package is released from its own repository, by its own workflow.
 
 [Routing verification](docs/verification/2026-11-09-ai-owned-routing.md) · [Guide verification](docs/verification/2026-11-10-release-html-guide.md) · [Routing eval and development principles](docs/adr/ADR-0015-design-principles-from-first-real-use.md)
 

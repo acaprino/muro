@@ -267,7 +267,6 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
   }, []);
 
   const closeReview = React.useCallback((): void => {
-    if (progressRef.current) return;
     show(null);
     setError(null);
   }, [show]);
@@ -286,9 +285,9 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
               ...(target_id ? { target_id } : {}),
               ...(reinstall ? { reinstall, plugin_id } : {}),
             });
-        if (open) show({ ...scope, plan });
+        if (open && reviewRef.current === open) show({ ...scope, plan });
       } catch {
-        if (open) show(null);
+        if (open && reviewRef.current === open) show(null);
       }
     }
     try { adopt(await send.current<Snapshot>('snapshot'), { replan: false }); }
@@ -296,7 +295,7 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
     if (scoped) return;
     await make(true);
     const fresh = planRef.current?.plan;
-    if (open) show(fresh && fresh.id !== refused.id ? { ...scope, plan: fresh } : null);
+    if (open && reviewRef.current === open) show(fresh && fresh.id !== refused.id ? { ...scope, plan: fresh } : null);
   }, [adopt, hold, make, show, pluginPlan]);
 
   const applyPlan = React.useCallback(async (planned: Plan, choice: Choice, scope: ReviewScope = { target_id: null }): Promise<void> => {

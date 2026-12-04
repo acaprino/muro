@@ -11,7 +11,7 @@ import { outputsOf, readAnswer } from './graph-model.ts';
 import type { Outcome } from './graph-model.ts';
 import { GroupHeading, Sentences, StepList } from './Details.tsx';
 import type { ProjectData } from './data.ts';
-import { asking, noteText, whoLine } from './lines.ts';
+import { asking, noteText, simulateLabel, whoLine } from './lines.ts';
 
 /** The examples panel and the always-visible prompt simulator bar: a request to simulate, and the project's documented examples. What lights the graph is one of three things, and the page decides none of them:
  * a documented example (its own decision, resolved by the factory: no call), the AI's decision for a free-text request (`simulate {id, task, run}`, validated by the
@@ -68,9 +68,10 @@ export function usePromptSimulation(focusBox: () => void, focusGo: () => void) {
   return { project, view, sim, engine, running, stopWaiting, simulate, cancel, clear };
 }
 
-/** Always-visible prompt activation bar right above the decision graph: lets the owner test any prompt immediately without switching left-panel tabs, lighting and numbering activated capabilities on the graph. */
+/** The request bar right above the decision graph: the simulation of the Examples panel in one line, with the panel's own names (Try a request, Simulate), so the two read as
+ * one thing; it is not drawn while the panel is open or the window is narrow (Workspace.tsx). Its label is in sight, not only a placeholder. */
 export function PromptSimulatorBar({ data }: { data: ProjectData }) {
-  const ids = React.useId(), boxId = `${ids}-prompt`, goId = `${ids}-run`;
+  const ids = React.useId(), boxId = `${ids}-prompt`, goId = `${ids}-run`, labelId = `${ids}-label`;
   const known = React.useMemo(() => new Set(data.caps.map(c => c.id)), [data]);
   const focusBox = React.useCallback(() => document.getElementById(boxId)?.focus(), [boxId]);
   const focusGo = React.useCallback(() => document.getElementById(goId)?.focus(), [goId]);
@@ -83,21 +84,22 @@ export function PromptSimulatorBar({ data }: { data: ProjectData }) {
     <Column pad="sm">
       <Column gap="xs">
         <Cluster gap="sm">
+          <Text variant="strong" id={labelId}>Try a request</Text>
           <Cell grow>
             <Input
               id={boxId}
-              aria-label="Test a prompt"
-              placeholder="Test a prompt to light activated capabilities on the graph (press Enter)…"
+              aria-labelledby={labelId}
+              placeholder="As you would write it to your coding agent"
               value={sim.task}
               onChange={e => project.patchSim({ task: e.currentTarget.value, error: '' })}
               onKeyDown={e => { if (e.key === 'Enter' && !running) { e.preventDefault(); void simulate(); } }}
             />
           </Cell>
           <Button id={goId} variant="outline" size="sm" loading={running} loadingText={`Asking ${asking(engine)}…`} onClick={() => void simulate()}>
-            <Icon name="play" />Test activation
+            <Icon name="play" />{simulateLabel(engine)}
           </Button>
-          {running ? <Button variant="ghost" size="sm" aria-label="Cancel prompt test" onClick={cancel}>Cancel</Button> : null}
-          {!running && (hasLit || outcome) ? <Button variant="ghost" size="sm" aria-label="Clear prompt test" onClick={clear}>Clear</Button> : null}
+          {running ? <Button variant="ghost" size="sm" aria-label="Cancel the simulation" onClick={cancel}>Cancel</Button> : null}
+          {!running && (hasLit || outcome) ? <Button variant="ghost" size="sm" aria-label="Clear the simulation" onClick={clear}>Clear</Button> : null}
         </Cluster>
         {sim.error ? <Text variant="note" tone="danger" role="alert">{sim.error}</Text> : null}
         {outcome?.kind === 'decision' ? (
@@ -149,7 +151,7 @@ export function ExamplesPanel({ data, onChosen }: ExamplesPanelProps) {
     if (!on) onChosen();
   }
 
-  if (!data.caps.length) return <Empty title="No decision graph" description="This project's plugin has no capabilities to choose between, so there is nothing to simulate." />;
+  if (!data.caps.length) return <Empty title="No decision graph" description="This project’s plugin has no capabilities to choose between, so there is nothing to simulate." />;
   return (
     <Column gap="xl">
       <Section level={3} title="Try a request" icon={<Icon name="ai" />}>
@@ -157,7 +159,7 @@ export function ExamplesPanel({ data, onChosen }: ExamplesPanelProps) {
           <Textarea rows={3} value={sim.task} aria-describedby={explain ? noteId : undefined} onChange={e => project.patchSim({ task: e.currentTarget.value, error: '' })} />
         </FormField>
         <Cluster>
-          <Button id={goId} variant="outline" loading={running} loadingText={`Asking ${asking(engine)}…`} onClick={() => void simulate()}><Icon name="play" />Simulate</Button>
+          <Button id={goId} variant="outline" loading={running} loadingText={`Asking ${asking(engine)}…`} onClick={() => void simulate()}><Icon name="play" />{simulateLabel(engine)}</Button>
           {running ? <Button variant="ghost" onClick={cancel}>Cancel</Button> : null}
         </Cluster>
         {explain ? <Text as="p" variant="note" id={noteId}>{noteText(engine)}</Text> : null}
@@ -208,7 +210,7 @@ function Result({ outcome: o, known, onCapability, onClear }: { outcome: Outcome
     <Card pad="md" gap="sm" role="status">
       <Cluster><Badge tone="danger">Invalid answer</Badge></Cluster>
       {asked}
-      <Text as="p" variant="strong">The AI's answer was not a valid decision</Text>
+      <Text as="p" variant="strong">The AI’s answer was not a valid decision</Text>
       {o.errors.length ? <Sentences items={o.errors} /> : <Text as="p" variant="note">No reason was given.</Text>}
       <Text as="p" variant="note">Nothing from it is shown on the graph.</Text>
       {o.who ? <Text as="p" variant="note">{whoLine(o.who)}</Text> : null}

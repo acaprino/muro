@@ -170,6 +170,66 @@ All four design choices were confirmed explicitly by the owner before implementa
 - The warning is strictly non-blocking (`blockers` stays empty) so owners keep
   full control while seeing cross-plugin surface dilution before syncing.
 
+Amendment of 2026-12-04. The owner read the note of the Sync page with eight
+plugins on three harnesses, all in sync: three lines that differed only in the
+harness name, under "Sync is not blocked. Review overlaps or exposed skill
+counts to keep automatic activation reliable." ("che senso hanno? quale valore
+aggiunto o utilità?", "dirmi che il sync non è bloccato, che senso ha se che il
+sync sia attivo è proprio lo scopo per cui muro è stato sviluppato?", then "gli
+avvisi devono essere veri warning", "non del tipo 'hey ciao sto
+funzionando!'"). So a warning is said only when there is something to decide.
+The threshold stays 15 and the warning stays non-blocking.
+
+- A count the person already synced is their choice, not a warning. `plan`
+  compares what the harness exposes now (the installed copies of the listed
+  plugins, and what is installed outside the list) with what it will expose
+  after the plan, and records a surface warning only when the plan raises the
+  count and the result is above 15: a new plugin, a plugin switched on again,
+  an update with more skills. Once the plan is applied the next plan says
+  nothing. The record in `surface_warnings` gains `installed_skills`.
+- Where a harness keeps its copy of a plugin in a form that is not a folder of
+  skills, the installed copy is taken to hold what the build holds: an update
+  that only adds skills is then not seen there.
+- `plan["warnings"]` holds one sentence for the harnesses that change alike
+  (`surface_messages` in `crates/muro-registry/src/service.rs`), not one per
+  harness. It says the change, who brings it, what it costs and what lowers
+  it: "Claude Code, Codex CLI and Antigravity CLI each go from 41 to 49 skills:
+  … Above 15 a host picks the right skill less often. Sync fewer plugins to a
+  harness, or harmonize a package into fewer, wider entries."
+- The note of the Sync page adds no sentence of its own: it no longer says that
+  Sync is not blocked.
+- The overlap warnings are unchanged: two plugins that answer for one skill is
+  a state that stays wrong until the list changes.
+- The same holds for the page's own note (the owner, same day: "anche il green
+  everything in sync occupa spazio inutile", "perché non dovrebbe essere in
+  sync?", "al massimo aggiungi un semaforo segnalatore", "nella toolbar, o status
+  bar"). In sync the Sync page draws no note: the chip *In sync* of the status
+  row says it, there as on the other pages (`noteShown` in
+  `apps/desktop/src/pages/sync/words.ts`). The note stays for every other
+  state, a check and an apply under way included.
+- The owner then asked for the page's state and warnings to be reviewed with
+  the design package of the suite ("Usa muiux"). What changed, each for a reason
+  of that review:
+  - The sentence names the plugins that add skills and by how many ("…each go
+    from 41 to 49 skills: A adds 1 and B adds 7"), not every plugin of the
+    harness with its count: the cause is read, not worked out. Each entry of
+    `by_plugin` gains `installed_skills`, so the whole list is still on record.
+  - The overlap warnings keep their cases and say them in plain words with what
+    to do: "X and Y both replace Z, so a host has more than one answer for the
+    same request. Keep one of them on this harness." and "Z is still installed
+    beside X, which replaces it, … Uninstall Z there, or switch it off." The
+    words "co-authoritative skill overlap" are gone.
+  - The note's title says what is at stake, *A host may pick the wrong skill*,
+    on the page and in the review sheet (`WARNINGS_TITLE`), never a count. One
+    warning is the note's sentence, several are its list.
+  - The sync note, the harness note and the warnings are one group, closer to
+    each other than to the heading and the table.
+  - What a check finds is told to a screen reader: the head of the page and
+    that group are one polite live region that stays for the page's life. The
+    notes are still not alerts, which would be read again at each return to
+    the page. No screen reader was run: what is told was read from the changes
+    inside the live regions in a browser.
+
 ## Rejected alternatives (invariants preserved)
 
 - **Extending `eval-cases.json` instead of a separate `trigger-eval-cases.json`:**

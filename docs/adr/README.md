@@ -365,4 +365,20 @@ opt-in `plugin.turn_reminder` for Claude Code/Antigravity) with `state_anchor`,
 and non-blocking Sync `surface_warnings` above 15 exposed skills per harness.
 Proposed: decisions are the owner's; the text is not separately approved.
 
-[ADR-0043](ADR-0043-coordinator-transport-and-state.md) records how generated plugins pass structured requests and keep resumable state in the user profile.
+[ADR-0043](ADR-0043-coordinator-transport-and-state.md) records how generated plugins pass structured requests and keep resumable state in the user profile. Its amendment of 2026-12-04 records what whole jobs in live host sessions found and what the runtime and the
+generated skill answer since: the arguments of the next call in every answer, tools by name in an area, the
+capabilities whose prerequisites are judged, outputs handed over as data, and where the method is. Proposed: the
+request to correct the engine is the owner's; the text is not separately approved.
+
+[ADR-0018](ADR-0018-checks-scoped-to-the-step-intent.md) has an amendment of 2026-12-04: intake, harmonization and
+review put one question to every check of every capability (can a task lack what the check examines?), so that a
+check's premise is declared in `check_conditions` also in a capability with one intent, and the refusal of an
+undeclared `not-applicable` says what is left to record. Proposed: the request to correct the engine is the owner's;
+the text is not separately approved.
+
+[ADR-0009](ADR-0009-pin-mode-per-source.md) has an amendment of 2026-12-04: an upstream with no release or tag, or
+whose newest release lacks what the package uses, is held at the commit that was read (`pin: static`) and moves by a
+reviewed re-pin; `head` is for a source the owner asks to follow commit by commit. `muro init` takes `--static`,
+`muro baseline` says where the upstream of a held source is, and `muro repin --to` and the desktop's Move pin move a
+held source to a commit that is named.
+Proposed: the rule is the owner's; the text is not separately approved.

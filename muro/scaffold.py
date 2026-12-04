@@ -1,8 +1,9 @@
 """Scaffold a single-source package from a repository link, pinned and gated.
 
 Mechanics only: pin resolution follows AGENTS.md ("Adding or re-pinning a
-source"): the newest non-prerelease tag, or the upstream HEAD when there is no
-tag. The intake goal, the selection and the license declaration are the
+source"): the newest non-prerelease tag; for an upstream with no tag, the
+commit that is its HEAD now, held as `static` or, when asked, followed as
+`head`. The intake goal, the selection and the license declaration are the
 caller's; the license gate (`check_sources`) verifies the declaration against
 the pinned objects before anything is written as valid.
 """
@@ -18,15 +19,21 @@ from .core import SLUG_PATTERN, validate_plugin_identity
 from .sources import check_sources
 
 
-def resolve_pin(base_dir: Path, remote: str, release: str | None, head: bool) -> dict[str, Any]:
-    """The pin fields for a new source: release tag + commit, or HEAD commit."""
-    if head:
+def resolve_pin(base_dir: Path, remote: str, release: str | None, head: bool, static: bool = False) -> dict[str, Any]:
+    """The pin fields for a new source: release tag + commit, or the commit that is the upstream HEAD now.
+
+    `static` holds that commit until a reviewed move; `head` follows the upstream, so each of its commits stops
+    the check until the pin is moved. Only one way of pinning is asked at a time.
+    """
+    if sum((release is not None, head, static)) > 1:
+        raise ValueError("pass one of --release <tag>, --static and --head")
+    if head or static:
         lines = _ls_remote(base_dir, remote, "HEAD")
         sha = next((p[0] for p in (line.split() for line in lines.splitlines())
                     if len(p) == 2 and p[1] == "HEAD"), None)
         if not sha:
             raise ValueError("upstream reports no HEAD")
-        return {"pin": "head", "commit": sha}
+        return {"pin": "static" if static else "head", "commit": sha}
     tags = _tags(_ls_remote(base_dir, remote, options=("--tags",)))
     if release is None:
         candidates = []
@@ -36,7 +43,8 @@ def resolve_pin(base_dir: Path, remote: str, release: str | None, head: bool) ->
                 continue
             candidates.append((parts[1], name))
         if not candidates:
-            raise ValueError("no release tags found; pass --release <tag> or --head")
+            raise ValueError("no release tags found; pass --static to hold the commit that is there now, "
+                             "--head to follow every upstream commit, or --release <tag>")
         release = max(candidates)[1]
     if release not in tags:
         raise ValueError(f"tag {release} not found upstream")
@@ -51,7 +59,8 @@ def _source_id(remote: str) -> str:
 
 
 def scaffold_package(directory: Path, remote: str, *, slug: str | None, license_name: str,
-                     goal: str, selected: list[str], release: str | None, head: bool) -> Path:
+                     goal: str, selected: list[str], release: str | None, head: bool,
+                     static: bool = False) -> Path:
     """Write <directory>/sources.json for one pinned source and verify it.
 
     The directory is the new package's root; it must not already hold a
@@ -70,7 +79,7 @@ def scaffold_package(directory: Path, remote: str, *, slug: str | None, license_
         manifest_path = directory / "sources.json"
         if manifest_path.exists():
             raise ValueError(f"{manifest_path} already exists; edit it or choose another directory")
-        pin = resolve_pin(directory, remote, release, head)
+        pin = resolve_pin(directory, remote, release, head, static)
         local = Path(remote)
         repo_field = {"repo_path": str(local.resolve())} if local.exists() else {"repo_url": remote}
         source: dict[str, Any] = {

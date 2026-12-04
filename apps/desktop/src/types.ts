@@ -29,9 +29,10 @@ export interface JobActivity { action:string|null; updated:number|null }
 export interface Job { id:string; kind?:'project'; plugin_id?:string; harness?:string; project_id?:string; operation?:string; title?:string; file?:string; status:string; phase:string; budget_usd:number|null; model?:string; log_path:string; message:string; time:string|number; activity?:JobActivity|null; cost_usd?:number }
 /** Epoch seconds as text, or null while it never happened; the overall fields are those of the last full plan, and `errors` is the sources the last check could not resolve (null before any check). */
 export interface SyncTimes { checked:string|null; synced:string|null }
-/** Non-blocking activation-surface warnings produced by `plan` and persisted in `sync` on full checks. */
+/** Non-blocking activation-surface warnings produced by `plan` and persisted in `sync` on full checks. A `SurfaceWarning` is there only for a harness whose plan raises
+ * its skills above the threshold: from `installed_skills`, what it exposes now, to `exposed_skills`. */
 export interface PlanOverlap { target_id:string; replaced:string; plugin_ids:string[]; kind:'shared_replacement'|'installed_original'; installed_id?:string }
-export interface SurfaceWarning { target_id:string; exposed_skills:number; threshold:number; by_plugin:{plugin_id:string;name:string;skills:number}[]; unmanaged_skills?:number }
+export interface SurfaceWarning { target_id:string; installed_skills?:number; exposed_skills:number; threshold:number; by_plugin:{plugin_id:string;name:string;installed_skills?:number;skills:number}[]; unmanaged_skills?:number }
 /** `installed_since`: the counts were dropped because a plugin was installed on its own since the last full check (the list did not change). */
 export interface SyncStatus { last_check:string|null; last_sync:string|null; revision:number|null; pending:number|null; blockers:number|null; errors:number|null; plan?:Plan|null; observation?:string; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[]; installed_since?:boolean; targets:Record<string,SyncTimes> }
 /** Apply adds a verified count, its outcome, deferred changes and blockers, and the number of removals skipped by request. */
@@ -86,8 +87,9 @@ export type ProjectOperation = ChangeOperation|'create'|'rebuild';
 export type VersionStep = 'patch'|'minor'|'major';
 /** What a change of an instruction file says: the file written whole, or `text` null to remove it. */
 export type InstructionEdit = { path:string; text:string|null };
-/** How one input's pin stands against its upstream (`project_updates`, from `muro baseline`): `behind` names the newest release or commit in `upstream`. */
-export interface ProjectUpdate { id:string; pin:string; pinned:string; upstream:string|null; status:'current'|'behind'|'frozen'|'drifted'|'unknown'|'error'; note:string }
+/** How one input's pin stands against its upstream (`project_updates`, from `muro baseline`): `behind` names the newest release or commit in `upstream`. A `frozen` input stays frozen
+ * whatever its upstream did: when that is at another commit, `upstream` names it and `upstream_commit` is the whole commit, which a Move pin can name. */
+export interface ProjectUpdate { id:string; pin:string; pinned:string; upstream:string|null; upstream_commit?:string; status:'current'|'behind'|'frozen'|'drifted'|'unknown'|'error'; note:string }
 /** What `release_project` answers, the document `muro project release` prints: where the file went (`repository` without a user name or a password, `branch`, `file`), the `version` and its `tag`,
  * whether a commit was `pushed` (false when the repository already holds this file) and which, whether it carries the release workflow (`initialized`), and `reason`: what happened, in a sentence
  * or two, then the command's warnings. */

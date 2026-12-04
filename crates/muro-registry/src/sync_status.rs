@@ -34,7 +34,7 @@ pub fn invalidate_plan(root: &Path, counts: bool) -> Result<()> {
 }
 
 /// The state before any check, and what a record that cannot be read stands for.
-fn unrecorded() -> Value {
+pub(crate) fn unrecorded() -> Value {
     json!({"last_check":null,"last_sync":null,"revision":null,"pending":null,"blockers":null,"errors":null,"targets":{}})
 }
 

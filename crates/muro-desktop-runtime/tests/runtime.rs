@@ -784,13 +784,8 @@ fn sync_now_applies_what_it_can_and_leaves_the_removals_for_a_person_to_confirm(
 }
 
 /// A factory that refuses a source's license the way the real one does: it keeps the arguments it
-/// was called with, as the stand-in of `common` does, and says why on stderr with exit code 1.
+/// was called with (`common::RECORD`, as the stand-in of `common` does), and says why on stderr with exit code 1.
 const REFUSING_FACTORY: &str = r#"
-import json, sys
-from pathlib import Path
-
-with open(Path(__file__).resolve().parent / "calls.ndjson", "a", encoding="utf-8") as log:
-    log.write(json.dumps({"args": sys.argv[1:]}) + "\n")
 print("no file in the source is the complete MIT or Apache-2.0 text the factory accepts", file=sys.stderr)
 sys.exit(1)
 "#;
@@ -812,7 +807,7 @@ fn adaptation_refuses_a_source_that_cannot_succeed_before_it_creates_anything() 
     fs::create_dir_all(licensed.temp.path().join(".git")).unwrap();
     let factory = licensed.temp.path().join("factory");
     fs::create_dir_all(&factory).unwrap();
-    fs::write(factory.join("muro_build.py"), REFUSING_FACTORY).unwrap();
+    fs::write(factory.join("muro_build.py"), format!("{}{REFUSING_FACTORY}", common::RECORD)).unwrap();
     let current = muro_desktop_runtime::request(&licensed.data(), "registry", json!({})).unwrap();
     let mut settings = current["settings"].clone();
     settings["python"] = json!(common::python());
@@ -1148,18 +1143,20 @@ fn a_request_during_a_held_registry_lock_succeeds_once_the_lock_is_released() {
         .unwrap();
     lock.try_lock_exclusive().unwrap();
     let data = registry.data();
-    assert!(muro_desktop_runtime::request(&data, "snapshot", json!({})).unwrap_err().to_string().contains("Registry is busy"));
+    let snapshot = muro_desktop_runtime::request(&data, "snapshot", json!({})).unwrap();
+    assert_eq!(snapshot["registry"]["targets"].as_array().unwrap().len(), 1);
+    assert!(muro_desktop_runtime::request(&data, "registry", json!({})).unwrap_err().to_string().contains("Registry is busy"));
     let release = thread::spawn(move || {
         thread::sleep(Duration::from_millis(400));
         drop(lock);
     });
     let started = std::time::Instant::now();
-    let snapshot = muro_desktop_runtime::cli::retry_while_busy(Duration::from_secs(10), Duration::from_millis(50), || {
-        muro_desktop_runtime::request(&data, "snapshot", json!({}))
+    let registry = muro_desktop_runtime::cli::retry_while_busy(Duration::from_secs(10), Duration::from_millis(50), || {
+        muro_desktop_runtime::request(&data, "registry", json!({}))
     })
     .unwrap();
     assert!(started.elapsed() >= Duration::from_millis(300), "it did not wait for the lock");
-    assert_eq!(snapshot["registry"]["targets"].as_array().unwrap().len(), 1);
+    assert_eq!(registry["targets"].as_array().unwrap().len(), 1);
     release.join().unwrap();
 }
 
@@ -1228,7 +1225,10 @@ fn continuous_watcher_fingerprint_detects_local_harness_and_project_changes_and_
     fs::write(root.join(".muro-plugin-writer.lock"), b"").unwrap();
     fs::create_dir(plugins.join(".install-123")).unwrap();
     fs::write(temp.path().join("stored.mp"), b"remote checkout").unwrap();
-    assert_eq!(fingerprint(), before, "ignore the lock, staging and remote checkout");
+    for session in ["state_5.sqlite", "state_5.sqlite-wal", "thread_history_1.sqlite-shm"] {
+        fs::write(root.join(session), b"new session activity").unwrap();
+    }
+    assert_eq!(fingerprint(), before, "ignore lock, staging, remote checkout and session databases");
 
     // Adding a plugin file in a watched subdirectory changes the fingerprint.
     fs::write(plugins.join("rogue.json"), b"{}").unwrap();

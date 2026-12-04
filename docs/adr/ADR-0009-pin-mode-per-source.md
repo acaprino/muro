@@ -127,3 +127,58 @@ record of 2026-11-10.
 
 Run `python -m pytest -q tests/test_pin_modes.py` and
 `python muro_build.py --check-sources`.
+
+## Amendment of 2026-12-04: an upstream without releases is held, not followed
+
+On 2026-12-04 the release of two packages built with Muro stopped at the gate because a source that follows its
+upstream's head had a new upstream commit: one package at two sources, the other at one, whose selected files had not
+changed at all. Six packages hold 34 sources: 19 pinned to a release, 3 held at a commit and 12 that followed a head.
+Of the 12, 11 come from 10 repositories that publish no release or tag; in the thirty days before, three of those
+repositories had 179, 178 and 39 commits and the other seven from 0 to 3. The twelfth has releases, but its newest is
+132 commits behind the commit the package was harmonized on and lacks a script the package runs.
+
+Owner, 2026-12-04: "io farei non il pin sulle head, ma sulle release più recenti, se ci sono sistemi di release per
+tutti"; asked what to do where there is none, "Static tutte e 12"; then "Lo metterei anche come best practice in
+muro, in generale questo." The rule is the owner's; its wording here and the option below are implementation choices,
+not separately approved.
+
+1. **An upstream that publishes releases is pinned to one**, the newest non-draft, non-prerelease tag. Unchanged.
+2. **An upstream with no release or tag is held**: `pin: static` at the commit the intake read. It moves by the
+   re-pin procedure of AGENTS.md when the owner asks, not when the upstream pushes.
+3. **So is an upstream whose newest release lacks what the package uses.** The capability's `## Sources` line says
+   why the source is not on that release; it goes back to `pin: release` when a release holds those files.
+4. **`head` is for a source the owner asks to follow commit by commit**, knowing that each upstream commit stops
+   `--check-sources`, `--build` and the release of a store until the pin is moved, also when no selected file changed.
+
+This replaces the sentence of the Decision that an upstream with no release or tag is pinned in `head` mode, and the
+one that no source uses `static`. The three modes, their checks and the invariants are unchanged.
+
+`muro init`, `muro absorb` and the `init_package` tool take `--static` (`static`): the commit that is the upstream
+HEAD now, written with `pin: static`. Without a release tag and without an option they still refuse, and the refusal
+names `--static` first. More than one of `--release`, `--static` and `--head` is refused; before, `--head` silently
+won over `--release`. The contract the desktop gives its agent says the same in one clause.
+
+Cost per task: none at run time, since the pin mode is read only when a package is checked and built. A build asks
+the remote one question less for a held source (that the commit exists, not where the head is).
+
+Holding gave up two things: `muro baseline` reported a held source as `frozen` and said nothing of its upstream, and
+`muro repin` and the desktop's Move pin refused a held source, so its update was a whole change run. The owner was
+told and asked whether to close both ("Ok", the same day):
+
+5. **`muro baseline` says where the upstream of a held source is.** The row stays `frozen` and the exit code stays
+   `0`: a held source is never behind. The note says whether the upstream is still at the held commit; when it is
+   not, `upstream` names its HEAD and the JSON row carries `upstream_commit`, the whole commit. An upstream that
+   cannot be read leaves the row as it was. It does not count the commits between the two: that needs the history,
+   which this command never downloads.
+6. **A held source moves to a commit that is named**, by the same comparison as any other pin (ADR-0040): `muro
+   repin <id> --to <full commit>` moves it with no AI when every selected file, the license and the NOTICE are byte
+   for byte the same and no unread file appeared, and says why otherwise. With no commit named it stays: nothing,
+   in the factory or in the desktop, moves a held source by itself. In the desktop, Move pin is on for a frozen
+   input, its field cannot be left empty, and Check for updates fills it with the latest commit of the upstream for
+   the person to accept or replace; a move that is not mechanical is the AI run of the re-pin procedure, as for any
+   input.
+
+Cost of these two: one `git ls-remote` for each held source in each `baseline` report, where there was none (the
+desktop asks for a report when the Move pin dialog opens and before a change run). Nothing at run time of a plugin.
+
+Results and what was not run: `docs/verification/2026-12-04-sources-held-not-followed.md`.

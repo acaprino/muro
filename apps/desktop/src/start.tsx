@@ -4,7 +4,7 @@ import { defineApp, startApp } from '@acaprino/imago';
 import '@acaprino/sigrid/styles.css';
 import '@acaprino/sigrid/graph.css';
 import type { Transport } from './types.ts';
-import { RegistryProvider } from './state/registry.tsx';
+import { RegistryProvider, type RegistryProviderProps } from './state/registry.tsx';
 import { App } from './App.tsx';
 
 /** Muro for the shell: its one colour, and the keys its choices are kept under (`muro.theme` and `muro.zoom` are the earlier window's). */
@@ -16,5 +16,5 @@ const MURO = defineApp({
 });
 
 /** Draws Muro in `root`, reaching the service through `transport`. Returns how to take it away. */
-export const start = (root: HTMLElement, transport: Transport): (() => void) =>
-  startApp(MURO, root, <RegistryProvider transport={transport}><App /></RegistryProvider>);
+export const start = (root: HTMLElement, transport: Transport, onBackgroundSync?: RegistryProviderProps['onBackgroundSync']): (() => void) =>
+  startApp(MURO, root, <RegistryProvider transport={transport} onBackgroundSync={onBackgroundSync}><App /></RegistryProvider>);

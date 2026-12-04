@@ -1,10 +1,13 @@
 import type { CheckProgress, Transport } from './types.ts';
 
-/** What the page sends beside the queue (see `serial`): the one list `mountApp` uses. `discover` runs Mukade and `models` the coding agent; `simulate` lasts as long as the AI takes and holds no registry lock,
- * and `cancel_simulation` must reach the service while it runs: behind the queue, a simulation would freeze every other action of the window and Cancel would wait for the run it stops.
- * The same holds for the AI jobs of the project write side: `jobs` (the poll that follows a run) and `cancel_job` must not wait behind a long `project_updates` or `edit_project`.
- * `projects` and `project` read the registry without its lock and then wait for a Python process each: behind the queue, opening Projects would wait for a whole check. */
-export const ALONE: readonly string[] = ['discover', 'models', 'simulate', 'cancel_simulation', 'jobs', 'cancel_job', 'env_present', 'pick_file', 'pick_folder', 'projects', 'project'];
+/** Requests that can run during a registry check or apply. The native shell allows the same
+ * operations through its sync gate. File and folder pickers are handled by the shell itself. */
+export const ALONE: readonly string[] = [
+  'autostart', 'cancel_job', 'cancel_simulation', 'create_project', 'discover',
+  'edit_project', 'env_present', 'extract_project', 'jobs', 'mcp_status', 'models',
+  'open_folder', 'pick_file', 'pick_folder', 'project', 'project_job', 'project_updates',
+  'projects', 'rebuild_project', 'release_project', 'set_autostart', 'simulate', 'snapshot', 'status',
+];
 
 /** The page's requests wait for each other, in the order they were made. The service takes its registry lock without waiting
  * and refuses a second request that arrives meanwhile ("Registry is busy"), and the page sends such a pair by itself: `adopt`

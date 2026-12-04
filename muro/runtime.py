@@ -15,7 +15,7 @@ import time
 from typing import Any
 import uuid
 
-from .core import CHECK_STATUSES, parse_capability, parse_router, validate_capabilities_and_router
+from .core import CHECK_STATUSES, Capability, parse_capability, parse_router, validate_capabilities_and_router
 from .delivery import (PACKAGE_SERVER_ACTION, allows_empty_catalog, load_delivery, validate_delivery,
                        unregistered_active_hooks)
 from .entries import load_entries
@@ -90,6 +90,13 @@ def compact_catalog(catalog: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for entry in catalog]
 
 
+def area_view(entry: dict[str, Any]) -> dict[str, Any]:
+    """One capability as an area shows it: every field, with each tool by name and whether it is required."""
+    if not entry.get("tools"):
+        return entry
+    return {**entry, "tools": [{key: value for key, value in tool.items() if key != "purpose"} for tool in entry["tools"]]}
+
+
 def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
                     entries: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Compact catalog with full detail for `focus` and an index of every other capability.
@@ -100,12 +107,14 @@ def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
     outside the focus and any non-empty `outputs`/`reads` maps per capability), so it grows with
     the entries, not with the capabilities. A package without entries, and a capability no entry
     lists, keep one line per capability with its role, intent descriptions and non-empty
-    `outputs`/`reads`.
+    `outputs`/`reads`. A capability that is in focus through its entry comes as `area_view` gives
+    it; one named by its own id comes whole.
     """
     known = {entry["id"] for entry in catalog}
     # A discovery entry's name stands for its capabilities: the host names the areas the result needs
     # from its own skill list in the first call, without a second call to read them (ADR-0037).
     areas = {item["name"]: item["capabilities"] for item in entries or []}
+    by_name = focus & known
     focus = {cap for name in focus for cap in (areas.get(name, [name]) if name not in known else [name])}
     unknown = sorted(focus - known)
     if unknown:
@@ -128,7 +137,10 @@ def focused_catalog(catalog: list[dict[str, Any]], focus: set[str],
     by_id = {entry["id"]: entry for entry in compact}
     read_keys = {key for entry in compact for key in entry.get("reads", [])}
     focused_outputs = {key for cid in focus for key in by_id[cid].get("outputs", [])}
-    result = [entry for entry in compact if entry["id"] in focus]
+    # A whole area is read to choose among its capabilities: what each one uses a tool for is not needed
+    # for that and was most of an answer too long for a host to keep inline (live runs, 2026-12-03). A
+    # capability the host names by id comes with it, and so does every step.
+    result = [entry if entry["id"] in by_name else area_view(entry) for entry in compact if entry["id"] in focus]
     indexed: set[str] = set()
     for item in entries:
         outside = [cap for cap in item["capabilities"] if cap in known and cap not in focus]
@@ -438,6 +450,20 @@ class Coordinator:
         archive = self.state_dir / "archive" / uuid.uuid4().hex
         shutil.copytree(self.state_dir, archive, ignore=shutil.ignore_patterns("archive", ".write-lock", "context-outputs.json"))
 
+    def _call(self, action: str, **arguments: Any) -> dict[str, Any]:
+        """The arguments of the coordinator tool call that hands the next thing over (ADR-0043).
+
+        A host can call the tool before it has read its schema; every answer therefore carries the
+        call that follows it, with the values the runtime knows filled in and the host's own marked.
+        """
+        return {"action": action, "project": str(self.project_root), **arguments}
+
+    @staticmethod
+    def _outputs_shape(cap: Capability) -> dict[str, str]:
+        return {key: "<text>" for key in cap.outputs}
+
+    _CHECK_SHAPE = {"name": "<one of checks>", "status": "pass|fail|not-tested", "evidence": "<what was run or observed>"}
+
     def _step(self, plan: list[str], state: dict[str, Any]) -> dict[str, Any]:
         if not plan:
             return self._checks_result(state)
@@ -460,6 +486,10 @@ class Coordinator:
                            "step first; the result is the next step.")
         result["submit"] = (f'step --project "{self.project_root}" --map-id {state["map_id"]} --capability {plan[0]} '
                             f'--step-json <json>')
+        payload: dict[str, Any] = {"outputs": self._outputs_shape(self.capabilities[step_capability(plan[0])])}
+        if result["checks"]:
+            payload["checks"] = [dict(self._CHECK_SHAPE)]
+        result["submit_arguments"] = self._call("step", map_id=state["map_id"], capability=plan[0], payload=payload)
         return result
 
     def _instruction(
@@ -501,6 +531,8 @@ class Coordinator:
             # required_outputs unrecorded (live run, 2026-11-14).
             result["submit"] = (f'record --project "{self.project_root}" --direct --capability {cap_id} '
                                 f'--outputs-json <json>')
+            result["submit_arguments"] = self._call("record", direct=True, capability=cap_id,
+                                                    payload=self._outputs_shape(cap))
         return result
 
     def _effective_checks(self, state: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -542,6 +574,9 @@ class Coordinator:
             "submit_check": (f'check --project "{self.project_root}" --map-id {state["map_id"]} --capability <owner> '
                              f'--result-json <json>'),
             "submit_complete": f'complete --project "{self.project_root}" --map-id {state["map_id"]}',
+            "submit_check_arguments": self._call("check", map_id=state["map_id"], capability="<owner>",
+                                                 payload=[dict(self._CHECK_SHAPE)]),
+            "submit_complete_arguments": self._call("complete", map_id=state["map_id"]),
         }
         if conditions:
             result["check_conditions"] = conditions
@@ -594,6 +629,17 @@ class Coordinator:
         context = self._context(task, stack)
         if classification is None:
             if compact:
+                catalog = (compact_catalog(self.catalog) if focus is None
+                           else focused_catalog(self.catalog, focus, self.entries))
+                # The rule is in the classification rules; the names are here, where the host decides (ADR-0019):
+                # a selection whose prerequisite did not apply came without its judgment (live runs, 2026-12-03).
+                judged = {entry["id"]: [need["capability"] for need in entry["needs"]]
+                          for entry in catalog if entry.get("needs")}
+                decision = {**context, "status": "selected|no_match|needs_clarification",
+                            "selections": [{"capability": "<catalog id>", "intent": "<one of its intent ids>",
+                                            "reason": "<why its outcome is required>"}],
+                            "reason": "<overall justification>", "questions": []}
+                again = {"stack": context["stack_tokens"]} if context["stack_tokens"] else {}
                 # The rules are embedded in SKILL.md, loaded once per session; only data travels here.
                 return {
                     "mode": "classification-required",
@@ -607,10 +653,14 @@ class Coordinator:
                                         "with --focus <ids> (capability ids or entry names, comma-separated, together with "
                                         "the ones already in focus) to "
                                         "read its intents, exclusions, tools and constraints, then select it: the plan "
-                                        "covers the whole request, not only the capabilities in focus.")),
+                                        "covers the whole request, not only the capabilities in focus.")
+                                     + ("" if focus is None or not self.entries else
+                                        " Tools come by name; each step says what it uses them for, and so does "
+                                        "--focus <capability id>.")),
                     "state_dir": str(self.state_dir),
-                    "catalog": (compact_catalog(self.catalog) if focus is None
-                                else focused_catalog(self.catalog, focus, self.entries)),
+                    **({"needs_to_judge": judged} if judged else {}),
+                    "submit_arguments": self._call("plan", task=task, **again, payload=decision),
+                    "catalog": catalog,
                 }
             return {
                 "mode": "classification-required",
@@ -709,7 +759,8 @@ class Coordinator:
             if missing:
                 raise ValueError(f"Cannot preserve incomplete step '{step_ref}': missing outputs {missing}")
             if step_ref not in full_plan:
-                raise ValueError(f"Cannot preserve step '{step_ref}': not present in new plan")
+                raise ValueError(f"Cannot preserve step '{step_ref}': not present in new plan "
+                                 f"({', '.join(full_plan)}); preserve only steps the new plan has")
             if self._step_intent(old_route, step_ref) != self._step_intent(route, step_ref):
                 raise ValueError(f"Cannot preserve step '{step_ref}': its selected intent changed")
             if "fail" in old_checks[step_ref].values():
@@ -755,6 +806,10 @@ class Coordinator:
         initial_results: list[dict[str, str]] = []
         if amend:
             if raw is None or raw.get("map_status") == "completed":
+                if raw is not None:
+                    raise ValueError("--amend needs an active map and the last one is completed: repeat this plan call "
+                                     "without --amend to start a new map; add --preserve-completed <step ids> for the "
+                                     "completed steps whose outputs still hold")
                 raise ValueError("--amend needs an active map; plan without --amend to start one")
             self._validate_state(raw)
         # The host judges semantic validity and explicitly names reusable steps.
@@ -792,6 +847,27 @@ class Coordinator:
         plan = self._plan(state["task"], set(state["stack_tokens"]), state["classification"], outputs_override=set(state["outputs"]))
         return self._step(plan, state)
 
+    @staticmethod
+    def _output_texts(cap: Capability, outputs: dict[str, Any]) -> dict[str, str]:
+        """The declared outputs of one capability, each as nonempty text.
+
+        Outputs are recorded as text. A host that hands over an object or a list meant that
+        data: it is recorded as its JSON, the same text the host would have had to write.
+        """
+        required = set(cap.outputs)
+        missing = sorted(required - set(outputs))
+        if missing:
+            raise ValueError(f"Missing outputs for {cap.id}: {', '.join(missing)}")
+        if set(outputs) != required:
+            raise ValueError(f"Unexpected outputs for {cap.id}: {', '.join(sorted(set(outputs) - required))}")
+        texts = {key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) and value else value
+                 for key, value in outputs.items()}
+        bad = sorted(key for key, value in texts.items() if not isinstance(value, str) or not value.strip())
+        if bad:
+            raise ValueError(f"Output values must be nonempty strings: {', '.join(bad)} "
+                             f"{'is' if len(bad) == 1 else 'are'} not. Nothing was recorded")
+        return texts
+
     def _validate_and_stage_outputs(
         self,
         state: dict[str, Any],
@@ -808,17 +884,10 @@ class Coordinator:
         if active_step != capability:
             raise ValueError(f"Outputs are bound to capability {capability}, but the active step is {active_step}; nothing was recorded")
         cap = self.capabilities[step_capability(active_step)]
-        required = set(cap.outputs)
-        stored = {f"{active_step}.{k}" if "#" in active_step else k: v for k, v in outputs.items()}
-        if any(key in state["outputs"] for key in stored):
+        if any(key in state["outputs"] for key in step_output_keys(active_step, list(outputs))):
             raise ValueError("Outputs already recorded; start a new map instead of overwriting evidence")
-        missing = sorted(required - set(outputs))
-        if missing:
-            raise ValueError(f"Missing outputs for {cap.id}: {', '.join(missing)}")
-        if set(outputs) != required:
-            raise ValueError(f"Unexpected outputs for {cap.id}: {', '.join(sorted(set(outputs) - required))}")
-        if any(not isinstance(value, str) or not value.strip() for value in outputs.values()):
-            raise ValueError("Output values must be nonempty strings")
+        outputs = self._output_texts(cap, outputs)
+        stored = dict(zip(step_output_keys(active_step, list(outputs)), outputs.values()))
         if verify_files:
             for key, val in outputs.items():
                 if cap.output_types.get(key) == "path" and not val.startswith("not requested"):
@@ -845,7 +914,8 @@ class Coordinator:
                 f"{', '.join(scoped)}. Nothing was recorded; record a check only on the step it verifies")
         if item["status"] == "not-applicable" and item["name"] not in cap.check_conditions:
             raise ValueError(f"Check {item['name']} declares no condition, so it applies to every {capability} step: "
-                             "record pass, fail or not-tested")
+                             "record pass, fail or not-tested, and where what it examines was absent in this task, "
+                             "say so in the evidence")
         return {**item, "capability": capability}
 
     def record(self, outputs: dict[str, str], map_id: str, capability: str, verify_files: bool = False) -> dict[str, Any]:
@@ -906,15 +976,7 @@ class Coordinator:
             raise ValueError("Outputs must be a JSON object")
         if not isinstance(capability, str) or capability not in self.capabilities:
             raise ValueError(f"Unknown capability for direct output handoff: {capability}")
-        cap = self.capabilities[capability]
-        required = set(cap.outputs)
-        missing = sorted(required - set(outputs))
-        if missing:
-            raise ValueError(f"Missing outputs for {cap.id}: {', '.join(missing)}")
-        if set(outputs) != required:
-            raise ValueError(f"Unexpected outputs for {cap.id}: {', '.join(sorted(set(outputs) - required))}")
-        if any(not isinstance(value, str) or not value.strip() for value in outputs.values()):
-            raise ValueError("Output values must be nonempty strings")
+        outputs = self._output_texts(self.capabilities[capability], outputs)
         with self._transaction():
             current = self._direct_outputs()
             current.update(outputs)

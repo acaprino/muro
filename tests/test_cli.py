@@ -62,6 +62,22 @@ def test_baseline_head_and_static_pins(tmp_path):
     assert rows[0]["status"] == "frozen"
 
 
+def test_baseline_says_where_the_upstream_of_a_held_source_is_and_keeps_it_frozen(tmp_path):
+    """A held source follows nothing, so the row stays `frozen`; what its upstream did is news beside it, with the
+    whole commit for a move that names it. An upstream that cannot be read changes nothing."""
+    root, first, head = make_repo(tmp_path)
+    behind = baseline_report(manifest_for(root, first, "static"), tmp_path)[0]
+    assert behind["status"] == "frozen" and behind["pinned"] == first[:12]
+    assert behind["upstream"] == head[:12] and behind["upstream_commit"] == head
+    assert "the upstream is at another commit now" in behind["note"]
+    level = baseline_report(manifest_for(root, head, "static"), tmp_path)[0]
+    assert level["status"] == "frozen" and level["upstream"] is None and "upstream_commit" not in level
+    assert "the upstream is still at it" in level["note"]
+    gone = baseline_report(manifest_for(tmp_path / "missing", "a" * 40, "static"), tmp_path)[0]
+    assert gone["status"] == "frozen" and gone["upstream"] is None
+    assert gone["note"] == "a reviewed commit that follows nothing"
+
+
 def test_baseline_unreachable_remote_is_an_error_row_not_a_crash(tmp_path):
     manifest = manifest_for(tmp_path / "missing", "a" * 40, "head")
     rows = baseline_report(manifest, tmp_path)

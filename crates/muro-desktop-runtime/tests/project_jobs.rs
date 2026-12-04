@@ -765,13 +765,32 @@ fn a_move_pin_leaves_the_ai_only_the_inputs_that_need_it() {
 }
 
 #[test]
-fn a_move_pin_refuses_a_frozen_input_and_one_named_twice() {
+fn a_move_pin_refuses_a_frozen_input_with_no_commit_named_and_one_named_twice() {
     let home = Home::new().with_agent();
     let inputs = json!([{"id":"alpha","pin":"static"},{"id":"beta","pin":"head"}]);
     let file = home.listed("demo", json!({"plugin":plugin("Demo","demo"),"inputs":inputs}));
     let ask = |moves: Value| home.call("project_job", json!({"id":"demo","operation":"move_pin","digest":digest(&file),"budget_usd":1.0,"moves":moves}));
-    assert!(error_of(ask(json!([{"input":"alpha"}]))).contains("frozen"));
+    let refused = error_of(ask(json!([{"input":"alpha"}])));
+    assert!(refused.contains("frozen") && refused.contains("name the commit to move it to"), "{refused}");
+    assert!(error_of(ask(json!([{"input":"alpha","to":"  "}]))).contains("frozen"));
     assert!(error_of(ask(json!([{"input":"beta"},{"input":"beta"}]))).contains("named twice"));
+}
+
+#[test]
+fn a_frozen_input_moves_to_the_commit_that_is_named_with_no_ai_when_nothing_read_changed() {
+    let home = Home::new().with_agent();
+    let to = "c".repeat(40);
+    let inputs = json!([{"id":"alpha","pin":"static"},{"id":"beta","pin":"head"}]);
+    let file = home.listed("demo", json!({"plugin":plugin("Demo","demo"),"inputs":inputs,
+        "baseline":[row("alpha","static","frozen"), row("beta","head","current")],
+        "repin":{"alpha":{"status":"moved","from":"a".repeat(40),"to":to}}}));
+    let started = home.call("project_job", json!({"id":"demo","operation":"move_pin","digest":digest(&file),"budget_usd":1.0,
+        "moves":[{"input":"alpha","to":to}]})).unwrap();
+    let ended = finished(&home, &started);
+    assert_eq!(ended["status"], "completed", "{ended}");
+    assert!(!agent_ran(&home, &ended), "nothing for the AI to do");
+    let repins: Vec<Vec<String>> = calls(&home.factory).into_iter().filter(|args| args[0] == "repin").collect();
+    assert!(repins.iter().any(|args| args.contains(&"alpha".to_owned()) && args.contains(&format!("--to={to}"))), "{repins:?}");
 }
 
 #[test]
@@ -808,9 +827,35 @@ fn a_rebuild_of_a_file_that_changed_or_while_a_run_goes_is_refused() {
     assert!(error_of(home.call("rebuild_project", json!({"id":"demo","digest":"0".repeat(64)}))).contains("changed since it was opened"));
     let started = harmonize(&home, &file, "STUB:wait");
     agent_started(&home, &started);
-    assert!(error_of(home.call("rebuild_project", json!({"id":"demo","digest":digest(&file)}))).contains("Another AI run is in progress"));
+    assert!(error_of(home.call("rebuild_project", json!({"id":"demo","digest":digest(&file)}))).contains("already in progress for this project"));
     fs::write(job_dir(&home, &started).join("go"), "go").unwrap();
     finished(&home, &started);
+}
+
+#[test]
+fn rebuild_and_activity_are_available_during_an_unrelated_ai_run_and_sync_write() {
+    let home = Home::new().with_agent();
+    let demo = home.listed("demo", json!({"plugin":plugin("Demo","demo")}));
+    let other = home.listed("other", json!({"plugin":plugin("Other","other"),"commit_waits":true}));
+    let third = home.listed("third", json!({"plugin":plugin("Third","third")}));
+    let ai = harmonize(&home, &demo, "STUB:wait");
+    agent_started(&home, &ai);
+    let writer = fs::OpenOptions::new().write(true).open(home.data.join("writer.lock")).unwrap();
+    fs2::FileExt::try_lock_exclusive(&writer).unwrap();
+    let snapshot = home.call("snapshot", json!({})).unwrap();
+    assert_eq!(snapshot["registry"]["projects"].as_array().unwrap().len(), 3);
+    let build = home.call("rebuild_project", json!({"id":"other","digest":digest(&other)})).unwrap();
+    wait(&home, &build, |state| state["phase"] == project_jobs::SAVING);
+    home.call("recover_jobs", json!({})).unwrap();
+    assert_eq!(job_of(&home, &build)["status"], "running");
+    let another = home.call("rebuild_project", json!({"id":"third","digest":digest(&third)})).unwrap();
+    assert_eq!(finished(&home, &another)["status"], "completed");
+    fs::write(job_dir(&home, &build).join("go-commit"), "go").unwrap();
+    assert_eq!(finished(&home, &build)["status"], "completed");
+    assert_eq!(job_of(&home, &ai)["status"], "running");
+    drop(writer);
+    fs::write(job_dir(&home, &ai).join("go"), "go").unwrap();
+    assert_eq!(finished(&home, &ai)["status"], "completed");
 }
 
 #[test]

@@ -25,6 +25,12 @@ export function ReleaseDialog({ id, info, open, onOpenChange }: ChangeDialogProp
   const [failure, setFailure] = React.useState<string | null>(null);
   /** The request is on its way: a second press sends nothing. */
   const pending = React.useRef(false);
+  const visible = React.useRef(open);
+  React.useEffect(() => {
+    visible.current = open;
+    return () => { visible.current = false; };
+  }, [open]);
+  const close = () => { visible.current = false; onOpenChange(false); };
   // A dialog that opens starts from its first values and has not failed yet.
   const [was, setWas] = React.useState(open);
   if (open !== was) {
@@ -40,9 +46,12 @@ export function ReleaseDialog({ id, info, open, onOpenChange }: ChangeDialogProp
     setFailure(null);
     try {
       const done = await request<ProjectRelease>('release_project', releasePayload(id, info.digest, init));
-      onOpenChange(false);
+      if (visible.current) close();
       notify(releasedLine(done));
-    } catch (e) { setFailure(message(e)); }
+    } catch (e) {
+      if (visible.current) setFailure(message(e));
+      else notify(message(e), { kind: 'error' });
+    }
     finally {
       pending.current = false;
       setReleasing(false);
@@ -51,13 +60,14 @@ export function ReleaseDialog({ id, info, open, onOpenChange }: ChangeDialogProp
 
   return (
     <Dialog
+      drawer
       open={open}
-      onOpenChange={next => { if (!next && pending.current) return; onOpenChange(next); }}
+      onOpenChange={next => { if (next) onOpenChange(true); else close(); }}
       title={`Release ${name}?`}
       description={RELEASE_ABOUT}
       footer={(
         <>
-          <Button variant="outline" autoFocus data-autofocus="" disabled={releasing} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="outline" autoFocus data-autofocus="" onClick={close}>{releasing ? 'Continue in background' : 'Cancel'}</Button>
           <Button loading={releasing} loadingText="Releasing…" disabled={!facts || blocked !== null} onClick={() => void release()}>Release {name}</Button>
         </>
       )}

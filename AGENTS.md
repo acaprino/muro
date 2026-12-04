@@ -55,11 +55,11 @@ confirmed design choices within the requested scope. Use its components and
 never build a control of your own (the suite's rule above). Report conflicts and keep unresolved choices explicit.
 Run `npx --no sigrid-check apps/desktop/src` and `npx --no imago-check` before you
 say UI work is done: they read files and build nothing. They need the packages
-installed; the Tests workflow runs both, and both gate. Where they were not run, say
+installed; the Verify workflow runs both, and both gate. Where they were not run, say
 so. The rule `own-class` of `sigrid-check` is on
 (`sigrid-check.config.json`): no class, no style and no stylesheet. The
-artifact `muro-shots` of Tests holds every screen in both schemes, wide and narrow: look
-at it after a change of a screen.
+artifact `muro-shots` holds every screen in both schemes, wide and narrow: after a change of a
+screen, make it with `gh workflow run shots.yml --ref develop` and look at it.
 
 ## Product contract
 
@@ -242,8 +242,10 @@ installation, publication or replacement of existing dist output without request
   also travel as a raw file; ADR-0016 amendment). Every source
   declares `pin`: `release` (with `release`, the published tag its commit must
   be), `head` or `static`. Owner rule of 2026-11-10: pin published releases, not
-  an arbitrary commit; an upstream without releases follows `head`, and `static`
-  freezes a reviewed commit (ADR-0009). The license
+  an arbitrary commit. Owner rule of 2026-12-04: an upstream without releases is
+  held at the commit that was read (`static`), which moves only by a reviewed
+  re-pin; `head` is for a source the owner asks to follow commit by commit
+  (ADR-0009). The license
   is the root `LICENSE` unless `license_path` names the file that licenses the
   source's own folder; that file covers only paths under its folder, and a
   license deeper than the verified one always needs review (ADR-0005, ADR-0006).
@@ -542,10 +544,10 @@ of what changed, then push the branch and read the run.
 
 Owner rule of 2026-11-22 ("Muro non deve avere test su [il pacchetto]"): Muro's own CI and
 release never run a package's checks, so a problem of a package (a source that moved)
-cannot block them. The `Tests` workflow, which is Muro's Verify run (`.github/workflows/tests.yml`: every push to
-and pull request to `develop`, or `gh workflow run tests.yml --ref <branch>`; never the
-`develop` -> `main` pull request or `main`, whose commit the push to `develop` already
-verified) runs every Python test and the desktop job: no test names a package, nothing is
+cannot block them. The Verify workflow (`.github/workflows/verify.yml`, the suite's one file, with
+Muro's checks in `.github/verify.json`: every push to and pull request to `develop`, or
+`gh workflow run verify.yml --ref <branch>`; never the `develop` -> `main` pull request or `main`, whose commit the push to `develop` already
+verified) runs every Python test and the desktop checks: no test names a package, nothing is
 deselected, and a test that needs a whole package borrows the neutral fixture
 `tests/fixtures/package/` (`tests/routing_helpers.py`: `FIXTURE`, `copy_fixture`), whose
 sources are remotes that do not exist, so it is validated and never fetched or built. A
@@ -566,7 +568,7 @@ repository address). The records of what was decided and verified (`docs/adr/`,
 `docs/verification/`, `docs/releases/`, `docs/frd/`, `docs/mockups/`) keep the names they
 were written with (owner's answer of the same day: "Solo ciò che esegue"). Add nothing new
 that names a package. The rule is applied in full: the factory tests run on the neutral
-fixture, inside the `Tests` run; no package, package test or package workflow lives in this repository; and no passage
+fixture, inside the Verify run; no package, package test or package workflow lives in this repository; and no passage
 of this file names a package.
 
 Run `python -m pytest -q` and `python muro_build.py --manifest
@@ -641,7 +643,13 @@ declares `mcp_servers` (run of 2026-11-21).
 ## Adding or re-pinning a source
 
 Look for published releases first. Pin the newest non-draft, non-prerelease tag
-with `pin: release`; only an upstream with no release or tag gets `pin: head`.
+with `pin: release`. An upstream with no release or tag gets `pin: static` at
+the commit you read, and so does one whose newest release lacks a file the
+package uses: say which in the capability's `## Sources` line. A held commit
+moves when the owner asks, by this same procedure. Use `pin: head` only when the
+owner asks to follow a source commit by commit: every commit of that upstream
+then stops `--check-sources`, `--build` and the release of a store until the pin
+is moved, also when no selected file changed (owner, 2026-12-04; ADR-0009).
 Before moving a pin, diff the selected paths, `LICENSE` and `NOTICE` between the
 old and new commit and check that no capability relies on what changed or
 disappeared. Prepare the intake and read its `coverage.json`: select every file
@@ -665,7 +673,10 @@ and NOTICE are identical): a move is mechanical, with no AI, when the new commit
 selected file, the license file and the NOTICE, and adds no file outside the selection except under
 `excluded_paths` (`muro repin`, ADR-0040). The desktop moves such a pin before any change run of a project,
 refuses a run the build would refuse before it spends anything, and lets Move pin take several inputs. A
-difference, a new upstream file or a shipped MCP server stays the procedure above. Rebuild builds the same
+difference, a new upstream file or a shipped MCP server stays the procedure above. A held source (`pin: static`)
+follows nothing and is never moved by itself: it moves the same way, to a commit that is named (`muro repin <id>
+--to <commit>`, or Move pin in the desktop with the commit in its field), and `muro baseline` says where its
+upstream is without calling it behind (owner, 2026-12-04; ADR-0009). Rebuild builds the same
 package again with no AI and no network from the `.mp` file's own pinned `inputs/<id>/` copies
 (`muro project commit --packaged-inputs`), so an upstream `head` pin that moved with new unread files never
 blocks rebuilding an existing project.
@@ -681,7 +692,7 @@ repository (owner request of 2026-11-19, ADR-0011 amendment). This repository re
   SHA-256 GitHub records, and talks to it through what it prints as JSON; a form Muro needs and the tool lacks is
   added to the tool and released there first. Mukade is the one such tool today (`scripts/desktop_tools.py`,
   ADR-0023); `imago-shell` is the window's library, not a tool, and stays a crate.
-- The factory and its desktop app, `muro-v<version>` (version in `muro/__init__.py`, `__version__`): released
+- The factory and its desktop app, `muro-v<version>` (version in `muro/__init__.py`, `__version__`, and in the desktop's files `.github/release.json` lists): released
   at every merge of `develop` into `main` by `.github/workflows/release.yml` (see "Git"). The GitHub Release
   carries `Muro-<version>-windows-x64.zip`, the portable folder `build-release.bat` makes. `__version__` is raised
   only with `release.mjs bump` on `develop`; do not create `muro-v*` tags by hand.
@@ -710,6 +721,17 @@ rewrite generated ADR/FRD index blocks by hand. If their generators are unavaila
 add a clearly labeled note outside those blocks. Keep plans outside the repository;
 verification records belong in docs/verification/. Never write new docs/superpowers/.
 
+## Verify on develop is minimal (the owner's rule, 2026-12-04)
+
+"In develop i test devono essere minimi, sia in termini di tempo che di risorse che di soldi, di costo." Verify
+(`.github/verify.json`) is one job on `ubuntu-latest`: the Python suite, the type check, `npm test`, `sigrid-check`,
+`imago-check`, the Rust tests and `cargo clippy` for the Windows target (the Windows-only code is compiled there, with no
+Windows runner; a Rust test that needs Windows is `#[cfg(windows)]`). No browser, no build of the program or the page,
+no shot. The real program on a real window (`.github/scripts/desktop-smoke.ps1`, `apps/desktop/tests/native-shell.mjs`)
+runs in the release, after the build (`build` in `.github/release.json`), and nothing is published when it fails. The
+shots are made by hand (`.github/workflows/shots.yml`). A new heavy check goes to the release if it proves the published
+program, otherwise nowhere.
+
 ## Git
 
 - Two branches, and only two: `main` (what is released) and `develop` (where work is integrated). Work always on
@@ -727,7 +749,7 @@ verification records belong in docs/verification/. Never write new docs/superpow
 - Before the pull request, on `develop`: `node .github/scripts/release.mjs bump <patch|minor|major>` writes the next
   version in every file `.github/release.json` lists, and `CHANGELOG.md` gets its section `## <version>`: what changed
   for whoever uses the app. The pull request has a body. Its check "version and changelog" refuses it without them; it
-  is merged when that check and Tests are green.
+  is merged when that check and Verify are green.
 - The merge builds the program with the release profile of `Cargo.toml` and publishes the tag `muro-v<version>` and its
   GitHub Release, with the `CHANGELOG.md` section as its notes. Nothing is committed to `main`. A published version
   is never replaced and its tag never moves; nothing is published when the build fails.

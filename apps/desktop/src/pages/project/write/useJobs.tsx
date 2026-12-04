@@ -3,7 +3,7 @@ import type { Job } from '../../../types.ts';
 import { useNotify } from '@acaprino/imago';
 import { useRegistry } from '../../../state/registry.tsx';
 import { brief, message } from '../../../words.ts';
-import { endedBetween, isRunning, outcomeOf, runningJob, upsertJob } from './jobs.ts';
+import { editBlockedReason, endedBetween, isRunning, outcomeOf, runningJob, runningOn, upsertJob } from './jobs.ts';
 
 /** How often the runs are read while one is going: the runtime keeps them in files and sends no event. */
 export const POLL_MS = 2000;
@@ -15,8 +15,12 @@ export type WriteAction = 'create_project' | 'project_job' | 'rebuild_project';
 export interface JobsApi {
   /** What the runtime holds, newest first (project runs and adaptations): empty until the first reading. */
   jobs: Job[];
-  /** The run in progress, whatever it is: one goes at a time, so while there is one no page offers another change. Null when none goes. */
+  /** The AI run in progress, if any. */
   running: Job | null;
+  active: readonly Job[];
+  startingRebuilds: number;
+  /** Why this project's archive cannot be changed right now. */
+  blocked(id: string): string | null;
   /** Counts the project runs that ended while this window watched, and the times a page asked for the projects to be read again (`refresh`). A page that shows what a run or an edit writes (the list of
    * projects, the open project) reads it again when this changes. */
   settled: number;
@@ -45,10 +49,25 @@ export function ProjectJobsProvider({ children }: { children?: React.ReactNode }
   const [settled, setSettled] = React.useState(0);
   const [asked, setAsked] = React.useState<string[]>([]);
   const [error, setError] = React.useState<string | null>(null);
+  const [starting, setStarting] = React.useState<readonly string[]>([]);
+  const rebuilds = React.useRef(new Set<string>());
   /** The list the next reading is compared with, without waiting for a render. */
   const held = React.useRef<Job[]>([]);
   const live = React.useRef(true);
-  const reading = React.useRef(false);
+  const reading = React.useRef<Promise<void> | null>(null);
+  const updates = React.useRef(0);
+  const reported = React.useRef(new Set<string>());
+
+  const settle = React.useCallback((ended: Job[]) => {
+    const unseen = ended.filter(job => !reported.current.has(job.id));
+    if (!unseen.length) return;
+    setSettled(n => n + 1);
+    for (const job of unseen) {
+      reported.current.add(job.id);
+      const outcome = outcomeOf(job);
+      if (outcome) say.current(brief(outcome.text), outcome.error ? { kind: 'error' } : undefined);
+    }
+  }, []);
 
   /** A list of jobs the runtime sent: kept when it differs, and what ended since the last one is said. */
   const take = React.useCallback((next: Job[]) => {
@@ -60,21 +79,22 @@ export function ProjectJobsProvider({ children }: { children?: React.ReactNode }
       const going = now.filter(id => next.some(job => job.id === id && isRunning(job)));
       return going.length === now.length ? now : going;
     });
-    if (!ended.length) return;
-    setSettled(n => n + 1);
-    for (const job of ended) {
-      const outcome = outcomeOf(job);
-      if (outcome) say.current(brief(outcome.text), outcome.error ? { kind: 'error' } : undefined);
-    }
-  }, []);
+    settle(ended);
+  }, [settle]);
 
-  const read = React.useCallback(async (): Promise<void> => {
-    try {
-      const next = await send.current<Job[]>('jobs');
-      if (!live.current) return;
-      setError(null);
-      take(Array.isArray(next) ? next : []);
-    } catch (e) { if (live.current) setError(message(e)); }
+  const read = React.useCallback((): Promise<void> => {
+    if (reading.current) return reading.current;
+    const observed = updates.current;
+    const pending = async () => {
+      try {
+        const next = await send.current<Job[]>('jobs');
+        if (!live.current || observed !== updates.current) return;
+        setError(null);
+        take(Array.isArray(next) ? next : []);
+      } catch (e) { if (live.current && observed === updates.current) setError(message(e)); }
+    };
+    reading.current = pending().finally(() => { reading.current = null; });
+    return reading.current;
   }, [take]);
 
   // Once on mount: a run that is going when the window opens (or opens again) is found.
@@ -84,35 +104,57 @@ export function ProjectJobsProvider({ children }: { children?: React.ReactNode }
     return () => { live.current = false; };
   }, [read]);
 
-  // While a run goes, again every POLL_MS; a reading that is still waiting in the window's queue (a long request ahead of it) is not asked twice.
-  const going = React.useMemo(() => jobs.some(isRunning), [jobs]);
+  // Keep the latest phases available to every screen throughout a run.
+  const active = React.useMemo(() => jobs.filter(isRunning), [jobs]);
+  const going = active.length > 0;
   React.useEffect(() => {
     if (!going) return undefined;
-    const timer = setInterval(() => {
-      if (reading.current) return;
-      reading.current = true;
-      void read().finally(() => { reading.current = false; });
-    }, POLL_MS);
+    const timer = setInterval(() => { void read(); }, POLL_MS);
     return () => clearInterval(timer);
   }, [going, read]);
 
-  // A run another window or the tray started reaches this window with the registry it reads again: the runs are read at once, not at the next tick of a poll that is not going.
+  // A registry snapshot can discover a job while a jobs request still holds an older list.
+  // Keep the new jobs immediately so polling follows them even if that older answer arrives later.
   const fromRegistry = snapshot?.jobs;
   React.useEffect(() => {
-    if (fromRegistry?.some(isRunning) && !held.current.some(isRunning)) void read();
-  }, [fromRegistry, read]);
+    const known = new Set(held.current.map(job => job.id));
+    const discovered = fromRegistry?.filter(job => isRunning(job) && !known.has(job.id));
+    if (!discovered?.length) return;
+    updates.current++;
+    take([...discovered, ...held.current]);
+  }, [fromRegistry, take]);
 
   const start = React.useCallback(async (action: WriteAction, payload: Record<string, unknown>): Promise<void> => {
-    let job: Job;
-    try { job = await send.current<Job>(action, payload); }
+    const rebuild = action === 'rebuild_project' && typeof payload.id === 'string' ? payload.id : null;
+    if (rebuild !== null) {
+      if (rebuilds.current.has(rebuild)) return;
+      rebuilds.current.add(rebuild);
+      setStarting([...rebuilds.current]);
+    }
+    try {
+      const job = await send.current<Job>(action, payload);
+      // An older poll must not erase the acknowledgement or move a completed job back to running.
+      if (live.current && job && typeof job.id === 'string') {
+        const known = held.current.find(entry => entry.id === job.id);
+        if (known) {
+          if (!isRunning(known)) settle([known]);
+          return;
+        }
+        updates.current++;
+        take(upsertJob(held.current, job));
+      }
+    }
     catch (e) {
       // A refusal may be that another run goes (one started by `muroctl` or by another client, which this window has not read yet): the runs are read again, so the card shows and the buttons say why.
       void read();
       throw e;
+    } finally {
+      if (rebuild !== null) {
+        rebuilds.current.delete(rebuild);
+        if (live.current) setStarting([...rebuilds.current]);
+      }
     }
-    // The runtime answers with the run as it began: it is on the page now, and the poll follows it.
-    if (live.current && job && typeof job.id === 'string') take(upsertJob(held.current, job));
-  }, [take, read]);
+  }, [take, read, settle]);
 
   const cancel = React.useCallback(async (id: string): Promise<void> => {
     await send.current('cancel_job', { id });
@@ -123,7 +165,10 @@ export function ProjectJobsProvider({ children }: { children?: React.ReactNode }
   const refresh = React.useCallback((): void => setSettled(n => n + 1), []);
 
   const running = React.useMemo(() => runningJob(jobs), [jobs]);
-  const api = React.useMemo<JobsApi>(() => ({ jobs, running, settled, cancelling: asked, error, start, cancel, refresh }), [jobs, running, settled, asked, error, start, cancel, refresh]);
+  const blocked = React.useCallback((id: string) => starting.includes(id) ? 'Starting rebuild…' : editBlockedReason(runningOn(jobs, id)), [jobs, starting]);
+  const api = React.useMemo<JobsApi>(() => ({
+    jobs, running, active, startingRebuilds: starting.filter(id => !runningOn(active, id)).length, blocked, settled, cancelling: asked, error, start, cancel, refresh,
+  }), [jobs, running, active, starting, blocked, settled, asked, error, start, cancel, refresh]);
   return <JobsContext.Provider value={api}>{children}</JobsContext.Provider>;
 }
 

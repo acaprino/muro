@@ -8,6 +8,8 @@
 //   brokenMarketplace            the first harness holds a marketplace it cannot load: it is read all the same (complete inventory), with the service's warning, and every plan
 //                                takes the marketplace out of it (remove-marketplace, whatever `exclusive` says); applying that turns the flag off
 //   checkErrors                  check reports a source it could not resolve
+//   planWarnings (texts)         the activation warnings of every plan that installs, updates or switches a plugin on (the service says them only for a plan that raises a harness's
+//                                skills), in the service's words; the record of the last full check keeps them, as the service's does
 //   checkDelay, applyDelay (ms)  check / apply take that long; rejectApply makes apply fail
 //   autostartUnsupported         autostart answers supported:false
 //   instructionFiles, instructionStale   the custom-instructions state of every plugin
@@ -40,7 +42,7 @@
 //             releaseError       the command refuses with this sentence (the version's tag belongs to another file, the repository cannot be reached, the push was refused)
 //             releaseHeld        the repository already holds this very file: nothing is pushed, and the answer says so
 //             releaseCaller      the repository has the workflow that calls Muro's: no warning, and `init` adds nothing. Without it a release without `init` ends with the command's warning
-//             releaseDelay (ms)  the release takes that long
+//             holdRelease       the release waits for behind.finishRelease()
 //             A run is a job of kind "project" (jobs, snapshot.jobs): the runtime's fields (project_id, operation, title, file, phase, budget_usd, log_path, message, time in epoch seconds). One goes at a time,
 //             and an adaptation counts. When a run completes it does what the factory's commit does and nothing about meaning: a new project is listed (and its file exists); a change moves the version by its
 //             step, adds the run to the history and an entry to the changelog, gives the file a new digest, and adds, removes or re-pins the input it names, or writes the instruction files. A project's digest is
@@ -197,9 +199,9 @@ function scenarioData(scenario) {
       const installed = { claude: [installedPlugin('sample', 'Sample', done ? '0.4.0' : '0.3.0'), installedPlugin('commit-helper', 'commit-helper', '2.1.0'), installedPlugin('docs-writer', 'docs-writer', '1.2.0'), ...(done ? [] : [installedPlugin('old-snippets', 'old-snippets', '0.2.0', false)])], codex: [installedPlugin('sample', 'Sample', '0.4.0'), installedPlugin('commit-helper', 'commit-helper', '2.1.0')], opencode: [installedPlugin('sample', 'Sample', '0.4.0'), ...(done ? [installedPlugin('test-runner', 'test-runner', '1.0.4'), installedPlugin('docs-writer', 'docs-writer', '1.2.0')] : [])] };
       const [checkedAgo, syncedAgo] = done ? [3, 3] : [14, 1500];
       const synced = { claude: { checked: ago(checkedAgo), synced: ago(syncedAgo) }, codex: { checked: ago(checkedAgo), synced: ago(syncedAgo) }, opencode: { checked: ago(checkedAgo), synced: ago(syncedAgo) } };
-      const jobs = done ? [] : [{ id: 'job-1', plugin_id: 'docs-writer', harness: 'opencode', status: 'running', phase: 'harmonization', budget_usd: 2, log_path: 'C:/Users/you/Muro/data/jobs/job-1/log.txt', message: 'Claude Code is adapting the plugin for OpenCode.', time: ago(3) }];
-      const earlier = scenario === 'demo-activity' ? [{ id: 'a0', time: ago(2900), action: 'check', status: 'failed', message: 'Plan calculated; sources not resolved: sql-companion' }] : [], between = scenario === 'demo-activity' ? [{ id: 'a3', time: ago(75), action: 'Automatic sync', status: 'complete', message: '2 changes applied' }] : [];
-      const activity = [...earlier, { id: 'a1', time: ago(1500), action: 'sync', status: 'complete', message: '3 operations applied. Inventory refreshed.' }, ...between, { id: 'a2', time: ago(14), action: 'check', status: 'complete', message: 'Sources resolved and plan calculated' }];
+      const jobs = done ? [] : [{ id: 'job-1', plugin_id: 'docs-writer', harness: 'opencode', status: 'running', phase: 'AI intake and harmonization', budget_usd: 2, log_path: 'C:/Users/you/Muro/data/jobs/job-1/log.txt', message: 'Claude Code is adapting the plugin for OpenCode.', time: ago(3) }];
+      const earlier = scenario === 'demo-activity' ? [{ id: 'a0', time: ago(2900), action: 'check', status: 'failed', message: 'No answer from the source of sql-companion. The rest of your list was compared with what is installed.' }] : [], between = scenario === 'demo-activity' ? [{ id: 'a3', time: ago(75), action: 'Automatic sync', status: 'complete', message: '2 changes applied' }] : [];
+      const activity = [...earlier, { id: 'a1', time: ago(1500), action: 'sync', status: 'complete', message: '3 changes applied and checked' }, ...between, { id: 'a2', time: ago(14), action: 'check', status: 'complete', message: 'Every source answered. Your list was compared with what is installed.' }];
       return { ...base, auto_sync: true, targets, plugins, installed, found: [foundHarness('pi', 'Pi', { version: '0.9.1' }), foundHarness('hermes', 'Hermes Agent', { version: '0.7.0' })], jobs, activity, sync: { last_check: ago(checkedAgo), last_sync: ago(syncedAgo), revision: null, pending: null, blockers: null, errors: null, targets: synced } };
     }
     default: return { ...base, found: [foundHarness('codex', 'Codex', { version: 'test' })] };
@@ -208,7 +210,7 @@ function scenarioData(scenario) {
 
 export function createTransport(scenario = 'default') {
   const data = scenarioData(scenario), calls = [];
-  const flags = { rejectSave: false, rejectSettings: false, blockPlan: false, unreadable: false, brokenMarketplace: false, checkErrors: false, checkDelay: 0, planDelay: 0, applyDelay: 0, rejectApply: false, autostartUnsupported: false, instructionFiles: [], instructionStale: false, staleSettings: 0, pickPath: 'D:/Projects/extra/Notes.mp', noShellActions: false, rejectInstall: false, installLeavesTargets: false, simulate: 'selected', simulateDelay: 0, simulateError: '', bigGraph: false, emptyGraph: false, noEntries: false, oddNames: false, objectFields: false, projectChanged: false };
+  const flags = { rejectSave: false, rejectSettings: false, blockPlan: false, unreadable: false, brokenMarketplace: false, checkErrors: false, checkDelay: 0, planDelay: 0, applyDelay: 0, rejectApply: false, autostartUnsupported: false, instructionFiles: [], instructionStale: false, staleSettings: 0, pickPath: 'D:/Projects/extra/Notes.mp', noShellActions: false, rejectInstall: false, installLeavesTargets: false, simulate: 'selected', simulateDelay: 0, simulateError: '', bigGraph: false, emptyGraph: false, noEntries: false, oddNames: false, objectFields: false, projectChanged: false, planWarnings: [] };
   const reg = { schema: 1, revision: 1, plugins: data.plugins, targets: data.targets, settings: { auto_sync: data.auto_sync, auto_install_update: true, auto_restore: true, auto_remove_unlisted: false, interval_minutes: 60, close_to_tray: true, agent: 'claude-code', python: 'python', factory_path: '', ai: { engine: 'harness', harness: 'claude-code', harness_model: '', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY' } } };
   Object.assign(reg.settings, data.settings);   // a scenario may store settings of its own
   Object.assign(flags, { envSet: [], noEnvCheck: false, modelsError: '' });   // the knobs of the Settings AI section
@@ -229,11 +231,11 @@ export function createTransport(scenario = 'default') {
     return mcpStatus(id);
   };
   Object.assign(flags, { pickFolder: 'D:/Projects', existingFiles: [], missingFolders: [], runEnds: '', runDelay: 0, runMessage: '', cancelHolds: false, updatesError: '', staleDeletes: 0 });   // the knobs of the project writes
-  Object.assign(flags, { releaseError: '', releaseHeld: false, releaseCaller: false, releaseDelay: 0 });   // the knobs of a release
+  Object.assign(flags, { releaseError: '', releaseHeld: false, releaseCaller: false, holdRelease: false });   // the knobs of a release
   // Resolved .mp sources, keyed by the source entered in Sync. A repository and a local file both supply the same result shape.
   flags.projectSources = {};
   flags.holdInspection = false;
-  let finishInspection, finishResolution;
+  let finishInspection, finishResolution, finishRebuild, finishJobsRead, finishExport, finishRelease;
   const unscanned = new Set(scenario === 'cold-codex' ? ['t1'] : []);
   const installed = data.installed, plans = new Map(), sync = data.sync, activity = data.activity, jobs = data.jobs;
   const projects = structuredClone(data.projects || []);
@@ -308,13 +310,14 @@ export function createTransport(scenario = 'default') {
     if (broken) operations.push({ target_id: broken.id, plugin_id: '', name: 'old-notes', kind: 'remove-marketplace', from_version: '', to_version: '', reason: inventory(broken).warnings[0], plugins: ['notes@old-notes'] });
     if (flags.blockPlan) blockers.push('Codex isolated test: Inventory incomplete');
     operations.sort((a, b) => (a.kind === 'remove') - (b.kind === 'remove'));
-    const plan = { id: 'plan-' + ++planNumber, revision: reg.revision, operations: pluginId ? operations.filter(op => op.plugin_id === pluginId && ['install', 'update', 'reinstall', 'activate'].includes(op.kind)) : operations, blockers, ...(pluginId ? { plugin_id: pluginId } : {}) };
+    const warnings = operations.some(op => ['install', 'update', 'activate'].includes(op.kind)) ? [...flags.planWarnings] : [];
+    const plan = { id: 'plan-' + ++planNumber, revision: reg.revision, operations: pluginId ? operations.filter(op => op.plugin_id === pluginId && ['install', 'update', 'reinstall', 'activate'].includes(op.kind)) : operations, blockers, warnings, ...(pluginId ? { plugin_id: pluginId } : {}) };
     plans.set(plan.id, plan);
     if (pluginId) return structuredClone(plan);
     const checked = reg.targets.filter(t => t.enabled && (!only || t.id === only)).map(t => t.id), time = ago(0);
     for (const id of checked) sync.targets[id] = { ...sync.targets[id], checked: time, synced: sync.targets[id]?.synced ?? null };
     if (!only) {
-      Object.assign(sync, { last_check: time, revision: reg.revision, pending: operations.length, blockers: blockers.length });
+      Object.assign(sync, { last_check: time, revision: reg.revision, pending: operations.length, blockers: blockers.length, warnings });
       if (flags.observePlans) Object.assign(sync, { plan, observation: String(++observation) });
     }
     return structuredClone(plan);
@@ -482,7 +485,7 @@ export function createTransport(scenario = 'default') {
   };
   const agentCheck = () => { if ((reg.settings.ai?.harness ?? reg.settings.agent ?? 'claude-code') !== 'claude-code') throw new Error(NEEDS_CLAUDE); };
   const ensureIdle = () => {
-    const going = jobs.find(j => j.status === 'running');
+    const going = jobs.find(j => j.status === 'running' && j.operation !== 'rebuild');
     if (going) throw new Error(`Another AI run is in progress (${going.title ?? going.phase ?? 'an adaptation'}): wait for it to finish, or cancel it in Activity`);
   };
   const listedFile = id => {
@@ -618,7 +621,7 @@ export function createTransport(scenario = 'default') {
     const entry = listedFile(p.id);
     digestGiven(p.digest, 'rebuild');
     if (p.digest !== entry.info.digest) throw new Error(CHANGED);
-    ensureIdle();
+    if (runningOn(p.id)) throw new Error('An operation is already in progress for this project: wait for it to finish');
     const title = 'Rebuild with Muro 0.12.1';
     return startRun({ project_id: p.id, operation: 'rebuild', title, phase: 'Opening the project', budget_usd: null, model: '', file: entry.path, message: 'No AI run: Muro builds the project again; the file is replaced only when the build succeeds' }, () => {
       if (entry.info.digest !== p.digest) throw new Error(CHANGED);
@@ -671,7 +674,7 @@ export function createTransport(scenario = 'default') {
     digestGiven(p.digest, 'release');
     const init = switchOf(p.init, 'init'), dryRun = switchOf(p.dry_run, 'dry_run');
     if (runningOn(entry.id)) throw new Error('An AI run is changing this project: wait for it to finish');
-    if (flags.releaseDelay) await new Promise(done => setTimeout(done, flags.releaseDelay));
+    if (flags.holdRelease) await new Promise(done => { finishRelease = done; });
     if (p.digest !== entry.info.digest) throw new Error(CHANGED);
     const repo = entry.info.project.repository;
     if (!repo) throw new Error('This project names no repository: give it one with `muro project edit --repository`');
@@ -768,7 +771,7 @@ export function createTransport(scenario = 'default') {
       sync.last_sync = time;
       sync.pending = Math.max(0, (sync.pending ?? 0) - executed.length);
     }
-    if (touched.length) log('sync', 'complete', `${executed.length} operations applied`);
+    if (touched.length) log('sync', 'complete', `${executed.length} ${executed.length === 1 ? 'change' : 'changes'} applied and checked`);
     if (touched.length && flags.observePlans) Object.assign(sync, { plan: null, observation: String(++observation) });
     const result = snapshot();
     result.applied = executed.length;
@@ -778,7 +781,7 @@ export function createTransport(scenario = 'default') {
   }
   // An AI adaptation of a plugin: a job with no kind, no title and no project.
   function startAdaptation({ id, harness, budget_usd }) {
-    const job = { id: 'job-' + (jobs.length + 1), plugin_id: id, harness, status: 'running', phase: 'harmonization', budget_usd, log_path: 'D:/isolated/data/jobs/log.txt', message: 'Started', time: ago(0) };
+    const job = { id: 'job-' + (jobs.length + 1), plugin_id: id, harness, status: 'running', phase: 'AI intake and harmonization', budget_usd, log_path: 'D:/isolated/data/jobs/log.txt', message: 'Started', time: ago(0) };
     jobs.push(job);
     return structuredClone(job);
   }
@@ -787,7 +790,14 @@ export function createTransport(scenario = 'default') {
     switch (action) {
       case 'snapshot': case 'scan': return snapshot();
       case 'discover': return structuredClone(data.found);
-      case 'jobs': return structuredClone(newestFirst());
+      case 'jobs': {
+        const answer = structuredClone(newestFirst());
+        if (flags.holdNextJobsRead) {
+          flags.holdNextJobsRead = false;
+          await new Promise(done => { finishJobsRead = done; });
+        }
+        return answer;
+      }
       case 'plan': if (flags.planDelay) await new Promise(done => setTimeout(done, flags.planDelay)); return makePlan(payload.target_id, payload.reinstall, payload.plugin_id);
       case 'check': {
         const errors = flags.checkErrors && reg.plugins[0] ? [{ plugin_id: reg.plugins[0].id, message: 'Source unreachable: could not resolve the release' }] : [];
@@ -799,7 +809,7 @@ export function createTransport(scenario = 'default') {
         onProgress?.({ phase: 'plan' });
         const plan = makePlan(payload.target_id);
         if (!payload.target_id) sync.errors = errors.length;
-        log('check', errors.length ? 'failed' : 'complete', errors.length ? 'Plan calculated; sources not resolved' : 'Sources resolved and plan calculated');
+        log('check', errors.length ? 'failed' : 'complete', errors.length ? 'No answer from a source. The rest of your list was compared with what is installed.' : 'Every source answered. Your list was compared with what is installed.');
         return { snapshot: snapshot(), plan, errors };
       }
       case 'apply': return apply(payload);
@@ -827,7 +837,9 @@ export function createTransport(scenario = 'default') {
       case 'install_project': return installProject(payload);
       case 'create_project': return createProject(payload);
       case 'project_job': return projectJob(payload);
-      case 'rebuild_project': return rebuildProject(payload);
+      case 'rebuild_project':
+        if (flags.holdRebuild) await new Promise(done => { finishRebuild = done; });
+        return rebuildProject(payload);
       case 'edit_project': return editProject(payload);
       case 'delete_project': return deleteProject(payload);
       case 'release_project': return releaseProject(payload);
@@ -837,6 +849,7 @@ export function createTransport(scenario = 'default') {
         if (plugin?.project_source_error) throw new Error('Check the plugin source again before exporting. ' + plugin.project_source_error);
         if (!plugin?.resolved_project) throw new Error('Check a .mp source before exporting the plugin');
         if (payload.digest !== undefined && payload.digest !== plugin.resolved_project.digest) throw new Error('The checked plugin changed. Reopen Export to choose its current version.');
+        if (flags.holdExport) await new Promise(done => { finishExport = done; });
         return extractBuild(payload, plugin.resolved_project.harnesses);
       }
       case 'project_updates': return projectUpdates(payload);
@@ -944,6 +957,11 @@ export function createTransport(scenario = 'default') {
     }
   };
   const behind = {
+    finishRebuild() { finishRebuild?.(); finishRebuild = null; },
+    finishJobsRead() { finishJobsRead?.(); finishJobsRead = null; },
+    finishExport() { finishExport?.(); finishExport = null; flags.holdExport = false; },
+    finishRelease() { finishRelease?.(); finishRelease = null; flags.holdRelease = false; },
+    rebuild(id) { return rebuildProject({ id, digest: listedFile(id).info.digest }); },
     finishInspection() { finishInspection?.(); finishInspection = null; },
     finishResolution() { finishResolution?.(); finishResolution = null; },
     settings(patch) { Object.assign(reg.settings, patch); reg.revision++; },

@@ -126,14 +126,17 @@ Reports, read-only, how each source's pin stands against its upstream:
   points at the pinned commit**, then against the newest same-prefix,
   non-prerelease tag by numeric order;
 - `pin: head` — against the upstream HEAD commit;
-- `pin: static` — reported `frozen`.
+- `pin: static` — reported `frozen`, whatever its upstream did. The note says whether the upstream is still at
+  the held commit; when it is not, `upstream` names its HEAD and the JSON row adds `upstream_commit`, the whole
+  commit, which `muro repin --to` takes. An upstream that cannot be read leaves the row `frozen` with no news.
 
 Statuses: `current`, `behind`, `drifted` (the pinned tag was deleted upstream,
 or was moved off the pinned commit — the retag case a supply-chain watcher
 must not miss), `frozen`, `unknown` (tag scheme unreadable — never guessed),
 `error` (remote unreachable, with the reason). Exit `0` when everything is
 current or frozen, `1` otherwise — made for a watcher to poll.
-`--json` prints `{"baseline": [{id, pin, pinned, upstream, status, note}…]}`.
+`--json` prints `{"baseline": [{id, pin, pinned, upstream, status, note}…]}`, with `upstream_commit` on a
+`frozen` row whose upstream moved.
 Re-pinning stays the documented procedure (AGENTS.md, "Adding or re-pinning a
 source"); this command changes no manifest.
 
@@ -145,7 +148,8 @@ muro baseline --manifest <package>/sources.json --json
 
 Moves one source's pin without an AI, only when the move is bookkeeping
 ([ADR-0040](adr/ADR-0040-runs-that-spend-nothing.md)): the new commit (`--to`, else the upstream HEAD for
-`pin: head` or the newest same-prefix, non-prerelease tag for `pin: release`) holds byte for byte every
+`pin: head` or the newest same-prefix, non-prerelease tag for `pin: release`; a `pin: static` source follows
+nothing, so it moves only to the full commit `--to` names, and stays `static` there) holds byte for byte every
 selected file, the license file and the NOTICE beside it, and adds no file outside the selection except under
 `excluded_paths`. Git object ids are compared (trees only, no blob is downloaded). When it holds, `sources.json`
 gets the new commit (and tag), and the old commit, or a prefix of it of seven characters or more, becomes the new
@@ -155,7 +159,7 @@ of the line (an escaped newline in JSON). Nothing else is rewritten, and line en
 
 Anything else is the AI's re-pin procedure (AGENTS.md, "Adding or re-pinning a source"), and the command says why:
 a selected file that changed, appeared or disappeared, a new file outside the selection (never read yet), a source
-that ships an MCP server (its tools were judged on its commit), or a frozen pin. `--dry-run` says whether the move
+that ships an MCP server (its tools were judged on its commit), or a frozen pin with no `--to`. `--dry-run` says whether the move
 is mechanical (`movable`) and writes nothing. `--json` prints `{id, status, pin, from, from_release, to, release, reasons,
 changed, appeared, vanished, added_elsewhere, files}` with `status` `current`, `moved`, `movable` or `needs-ai`.
 Exit `0` for `current`, `moved` and `movable`, `2` for `needs-ai`, `1` with the reason on stderr (`Repin failed: ...`).
@@ -172,11 +176,13 @@ expectations) under `.muro/factory/eval/`; the host AI writes
 rules and compares status and ordered capabilities; exit `1` when any case
 fails.
 
-### `muro init <repo-url> <directory> --license L --goal G --select P [--select P]... [--slug S] [--release TAG | --head]`
+### `muro init <repo-url> <directory> --license L --goal G --select P [--select P]... [--slug S] [--release TAG | --static | --head]`
 
 Scaffolds a new single-source package: resolves the pin upstream (the newest
-non-prerelease tag; `--release <tag>` to name one; `--head` for an upstream
-without releases), verifies the license gate **before** writing, and writes
+non-prerelease tag; `--release <tag>` to name one; for an upstream without
+releases, `--static` to hold the commit that is its HEAD now, or `--head` to
+follow it, in which case each upstream commit stops the check until the pin is
+moved), verifies the license gate **before** writing, and writes
 `<directory>/sources.json`. Required: `--license` (MIT or Apache-2.0, as the
 source's LICENSE says), `--goal` (the source-specific intake goal) and at
 least one `--select` (the selection is curated, never implicit). A local path

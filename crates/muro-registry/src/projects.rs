@@ -50,6 +50,14 @@ pub fn same_file(path: &str) -> String {
     }
 }
 
+/// A filesystem-safe name for a lock on this project path, independent of the file's contents.
+pub fn lock_key(path: &Path) -> String {
+    let path = path.canonicalize().ok().or_else(|| {
+        Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+    }).unwrap_or_else(|| path.to_owned());
+    format!("{:x}", Sha256::digest(same_file(&path.to_string_lossy()).as_bytes()))
+}
+
 /// The version a built adapter folder declares for `harness`, read by the registry's own reader: the
 /// value a distribution of that folder must record, or the plan refuses it.
 pub fn build_version(harness: &str, adapter: &Path) -> Result<String> {

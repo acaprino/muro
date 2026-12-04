@@ -9,8 +9,9 @@
 //! invalid project (with `unpacks`, after leaving an unpack of it in the cache); `build` is the release the
 //! unpack gets; `mismatch` makes `verify` refuse; `result` is what `project simulate` prints. The stand-in
 //! also prepares a request (`simulate-prepare`) and validates an answer against a context (`simulate-check`)
-//! in the one way a test needs: the answer must copy the context. Every call is appended to `calls.ndjson`
-//! beside the script as `{"args": [...]}`.
+//! in the one way a test needs: the answer must copy the context. Every call is recorded as `{"args": [...]}`
+//! in a file of its own in the folder `calls` beside the script (`RECORD`), numbered in the order the calls began:
+//! the runtime runs several at once, and appends of several processes to one file can lose a line on Windows.
 //!
 //! For the runs that make and change projects it also answers `project new` (a folder with a `project.json`
 //! naming what it was asked), `project unpack` (a folder with the descriptor's `instructions`, `{path: text}`,
@@ -35,14 +36,36 @@
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-pub const SCRIPT: &str = r#"
+/// The start of every fake factory: it records the call in a file of its own under `calls`, beside the script.
+/// The file is created exclusively, so two processes that start at once never take the same number and none
+/// is lost; a call that starts after another has ended always gets a higher number.
+pub const RECORD: &str = r#"
+import json, sys
+from pathlib import Path
+
+
+def record_call(arguments):
+    log = Path(__file__).resolve().parent / "calls"
+    log.mkdir(exist_ok=True)
+    number = len(list(log.iterdir()))
+    while True:
+        try:
+            with open(log / f"{number:06d}.json", "x", encoding="utf-8") as kept:
+                kept.write(json.dumps({"args": arguments}, ensure_ascii=False))
+            return
+        except FileExistsError:
+            number += 1
+
+
+record_call(sys.argv[1:])
+"#;
+
+pub const BODY: &str = r#"
 import hashlib, json, os, sys, time
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
 args = sys.argv[1:]
-with open(here / "calls.ndjson", "a", encoding="utf-8") as log:
-    log.write(json.dumps({"args": args}, ensure_ascii=False) + "\n")
 
 
 def option(name, default=None):
@@ -173,6 +196,8 @@ elif args[:2] == ["project", "unpack"]:
     out = Path(option("--out"))
     out.mkdir(parents=True)
     (out / "project.json").write_text(json.dumps(held.get("plugin", {})), encoding="utf-8")
+    if held.get("commit_waits"):
+        (out / "commit-waits").write_text("wait", encoding="utf-8")
     for relative, text in held.get("instructions", {}).items():
         target = out / "custom-instructions" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -284,18 +309,22 @@ pub fn python() -> &'static str {
 pub fn install(root: &Path) -> (PathBuf, Value) {
     let folder = root.join("factory");
     std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("muro_build.py"), SCRIPT).unwrap();
+    std::fs::write(folder.join("muro_build.py"), format!("{RECORD}{BODY}")).unwrap();
     let settings = json!({"python": python(), "factory_path": folder});
     (folder, settings)
 }
 
 /// The calls the fake factory has answered, each one's arguments.
 pub fn calls(folder: &Path) -> Vec<Vec<String>> {
-    std::fs::read_to_string(folder.join("calls.ndjson"))
-        .unwrap_or_default()
-        .lines()
-        .map(|line| {
-            serde_json::from_str::<Value>(line).unwrap()["args"]
+    let mut files: Vec<PathBuf> = match std::fs::read_dir(folder.join("calls")) {
+        Ok(entries) => entries.map(|entry| entry.unwrap().path()).collect(),
+        Err(_) => Vec::new(),
+    };
+    files.sort();
+    files
+        .iter()
+        .map(|file| {
+            serde_json::from_str::<Value>(&std::fs::read_to_string(file).unwrap()).unwrap()["args"]
                 .as_array()
                 .unwrap()
                 .iter()

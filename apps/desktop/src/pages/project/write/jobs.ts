@@ -1,7 +1,7 @@
 import type {
   ChangeOperation, InstructionEdit, InstructionFile, Job, Plugin, ProjectFile, ProjectOperation, ProjectRecord, ProjectRelease, ProjectRepository, Transport, VersionStep,
 } from '../../../types.ts';
-import { MURO_HARNESSES } from '../../../model.ts';
+import { MURO_HARNESSES, harnessNames } from '../../../model.ts';
 
 /** The write side of a project, as plain data (ADR-0032): the shapes of the requests the runtime reads (`crates/muro-desktop-runtime/src/project_jobs.rs`), the checks of what a person typed
  * that the runtime makes again, and the words of the operations and of the runs. Pure (no React, no toolkit), so it is tested under Node and the dialogs, the job card and the
@@ -37,8 +37,17 @@ export const ADAPTATION_RUN_MINUTES = 30;
 export const AI_RUN_NOTE = `Claude Code does it on this computer with its own credentials, and spends at most the budget below. It works in a folder of its own, but it can read and write whatever you can, and each of its steps stops after ${PROJECT_RUN_MINUTES} minutes. The project file is replaced only when the build succeeds; nothing is installed until you install it.`;
 /** The hint under the budget field: what the budget counts, and what a small one runs into. */
 export const BUDGET_HINT = 'Checked between turns: the run can end slightly above it. Your Claude Code settings (plugins, hooks, instructions) load into every turn, so a small budget can run out before the work is done.';
-/** Why Move pin is off for an input pinned to a frozen commit (`static`): it is held at the commit that was reviewed, on purpose. */
-export const FROZEN_PIN = 'A frozen commit is held at the commit that was reviewed: its pin is not moved from here.';
+/** What the runtime says of a Move pin that names no commit for an input pinned to a frozen commit (`static`): it follows nothing, so it moves only where it is told. */
+export const frozenNeedsCommit = (input: string): string => `${input} is frozen at the commit that was reviewed: name the commit to move it to`;
+/** What the Move to field of a Move pin says under it: for an input that follows its upstream, and for one frozen at a commit. */
+export const MOVE_TO_HELP = 'A published release or a commit. Leave it empty for the newest release (the latest commit, for an input without releases).';
+export const MOVE_FROZEN_HELP = 'The full commit to hold next. A frozen commit follows nothing, so it moves only to the commit named here. Check for updates fills in the latest commit of its upstream.';
+/** What a Move pin sends as its target, or why it cannot go: a frozen input needs a commit, any other may leave the field empty for the newest. */
+export function moveTarget(input: string, to: string, frozen: boolean): { to: string; error: string | null } {
+  const typed = to.trim();
+  if (!typed) return { to: '', error: frozen ? frozenNeedsCommit(input) : null };
+  return { to, error: checkText(to, 'The release to move to') };
+}
 /** The hint under the version step: why it matters. */
 export const STEP_HINT = 'Harnesses update an installed plugin by its version.';
 /** The steps the version can move by, with the label of each. */
@@ -74,6 +83,15 @@ const WORDS: Record<ProjectOperation, OperationWords> = {
 };
 /** The words of a dialog and its button for an operation (`create` is a new project). */
 export const operationWords = (operation: ProjectOperation): OperationWords => WORDS[operation];
+
+/** What a new project starts with: the author and the folder of the project changed last, so a second project does not ask again what the first one answered. Both stay
+ * fields a person can change; with no project yet, or one whose file says neither, they start empty. */
+export function newProjectDefaults(listed: readonly { path: string; project?: { author?: string; changed?: string } | undefined }[]): { author: string; folder: string } {
+  const last = [...listed].sort((a, b) => (b.project?.changed ?? '').localeCompare(a.project?.changed ?? ''))[0];
+  if (!last) return { author: '', folder: '' };
+  const cut = Math.max(last.path.lastIndexOf('/'), last.path.lastIndexOf('\\'));
+  return { author: last.project?.author ?? '', folder: cut > 0 ? last.path.slice(0, cut) : '' };
+}
 
 /** How the version moves when the person does not say: an input added or removed is a minor step, the rest a patch (the runtime's own defaults). */
 export const defaultStep = (operation: ChangeOperation): VersionStep => (operation === 'add_input' || operation === 'remove_input' ? 'minor' : 'patch');
@@ -168,6 +186,10 @@ export function checkBudget(text: string): string | null {
   const budget = parseBudget(text);
   return budget > 0 && budget <= MAX_BUDGET ? null : BAD_BUDGET;
 }
+
+/** The words of a button that starts an AI run, with the most it may spend as the form says it now ("Harmonize · up to $5"): the cost is read where the click is, not only in
+ * a field above. A budget that is no budget adds nothing: the field says what is wrong with it. */
+export const costLabel = (submit: string, budget: string): string => (checkBudget(budget) === null ? `${submit} · up to $${parseBudget(budget)}` : submit);
 
 export type RepositoryErrors = Partial<Record<keyof ProjectRepository, string>>;
 /** The repository of the form as the request carries it: null when the address is empty (none, or taken away), else the three fields trimmed, an empty branch being `main`. */
@@ -424,19 +446,37 @@ export function startedAt(job: Job): number {
 }
 const newestFirst = (jobs: readonly Job[]): Job[] => [...jobs].sort((a, b) => startedAt(b) - startedAt(a));
 
-/** The AI run in progress, whatever it is (a project's, or the adaptation of a plugin): the runtime lets one go at a time. */
-export const runningJob = (jobs: readonly Job[]): Job | null => jobs.find(isRunning) ?? null;
+/** The AI run in progress. Offline rebuilds can run alongside AI work. */
+export const runningJob = (jobs: readonly Job[]): Job | null => jobs.find(job => isRunning(job) && job.operation !== 'rebuild') ?? null;
 /** The run that is changing this project. */
 export const runningOn = (jobs: readonly Job[], projectId: string): Job | null => jobs.find(j => isRunning(j) && isProject(j) && j.project_id === projectId) ?? null;
 /** The newest run of this project that is over, whatever came of it. */
 export const lastOver = (jobs: readonly Job[], projectId: string): Job | null => newestFirst(jobs.filter(j => !isRunning(j) && isProject(j) && j.project_id === projectId))[0] ?? null;
 /** What a run is called: its own title (a project run has one), else the plugin an adaptation adapts. */
-export const jobTitle = (job: Job): string => job.title || (isProject(job) ? 'Changing the project' : job.plugin_id ? `The adaptation of ${job.plugin_id}` : 'An adaptation');
-/** Why the page offers no other change while a run goes, in its words, or null when none does. The card of that run, with its Cancel, is on the Projects page (`JobCard`). */
+export function jobTitle(job: Job): string {
+  if (job.operation === 'rebuild' && job.project_id) return `${job.title || 'Rebuild'} · ${job.project_id}`;
+  return job.title || (isProject(job) ? 'Changing the project' : job.plugin_id ? `The adaptation of ${job.plugin_id}` : 'An adaptation');
+}
+/** An adaptation by the names a person knows: the plugin's name in the list (its id only when it left the list) and the harness's name. One wording for the card of the run
+ * that goes and for its line in Activity. */
+export function adaptationTitle(job: Job, plugins: readonly { id: string; name: string }[]): string {
+  const plugin = plugins.find(p => p.id === job.plugin_id)?.name || job.plugin_id || '';
+  if (!plugin) return 'An AI adaptation';
+  return `AI adaptation of ${plugin}${job.harness ? ` for ${harnessNames[job.harness] || job.harness}` : ''}`;
+}
+/** The phases the runtime names in its own terms (`jobs.rs`, `project_jobs.rs`), in the words of the card. A phase this table does not know is shown as the runtime said it;
+ * the comparisons of `canCancel` are on the runtime's own words, never on these. */
+const PHASES: Readonly<Record<string, string>> = {
+  'AI intake and harmonization': 'The AI is reading and harmonizing',
+  'Factory validation and staged build': 'Checking and building the result',
+  'Registering the adapters': 'Saving the adapted build',
+};
+export const phaseWords = (phase: string | null | undefined): string => (phase && Object.hasOwn(PHASES, phase) ? PHASES[phase]! : phase ?? '');
+
+/** Why the page cannot start another AI run. */
 export function busyReason(running: Job | null): string | null {
   if (!running) return null;
-  // A rebuild runs no AI, but it is a run of a project all the same: one run goes at a time.
-  return `${jobTitle(running)} is running: one ${running.operation === 'rebuild' ? 'run' : 'AI run'} goes at a time. Wait for it to finish${canCancel(running) ? ', or cancel it' : ''}.`;
+  return `${jobTitle(running)} is running: one AI run goes at a time. Wait for it to finish${canCancel(running) ? ', or cancel it' : ''}.`;
 }
 /** Why an edit by hand (details, records, a release, a deletion) waits: a run is changing this very project, and the runtime refuses the edit meanwhile. Not the rule of one AI run at a time,
  * which an edit is not. Null when no run changes it. */
@@ -450,7 +490,7 @@ export const SAVING_PHASE = 'Building and saving the project';
 /** What the card says instead of Cancel in that phase. */
 export const NOT_CANCELLABLE = 'The project is being saved: it cannot be cancelled now';
 /** Whether the page offers Cancel for this run: every run, but a project run that is being saved. */
-export const canCancel = (job: Job): boolean => !(isProject(job) && job.phase === SAVING_PHASE);
+export const canCancel = (job: Job): boolean => !(isProject(job) && (job.phase === SAVING_PHASE || job.phase === 'Adding the project to the list'));
 /** After how many minutes the runtime stops this run. */
 export const runLimit = (job: Job): number => (isProject(job) ? PROJECT_RUN_MINUTES : ADAPTATION_RUN_MINUTES);
 
@@ -474,7 +514,7 @@ export function activityLine(job: Job, nowSeconds: number): string | null {
 
 /** What to say when a project run is over, in the runtime's words (its title and its message), and whether it is an error. Null while it runs, and for a status this window does not know. */
 export function outcomeOf(job: Job): { text: string; error: boolean } | null {
-  const title = job.title || 'The AI run';
+  const title = job.operation === 'rebuild' ? jobTitle(job) : job.title || 'The AI run';
   const said = job.message ? `: ${job.message}` : '.';
   switch (job.status) {
     case 'completed': return { text: job.message ? `${title}: ${job.message}` : `${title}: done.`, error: false };

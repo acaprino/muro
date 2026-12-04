@@ -24,7 +24,7 @@ import { ExamplesPanel, PromptSimulatorBar } from './ExamplesPanel.tsx';
 import { InputsPanel } from './InputsPanel.tsx';
 import { RecordsPanel } from './RecordsPanel.tsx';
 import { RunsPanel } from './RunsPanel.tsx';
-import { ACTIONS_NOTE, NO_RELEASE_REPOSITORY, REBUILD_HINT, busyReason, editBlockedReason, exporterUpgrade, runningOn } from './write/jobs.ts';
+import { ACTIONS_NOTE, NO_RELEASE_REPOSITORY, REBUILD_HINT, busyReason, exporterUpgrade } from './write/jobs.ts';
 import { useJobs } from './write/useJobs.tsx';
 import { GatedButton, JobCard } from './write/JobCard.tsx';
 import { AddInputDialog } from './write/AddInputDialog.tsx';
@@ -128,10 +128,8 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
   };
   const chosen = () => setDrawer(false);
   // An edit by hand waits only for a run of this project.
-  const mine = runningOn(jobs.jobs, view.id);
-  const editBusy = editBlockedReason(mine);
-  // One run of a project goes at a time, a rebuild included; detect both missing harness builds and older Muro exporter versions.
-  const busy = busyReason(jobs.running);
+  const editBusy = jobs.blocked(view.id);
+  const busy = busyReason(jobs.running) ?? editBusy;
   const upgrade = exporterUpgrade(info);
   const missing = upgrade.missing.map(h => harnessNames[h] ?? h);
   /** A dialog opens over the workspace; a drawer that holds the panel closes first, so no two modal surfaces are open at once. */
@@ -150,7 +148,7 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
   }
   const name = text(info.project?.name) || text(info.plugin?.name) || view.id, version = text(info.plugin?.version), about = aboutLine(info);
   const summary = [plural(data.inputs.length, 'input'), plural(data.entries.length, 'entry', 'entries'), plural(data.caps.length, 'capability', 'capabilities'), plural(data.examples.length, 'example')].join(' · ');
-  const panel = <LeftPanel data={data} panel={view.panel} onPanel={p => project.setPanel(p)} onChosen={chosen} onPin={showPin} onInstructions={() => show('instructions')} onSystemPrompt={() => show('prompt')} />;
+  const panel = <LeftPanel data={data} panel={view.panel} onPanel={p => project.setPanel(p)} onChosen={chosen} onPin={showPin} onInstructions={() => show('instructions')} onSystemPrompt={() => show('prompt')} onDialog={show} />;
   const litLine = input ? (marked.length ? `The capabilities ${input.id} went to are marked on the graph.` : `${input.id} went to no capability on the graph.`)
     : shown?.kind === 'decision' && shown.steps.length ? (shown.example !== null ? `The steps of “${shown.example}” are numbered on the graph.` : 'The steps of the answer are numbered on the graph.') : '';
 
@@ -183,7 +181,7 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
           />
         </>
       ) : (
-        <Empty title="No decision graph" description="This project's plugin has no capabilities to choose between, so there is nothing to draw or to simulate." />
+        <Empty title="No decision graph" description="This project’s plugin has no capabilities to choose between, so there is nothing to draw or to simulate." />
       )}
     </Column>
   );
@@ -205,8 +203,8 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
           {narrow ? null : (
             <Cluster>
               {file ? <Text mono truncate>{file}</Text> : null}
-              {file && !noFolder ? <Button variant="outline" size="sm" onClick={() => void openFolder()}>Open folder</Button> : null}
               <Text variant="note" truncate>{about}</Text>
+              {file && !noFolder ? <Button variant="outline" size="sm" onClick={() => void openFolder()}>Open folder</Button> : null}
             </Cluster>
           )}
         </Column>
@@ -218,7 +216,7 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
             tone="warning"
             announce={false}
             title={<Text>{missing.length ? `No build for ${missing.join(', ')}` : `Built with ${upgrade.builtWith ? `Muro ${upgrade.builtWith}` : 'an earlier Muro'}${upgrade.current ? ` (installed: Muro ${upgrade.current})` : ''}`}</Text>}
-            actions={<GatedButton off={busy} variant="outline" size="sm" onClick={() => show('rebuild')}><Icon name="refresh" />Rebuild (no AI)</GatedButton>}
+            actions={<GatedButton off={editBusy} variant="outline" size="sm" onClick={() => show('rebuild')}><Icon name="refresh" />Rebuild (no AI)</GatedButton>}
           >
             {narrow ? null : <Text as="p">Re-export this project with the installed Muro exporter: no AI run, no cost, and no changes to your harmonized package.</Text>}
           </Note>
@@ -259,17 +257,17 @@ export function Workspace({ info, file }: { info: ProjectInfo; file: string | nu
 }
 
 /** The left panel: a segmented control of its four panels, and the panel chosen, which scrolls. */
-function LeftPanel({ data, panel, onPanel, onChosen, onPin, onInstructions, onSystemPrompt }: { data: ProjectData; panel: Panel; onPanel(p: Panel): void; onChosen(): void; onPin(input: string, remove: boolean): void; onInstructions(): void; onSystemPrompt(): void }) {
+function LeftPanel({ data, panel, onPanel, onChosen, onPin, onInstructions, onSystemPrompt, onDialog }: { data: ProjectData; panel: Panel; onPanel(p: Panel): void; onChosen(): void; onPin(input: string, remove: boolean): void; onInstructions(): void; onSystemPrompt(): void; onDialog(dialog: ProjectDialog): void }) {
   return (
     <Column fill pad="md" gap="md">
       <ToggleGroup fill value={panel} onValueChange={onPanel} aria-label="Project panels">
         {PANELS.map(p => <ToggleGroupItem key={p} value={p}>{PANEL_LABELS[p]}</ToggleGroupItem>)}
       </ToggleGroup>
       <ScrollArea aria-label={PANEL_LABELS[panel]}>
-        {panel === 'inputs' ? <InputsPanel data={data} onChosen={onChosen} onPin={onPin} onInstructions={onInstructions} onSystemPrompt={onSystemPrompt} />
+        {panel === 'inputs' ? <InputsPanel data={data} onChosen={onChosen} onPin={onPin} onInstructions={onInstructions} onSystemPrompt={onSystemPrompt} onAdd={() => onDialog('add')} />
           : panel === 'examples' ? <ExamplesPanel data={data} onChosen={onChosen} />
           : panel === 'records' ? <RecordsPanel data={data} />
-          : <RunsPanel data={data} />}
+          : <RunsPanel data={data} onHarmonize={() => onDialog('harmonize')} />}
       </ScrollArea>
     </Column>
   );
@@ -280,11 +278,11 @@ function LeftPanel({ data, panel, onPanel, onChosen, onPin, onInstructions, onSy
 export function ProjectActions({ onInstall, checkingProject }: { onInstall(): void; checkingProject: boolean }) {
   const { setDialog, view, info } = useProject();
   const jobs = useJobs();
-  const busy = busyReason(jobs.running);
-  const noRelease = info && releaseOf(info) ? (view ? editBlockedReason(runningOn(jobs.jobs, view.id)) : null) : NO_RELEASE_REPOSITORY;
+  const blocked = view ? jobs.blocked(view.id) : null;
+  const busy = busyReason(jobs.running) ?? blocked;
+  const noRelease = info && releaseOf(info) ? blocked : NO_RELEASE_REPOSITORY;
   const noExport = info?.export_harnesses?.length === 0 ? 'Use Harmonize again… to build its harness variants.' : null;
-  // Rebuild is no AI run, but it is a run of the project: one goes at a time.
-  const noRebuild = busy ?? (info?.export_harnesses?.length === 0 ? 'Use Harmonize again… to build its harness variants.' : null);
+  const noRebuild = blocked ?? (info?.export_harnesses?.length === 0 ? 'Use Harmonize again… to build its harness variants.' : null);
   // One solid button, the one that ends the work: the project on the harnesses. Secondary actions stay at <= 3 beside it; Rebuild, Export and Release live in More.
   return (
     <Cell grow>

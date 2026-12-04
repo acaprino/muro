@@ -10,6 +10,7 @@ use std::{fs, path::Path};
 pub const BUSY: &str = "Registry is busy";
 /// The events of the activity log that are kept: the oldest go first.
 const ACTIVITY_LIMIT: usize = 500;
+const DISPLAY_SNAPSHOT: &str = "display-snapshot.json";
 
 pub fn request(data_dir: &Path, action: &str, payload: Value) -> Result<Value> {
     request_with_progress(data_dir, action, payload, None, None)
@@ -65,17 +66,18 @@ pub fn request_with_progress(
     data_dir: &Path, action: &str, payload: Value, reader: Option<&projects::ProjectReader<'_>>,
     progress: Option<&dyn Fn(Value)>,
 ) -> Result<Value> {
-    // A read of two small files that are only ever replaced whole: it waits for no writer, so a
-    // check that lasts minutes does not blind the tray and the background worker.
+    // Display reads can use the last complete observation while a writer is active.
     if action == "status" {
         ensure_registry_folder(data_dir)?;
         return status(data_dir);
+    }
+    if action == "snapshot" {
+        return display_snapshot(data_dir);
     }
     let (_lock, mut registry) = locked_registry(data_dir)?;
     let mut receipts = optional(&data_dir.join("receipts.json"))?;
     match action {
         "registry" => Ok(registry),
-        "snapshot" => snapshot(data_dir, &registry, &receipts, false),
         "scan" => {
             sync_status::invalidate_plan(data_dir, true)?;
             snapshot(data_dir, &registry, &receipts, true)
@@ -111,7 +113,7 @@ pub fn request_with_progress(
                 let _ = write(&data_dir.join("receipts.json"), &before);
                 return Err(error);
             }
-            log(data_dir, action, "complete", "Installed copy taken over")?;
+            log(data_dir, action, "complete", "Muro now manages the copy that was already installed.")?;
             snapshot(data_dir, &registry, &receipts, false)
         }
         "save_plugin" | "select_plugin_target" | "remove_plugin" | "save_target" | "remove_target" | "settings" | "set_removal_policy"
@@ -309,7 +311,7 @@ pub fn request_with_progress(
                 let to = registry["revision"].as_u64().context("revision")?;
                 sync_status::carry_revision(data_dir, from, to)?;
             }
-            log(data_dir, action, "complete", "Registry configuration saved")?;
+            log(data_dir, action, "complete", "The change is saved.")?;
             snapshot(data_dir, &registry, &receipts, false)
         }
         "plan" => check_plan(
@@ -372,7 +374,7 @@ pub fn request_with_progress(
                     data_dir,
                     "check",
                     "complete",
-                    "Sources resolved and plan calculated",
+                    "Every source answered. Your list was compared with what is installed.",
                 )?;
             } else {
                 // The names a person reads, as Activity shows them; an id only for a plugin gone from the list.
@@ -391,7 +393,7 @@ pub fn request_with_progress(
                     "check",
                     "failed",
                     &format!(
-                        "Plan calculated; sources not resolved: {}",
+                        "No answer from the source of {}. The rest of your list was compared with what is installed.",
                         failed.join(", ")
                     ),
                 )?;
@@ -427,7 +429,7 @@ pub fn request_with_progress(
                 data_dir,
                 "resolve",
                 "complete",
-                "Source resolved and native distributions inspected",
+                "The source answered and its build for each harness was read.",
             )?;
             snapshot(data_dir, &registry, &receipts, false)
         }
@@ -481,7 +483,7 @@ pub fn request_with_progress(
                 data_dir,
                 action,
                 "complete",
-                "Adapter distributions recorded",
+                "The adapted build is saved with the plugin.",
             )?;
             snapshot(data_dir, &registry, &receipts, false)
         }
@@ -549,7 +551,7 @@ pub fn save_project_install(
     validate_plugin(&plugin, &registry)?;
     upsert(&mut registry["plugins"], plugin.clone())?;
     save_registry(data, &mut registry)?;
-    log(data, "save_plugin", "complete", "Project variants and installation targets saved")?;
+    log(data, "save_plugin", "complete", "The project's builds and the harnesses it installs on are saved.")?;
     Ok(plugin)
 }
 
@@ -1061,6 +1063,32 @@ fn inventories(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Resul
     }
     Ok(Value::Array(results))
 }
+fn display_snapshot(root: &Path) -> Result<Value> {
+    match locked_registry(root) {
+        Ok((_lock, registry)) => {
+            let receipts = optional(&root.join("receipts.json"))?;
+            snapshot(root, &registry, &receipts, false)
+        }
+        Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|cause| {
+            cause.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+        }) => {
+            let location = root.canonicalize()?;
+            if let Ok(cache) = read(&root.join(DISPLAY_SNAPSHOT))
+                && cache["location"] == json!(location)
+                && cache["snapshot"]["registry"]["revision"].is_u64()
+            {
+                return Ok(cache["snapshot"].clone());
+            }
+            // A new data directory can open while its first check is already running.
+            // Its registry is atomic on its own. Ownership and the plan wait for a complete read.
+            Ok(json!({"registry":read_registry(root)?,"inventory":[],"activity":[],
+                "custom_instructions":[],"sync":sync_status::unrecorded()}))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Assemble and publish the display state while the registry writer lock is held.
 fn snapshot(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Result<Value> {
     let path = root.join("activity.json");
     let activity = if path.exists() {
@@ -1085,8 +1113,19 @@ fn snapshot(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Result<V
         Value::Null
     };
     sync["plan"] = plan;
-    Ok(json!({"registry":reg,"inventory":inventory,"activity":activity,
-               "custom_instructions":instructions::states(root,reg),"sync":sync}))
+    let result = json!({"registry":reg,"inventory":inventory,"activity":activity,
+               "custom_instructions":instructions::states(root,reg),"sync":sync});
+    let cache_path = root.join(DISPLAY_SNAPSHOT);
+    if let Err(error) = (|| -> Result<()> {
+        let cached = json!({"location":root.canonicalize()?,"snapshot":&result});
+        if read(&cache_path).ok().as_ref() != Some(&cached) {
+            write(&cache_path, &cached)?;
+        }
+        Ok(())
+    })() {
+        eprintln!("Could not cache the registry display snapshot: {error:#}");
+    }
+    Ok(result)
 }
 
 fn enabled_observations(reg: &Value, inventory: &Value) -> Result<Value> {
@@ -1377,9 +1416,52 @@ fn text(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
-/// Soft skill-exposure budget per harness before sync emits a non-blocking surface warning.
+/// Soft skill-exposure budget per harness: a sync that raises a harness's count above it emits a non-blocking surface warning.
 /// Grounded in empirical skill dilution findings (6 -> 25 skills drops compliance by 11.7 pp).
 const SKILL_SURFACE_WARNING_THRESHOLD: usize = 15;
+
+/// Names as a sentence holds them: "A", "A and B", "A, B and C".
+fn name_list<S: AsRef<str>>(names: &[S]) -> String {
+    let names: Vec<&str> = names.iter().map(|name| name.as_ref()).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        Some((only, _)) => (*only).to_owned(),
+        None => String::new(),
+    }
+}
+
+/// What a plan does to the skills one harness exposes: its name, the count now and after, and which plugins add how many.
+struct SurfaceLine {
+    target_name: String,
+    installed: usize,
+    total: usize,
+    adds: String,
+}
+
+/// The surface warnings in words, one for the harnesses that go from the same count to the same count through the
+/// same plugins (a list synced to three harnesses is one fact, not three), in the order the harnesses were read:
+/// the change, which plugins bring it (the ones to decide about, not the whole list), what it costs and what lowers it.
+fn surface_messages(lines: &[SurfaceLine]) -> Vec<String> {
+    let mut groups: Vec<(usize, usize, &str, Vec<&str>)> = vec![];
+    for line in lines {
+        match groups.iter_mut().find(|(installed, total, adds, _)| {
+            *installed == line.installed && *total == line.total && *adds == line.adds.as_str()
+        }) {
+            Some((_, _, _, names)) => names.push(line.target_name.as_str()),
+            None => groups.push((line.installed, line.total, line.adds.as_str(), vec![line.target_name.as_str()])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(installed, total, adds, names)| {
+            let who = if names.len() > 1 { format!("{} each go", name_list(&names)) } else { format!("{} goes", name_list(&names)) };
+            let adds = if adds.is_empty() { String::new() } else { format!(": {adds}") };
+            format!(
+                "{who} from {installed} to {total} skills{adds}. Above {SKILL_SURFACE_WARNING_THRESHOLD} a host picks the right skill less often. Sync fewer plugins to a harness, or harmonize a package into fewer, wider entries."
+            )
+        })
+        .collect()
+}
 
 fn is_regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
@@ -1483,7 +1565,7 @@ fn record_target_surface(
     installed: &[Value],
     desired_native: &[Value],
     removed_native: &BTreeSet<&str>,
-    warnings: &mut Vec<String>,
+    surface_lines: &mut Vec<SurfaceLine>,
     surface_warnings: &mut Vec<Value>,
 ) {
     if selected_plugin.is_some_and(|sel| blocked_plugins.contains(sel) || !skills_by_plugin.contains_key(sel)) {
@@ -1494,54 +1576,74 @@ fn record_target_surface(
         .filter(|(pid, (_, skills))| !blocked_plugins.contains(**pid) && !skills.is_empty())
         .map(|(pid, (name, skills))| (*pid, name.as_str(), skills.len()))
         .collect();
+    // What the harness exposes now (`installed_skills`) beside what it will after this plan (`total`): a count
+    // the person already synced is a fact of their list, and only a plan that raises it is a warning.
+    let shown = |old: &Value| old["present"] != false && old["enabled"] != false;
+    let mut installed_skills = 0usize;
     let mut unmanaged_skills = 0usize;
-    if target["exclusive"] != true {
-        let desired_keys: BTreeSet<String> = desired_native
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|id| native::id_key(h, id))
-            .collect();
-        let removed_keys: BTreeSet<String> = removed_native
-            .iter()
-            .map(|id| native::id_key(h, id))
-            .collect();
-        for old in installed {
-            if old["present"] == false || old["enabled"] == false {
-                continue;
-            }
-            let Some(oid) = old["id"].as_str() else { continue };
-            let key = native::id_key(h, oid);
-            if desired_keys.contains(&key) || removed_keys.contains(&key) {
-                continue;
-            }
-            if let Some(pkg_dir) = old["path"].as_str().filter(|s| !s.is_empty()) {
-                unmanaged_skills += artifact_skills(Path::new(pkg_dir)).len();
+    let desired_keys: BTreeSet<String> = desired_native
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|id| native::id_key(h, id))
+        .collect();
+    let removed_keys: BTreeSet<String> = removed_native
+        .iter()
+        .map(|id| native::id_key(h, id))
+        .collect();
+    for old in installed.iter().filter(|old| shown(*old)) {
+        let Some(oid) = old["id"].as_str() else { continue };
+        let key = native::id_key(h, oid);
+        let removed = removed_keys.contains(&key);
+        // An exclusive harness keeps nothing outside the list, so what this plan does not remove there is not counted on either side.
+        if desired_keys.contains(&key) || (target["exclusive"] == true && !removed) {
+            continue;
+        }
+        if let Some(pkg_dir) = old["path"].as_str().filter(|s| !s.is_empty()) {
+            let skills = artifact_skills(Path::new(pkg_dir)).len();
+            installed_skills += skills;
+            if !removed {
+                unmanaged_skills += skills;
             }
         }
     }
+    // What each listed plugin exposes there now, in the order of `active`: nothing while it is not installed or is switched off.
+    let installed_of: Vec<usize> = active
+        .iter()
+        .map(|(pid, _, count)| {
+            let mut copies = installed.iter().filter(|old| old["registry_id"] == *pid && shown(*old)).peekable();
+            if copies.peek().is_none() {
+                return 0;
+            }
+            let found: BTreeSet<String> = copies
+                .filter_map(|old| old["path"].as_str().filter(|s| !s.is_empty()))
+                .flat_map(|dir| artifact_skills(Path::new(dir)))
+                .collect();
+            // A harness that keeps its copy where it cannot be read as a folder of skills is taken to hold what the build holds.
+            if found.is_empty() { *count } else { found.len() }
+        })
+        .collect();
+    installed_skills += installed_of.iter().sum::<usize>();
     let active_total: usize = active.iter().map(|(_, _, count)| *count).sum();
     let total = active_total + unmanaged_skills;
-    if total <= SKILL_SURFACE_WARNING_THRESHOLD {
+    if total <= SKILL_SURFACE_WARNING_THRESHOLD || total <= installed_skills {
         return;
     }
     let target_name = text(&target["name"]);
-    let mut parts: Vec<String> = active
+    let adds: Vec<String> = active
         .iter()
-        .map(|(_, name, count)| format!("{name} ({count})"))
+        .zip(&installed_of)
+        .filter(|((_, _, count), before)| count > *before)
+        .map(|((_, name, count), before)| format!("{name} adds {}", count - before))
         .collect();
-    if unmanaged_skills > 0 {
-        parts.push(format!("unmanaged ({unmanaged_skills})"));
-    }
-    let breakdown = parts.join(", ");
     let by_plugin: Vec<Value> = active
         .iter()
-        .map(|(pid, name, count)| json!({"plugin_id": pid, "name": name, "skills": count}))
+        .zip(&installed_of)
+        .map(|((pid, name, count), before)| json!({"plugin_id": pid, "name": name, "installed_skills": before, "skills": count}))
         .collect();
-    warnings.push(format!(
-        "{target_name}: {total} exposed skills exceed recommended budget of {SKILL_SURFACE_WARNING_THRESHOLD} ({breakdown}); high skill count degrades automatic activation"
-    ));
+    surface_lines.push(SurfaceLine { target_name, installed: installed_skills, total, adds: name_list(&adds) });
     let mut entry = json!({
         "target_id": tid,
+        "installed_skills": installed_skills,
         "exposed_skills": total,
         "threshold": SKILL_SURFACE_WARNING_THRESHOLD,
         "by_plugin": by_plugin,
@@ -1579,12 +1681,11 @@ fn record_target_overlaps(
         if owners.len() > 1 && selected_plugin.is_none_or(|sel| owners.iter().any(|(pid, _)| *pid == sel)) {
             let ids: Vec<&str> = owners.iter().map(|(pid, _)| *pid).collect();
             let names: Vec<&str> = owners.iter().map(|(_, name)| *name).collect();
-            let subject = if names.len() == 2 {
-                format!("{} both absorb", names.join(" and "))
-            } else {
-                format!("{} all absorb", names.join(", "))
-            };
-            warnings.push(format!("{target_name}: {subject} '{replaced}' (co-authoritative skill overlap)"));
+            let all = if names.len() == 2 { "both" } else { "all" };
+            warnings.push(format!(
+                "{target_name}: {} {all} replace {replaced}, so a host has more than one answer for the same request. Keep one of them on this harness.",
+                name_list(&names)
+            ));
             overlaps.push(json!({"target_id":tid,"replaced":replaced,"plugin_ids":ids,"kind":"shared_replacement"}));
         }
     }
@@ -1612,8 +1713,11 @@ fn record_target_overlaps(
                 }
                 let ids: Vec<&str> = owners.iter().map(|(pid, _)| *pid).collect();
                 let names: Vec<&str> = owners.iter().map(|(_, name)| *name).collect();
-                let verb = if names.len() == 1 { "absorbs" } else { "absorb" };
-                warnings.push(format!("{target_name}: installed '{candidate}' competes with {} which {verb} it", names.join(", ")));
+                let verb = if names.len() == 1 { "replaces" } else { "replace" };
+                warnings.push(format!(
+                    "{target_name}: {candidate} is still installed beside {}, which {verb} it, so a host has more than one answer for the same request. Uninstall {candidate} there, or switch it off.",
+                    name_list(&names)
+                ));
                 overlaps.push(json!({"target_id":tid,"replaced":candidate,"plugin_ids":ids,"installed_id":old["id"],"kind":"installed_original"}));
             }
         }
@@ -1646,6 +1750,7 @@ fn plan(
     let mut warnings: Vec<String> = vec![];
     let mut overlaps: Vec<Value> = vec![];
     let mut surface_warnings: Vec<Value> = vec![];
+    let mut surface_lines: Vec<SurfaceLine> = vec![];
     for target in targets {
         let tid = str_field(target, "id")?;
         let h = str_field(target, "harness")?;
@@ -1776,7 +1881,7 @@ fn plan(
         if selected_plugin.is_some() {
             let empty_removed = BTreeSet::new();
             record_target_overlaps(target, tid, h, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &empty_removed, &mut warnings, &mut overlaps);
-            record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &empty_removed, &mut warnings, &mut surface_warnings);
+            record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &empty_removed, &mut surface_lines, &mut surface_warnings);
             continue;
         } // Installing one plugin never cleans up the harness.
         // The list is the truth (the owner, 2026-11-25): a marketplace the harness cannot load keeps
@@ -1840,8 +1945,9 @@ fn plan(
             })
             .collect();
         record_target_overlaps(target, tid, h, selected_plugin, &replaces_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut warnings, &mut overlaps);
-        record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut warnings, &mut surface_warnings);
+        record_target_surface(target, tid, h, selected_plugin, &skills_by_plugin, &blocked_plugins, installed, &desired_native, &removed_native, &mut surface_lines, &mut surface_warnings);
     }
+    warnings.extend(surface_messages(&surface_lines));
     ops.sort_by_key(uninstalls);
     ensure!(instructions::bindings(root, reg)? == instruction_bindings,
             "custom-instructions changed while preparing the plan; calculate a new plan");
@@ -2498,7 +2604,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
     let all_left_out: Vec<_> = left_out.iter().chain(&deferred).cloned().collect();
     write(&journal, &json!({"plan_id":pid,"status":status,"completed":done,"left_out":all_left_out}))?;
 
-    let mut message = format!("{} operations verified", done.len());
+    let mut message = format!("{} {} applied and checked", done.len(), if done.len() == 1 { "change" } else { "changes" });
     if !deferred.is_empty() || !left_out.is_empty() {
         let reasons = left_out.iter().chain(&deferred).filter_map(Value::as_str).collect::<Vec<_>>().join(". ");
         message.push_str(&format!(". Left out: {reasons}"));
@@ -2519,7 +2625,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             persist_plan(root, reg, &remaining, (None, None, None), None)
         })();
         if let Err(error) = publish {
-            log(root, "plan", "failed", &format!("Refresh after sync: {error:#}"))?;
+            log(root, "plan", "failed", &format!("The harnesses could not be read again after the sync: {error:#}"))?;
         }
     }
     if done.is_empty() && !allow_blocked {
@@ -2590,7 +2696,7 @@ fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<
                 root,
                 "maintenance",
                 "complete",
-                "Unused artifacts removed; existing plans must be recalculated",
+                "Unused builds removed. Check again before the next sync.",
             )?;
             Ok(
                 json!({"message":format!("Removed {} unused artifacts",removed.len()),"details":removed}),
@@ -2603,6 +2709,39 @@ fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn harnesses_that_change_alike_share_one_surface_warning() {
+        let line = |target: &str, installed, total, adds: &str| SurfaceLine { target_name: target.to_owned(), installed, total, adds: adds.to_owned() };
+        let tail = "Above 15 a host picks the right skill less often. Sync fewer plugins to a harness, or harmonize a package into fewer, wider entries.";
+        assert_eq!(surface_messages(&[]), Vec::<String>::new());
+        assert_eq!(
+            surface_messages(&[line("Claude Code", 8, 16, "Suite B adds 8")]),
+            vec![format!("Claude Code goes from 8 to 16 skills: Suite B adds 8. {tail}")]
+        );
+        // The same change on three harnesses is said once; a harness with another count keeps its own line, in the order they were read.
+        assert_eq!(
+            surface_messages(&[
+                line("Claude Code", 8, 16, "Suite B adds 8"),
+                line("Pi", 12, 20, "Suite B adds 8"),
+                line("Codex CLI", 8, 16, "Suite B adds 8"),
+                line("Antigravity CLI", 8, 16, "Suite B adds 8"),
+            ]),
+            vec![
+                format!("Claude Code, Codex CLI and Antigravity CLI each go from 8 to 16 skills: Suite B adds 8. {tail}"),
+                format!("Pi goes from 12 to 20 skills: Suite B adds 8. {tail}"),
+            ]
+        );
+        assert_eq!(
+            surface_messages(&[line("Claude Code", 0, 16, "Suite A adds 8 and Suite B adds 8"), line("Pi", 0, 16, "Suite A adds 8 and Suite B adds 8")]),
+            vec![format!("Claude Code and Pi each go from 0 to 16 skills: Suite A adds 8 and Suite B adds 8. {tail}")]
+        );
+        // The same count reached through other plugins is another fact.
+        assert_eq!(surface_messages(&[line("Claude Code", 0, 16, "Suite A adds 16"), line("Pi", 0, 16, "Suite B adds 16")]).len(), 2);
+        assert_eq!(name_list::<&str>(&[]), "");
+        assert_eq!(name_list(&["A"]), "A");
+        assert_eq!(name_list(&["A", "B"]), "A and B");
+        assert_eq!(name_list(&["A", "B", "C"]), "A, B and C");
+    }
     #[test]
     fn startup_recognizes_an_interrupted_install_only_from_verified_installed_bytes() {
         let temporary = tempfile::tempdir().unwrap();
@@ -2649,6 +2788,37 @@ mod tests {
         assert_eq!(current[0]["plugins"][0], json!({"id":"demo@m","managed":true,"registry_id":"new-owner","receipt_id":"new"}));
         let unowned = inventories(data.path(), &registry, &json!({}), false).unwrap();
         assert_eq!(unowned[0]["plugins"][0], json!({"id":"demo@m","managed":false}));
+    }
+
+    #[test]
+    fn a_snapshot_during_plugin_removal_keeps_the_last_complete_revision() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path();
+        let target = json!({"id":"claude","name":"Claude Code","harness":"claude-code","root":root});
+        let mut registry = read_registry(root).unwrap();
+        registry["targets"] = json!([target]);
+        registry["plugins"] = json!([{"id":"demo","targets":["claude"]}]);
+        save_registry(root, &mut registry).unwrap();
+        write(&root.join("inventory.json"), &json!({"claude":{
+            "target_id":"claude","target_hash":hash(&target),"complete":true,
+            "plugins":[{"id":"demo@m"}]
+        }})).unwrap();
+        let receipts = root.join("receipts.json");
+        write(&receipts, &json!({"receipt":{"target_id":"claude","native_id":"demo@m","plugin_id":"demo"}})).unwrap();
+        let before = request(root, "snapshot", json!({})).unwrap();
+        assert_eq!(before["inventory"][0]["plugins"][0]["registry_id"], "demo");
+
+        let (writer, mut registry) = locked_registry(root).unwrap();
+        registry["plugins"] = json!([]);
+        save_registry(root, &mut registry).unwrap();
+        // The new registry is on disk and the old receipts are still on disk.
+        assert_eq!(request(root, "snapshot", json!({})).unwrap(), before);
+        write(&receipts, &json!({})).unwrap();
+        drop(writer);
+
+        let after = request(root, "snapshot", json!({})).unwrap();
+        assert_eq!(after["registry"]["plugins"], json!([]));
+        assert_eq!(after["inventory"][0]["plugins"][0]["managed"], false);
     }
 
     #[test]

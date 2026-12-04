@@ -117,11 +117,31 @@ def test_a_release_pin_moves_to_the_newest_release_on_the_lines_that_name_it(tmp
     assert "(v1.1.0)" in (manifest.parent / "capabilities" / "a.md").read_text(encoding="utf-8")
 
 
-def test_a_frozen_pin_and_a_served_source_are_never_moved_here(tmp_path, upstream):
+def test_a_held_pin_moves_only_to_a_commit_that_is_named(tmp_path, upstream):
+    """A held source follows nothing: with no commit named it stays, whatever its upstream did. Named, the move is
+    the same comparison as any other, and the pin stays held at the new commit."""
+    repo, first = upstream
+    second = commit(repo, {"skills/a/notes.md": "x\n"}, "unread")
+    held = package(tmp_path / "f", repo, first, pin="static")
+    alone = repin(held, "demo")
+    assert alone["status"] == "needs-ai" and "--to" in alone["reasons"][0] and pinned(held)["commit"] == first
+    with pytest.raises(ValueError, match="name the full 40-character commit"):
+        repin(held, "demo", second[:12])
+    assert repin(held, "demo", second, dry_run=True)["status"] == "movable" and pinned(held)["commit"] == first
+    row = repin(held, "demo", second)
+    assert row["status"] == "moved", row["reasons"]
+    assert (pinned(held)["pin"], pinned(held)["commit"]) == ("static", second) and "release" not in pinned(held)
+    assert f"demo@{second[:8]}" in (held.parent / "capabilities" / "a.md").read_text(encoding="utf-8")
+
+    third = commit(repo, {"skills/a/SKILL.md": "# changed\n"}, "changed")
+    row = repin(held, "demo", third)
+    assert row["status"] == "needs-ai" and any("selected files changed" in reason for reason in row["reasons"])
+    assert pinned(held)["commit"] == second
+
+
+def test_a_served_source_is_never_moved_here(tmp_path, upstream):
     repo, first = upstream
     commit(repo, {"skills/a/notes.md": "x\n"}, "unread")
-    frozen = package(tmp_path / "f", repo, first, pin="static")
-    assert repin(frozen, "demo")["status"] == "needs-ai"
     served = package(tmp_path / "s", repo, first, delivery={"mcp_servers": [{"name": "x", "source": "demo", "run": ["x"]}]})
     row = repin(served, "demo")
     assert row["status"] == "needs-ai" and any("MCP server" in reason for reason in row["reasons"])

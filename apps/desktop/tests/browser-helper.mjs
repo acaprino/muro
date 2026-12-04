@@ -1,4 +1,4 @@
-// Shared by every browser-*.mjs: one Vite dev server on MURO_UI_PORT (default 1422) and one headless Edge for the whole
+// Shared by shots.mjs and screenshots.mjs: one Vite dev server on MURO_UI_PORT (default 1422) and one headless Edge for the whole
 // process, however many pages a file opens. open(scenario, options) returns {page, errors, calls, flags, close};
 // close() ends the page and the last close ends the browser and the server, and it fails the run when the page raised an error.
 // options.clock installs Playwright's clock before the page loads: page.clock.fastForward(ms) then runs its timers (the 30 s refresh).

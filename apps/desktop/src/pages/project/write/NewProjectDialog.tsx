@@ -9,7 +9,7 @@ import { useRegistry } from '../../../state/registry.tsx';
 import { message, unknownTo } from '../../../words.ts';
 import {
   AI_RUN_NOTE, BUDGET_HINT, DEFAULT_BUDGET, REPOSITORY_FIELDS, agentRefusal, busyReason, checkBudget, checkFolder, checkInputs, checkRepository, checkSlug, checkText,
-  newProjectPayload, operationWords, slugOf,
+  costLabel, newProjectDefaults, newProjectPayload, operationWords, slugOf,
 } from './jobs.ts';
 import type { Listed } from './jobs.ts';
 import { useJobs } from './useJobs.tsx';
@@ -39,8 +39,8 @@ interface Form {
   repositoryOpen: boolean;
   budget: string;
 }
-const blank = (): Form => ({
-  name: '', slug: '', slugged: false, author: '', folder: '', inputs: '', request: '',
+const blank = (start: { author: string; folder: string } = { author: '', folder: '' }): Form => ({
+  name: '', slug: '', slugged: false, author: start.author, folder: start.folder, inputs: '', request: '',
   repository: Object.fromEntries(REPOSITORY_FIELDS.map(f => [f.key, f.initial])) as ProjectRepository, repositoryOpen: false, budget: String(DEFAULT_BUDGET),
 });
 
@@ -81,20 +81,20 @@ export function NewProjectDialog({ open, onOpenChange, listed, restoreFocusTo, f
   const ids = React.useId();
   const formId = `${ids}-form`;
   const fieldId = (key: Key): string => `${ids}-${key}`;
-  const [form, setForm] = React.useState<Form>(blank);
+  const [form, setForm] = React.useState<Form>(() => blank(newProjectDefaults(listed)));
   const [touched, setTouched] = React.useState<ReadonlySet<Key>>(() => new Set());
   const [submitted, setSubmitted] = React.useState(false);
   const [sending, setSending] = React.useState(false);
   const [failure, setFailure] = React.useState<string | null>(null);
   const [picking, setPicking] = React.useState(false);
   const [noPicker, setNoPicker] = React.useState(noFolderShell);
-  // A dialog that opens is a new form: what was typed in the last one is not kept.
+  // A dialog that opens is a new form: what was typed in the last one is not kept. It starts with the author and the folder of the project changed last (`newProjectDefaults`).
   const [was, setWas] = React.useState(open);
   /** The run of this opening started: the dialog closes onto `focusAfterStart`. */
   const started = React.useRef(false);
   if (open !== was) {
     setWas(open);
-    if (open) { setForm(blank()); setTouched(new Set()); setSubmitted(false); setFailure(null); started.current = false; }
+    if (open) { setForm(blank(newProjectDefaults(listed))); setTouched(new Set()); setSubmitted(false); setFailure(null); started.current = false; }
   }
 
   const words = operationWords('create');
@@ -157,7 +157,7 @@ export function NewProjectDialog({ open, onOpenChange, listed, restoreFocusTo, f
       footer={(
         <>
           <Button variant="outline" disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form={formId} loading={sending} loadingText="Starting…" disabled={refusal !== null || busy !== null}>{words.submit}</Button>
+          <Button type="submit" form={formId} loading={sending} loadingText="Starting…" disabled={refusal !== null || busy !== null}>{costLabel(words.submit, form.budget)}</Button>
         </>
       )}
     >

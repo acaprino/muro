@@ -1,10 +1,10 @@
 // Plan R1, Task 1: the pure parts of the Sync state (src/pages/sync/words.ts): what an apply sends and runs for each kind of plan, what it says afterwards, and the
 // headline of the sync note, the chip of the status row and the lines of times for each state of the sync. Pure data under Node. What a plan means for a cell or a
 // harness (cellState, harnessState, syncHeadline) is model.ts's and is tested in model.test.ts; the guards of the state (one plan at a time, a refused plan planned again)
-// live in useSync.tsx and are run by the browser tests of the Sync page (tests/browser-sync.mjs, on the fake service).
+// live in useSync.tsx.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appliedMessage, applyRequest, checkedLine, chipOf, executedOf, nameList, noteOf, reasonOf, timesLine } from '../src/pages/sync/words.ts';
+import { appliedMessage, applyRequest, checkedLine, chipOf, executedOf, nameList, noteOf, noteShown, reasonOf, timesLine } from '../src/pages/sync/words.ts';
 import type { SyncHeadline } from '../src/model.ts';
 import type { Operation, Plan, Plugin, Snapshot, Target } from '../src/types.ts';
 
@@ -171,6 +171,13 @@ test('everything in sync only when nothing is left to say', () => {
   assert.deepEqual(noteOf(snapshot(recorded()), null, nothing), expected, 'from the record of a check made by the worker');
 });
 
+test('in sync is the status row\'s chip alone: the page draws its note for every other state, a check and an apply under way included', () => {
+  assert.equal(noteShown(noteOf(snapshot(), plan([]), nothing)), false);
+  assert.equal(noteShown(noteOf(snapshot(), plan([]), { checking: true, progress: null })), true, 'a check of a list in sync says it is checking');
+  assert.equal(noteShown(noteOf(snapshot(), plan([op('update')]), nothing)), true);
+  assert.equal(noteShown(noteOf(snapshot(recorded({ errors: 1 })), plan([]), nothing)), true, 'a source that was not checked is never in sync');
+});
+
 test('a check or an apply under way is what the note says, the apply first', () => {
   const checking = noteOf(snapshot(recorded({ errors: 2 })), null, { checking: true, progress: null });
   assert.deepEqual(checking, { kind: 'checking', tone: null, title: 'Checking sources and harnesses…', text: 'Reading what is installed and looking for new versions.', lead: false });
@@ -183,20 +190,27 @@ test('a check or an apply under way is what the note says, the apply first', () 
 // ---------- the chip, the lines of times, the names ----------
 const headline = (kind: SyncHeadline['kind'], over: Partial<SyncHeadline> = {}): SyncHeadline => ({ kind, operations: 0, blockers: 0, errors: 0, projects: 0, byKind: {}, unreadable: [], ...over });
 
-test('the chip of the status row says each state in a few words, and is ok only when in sync', () => {
-  assert.deepEqual(chipOf(headline('no-harness')), { text: 'No harness', tone: 'warn' });
-  assert.deepEqual(chipOf(headline('not-checked')), { text: 'Not checked yet', tone: 'warn' });
-  assert.deepEqual(chipOf(headline('changed')), { text: 'List changed', tone: 'warn' });
-  assert.deepEqual(chipOf(headline('changes', { operations: 1 })), { text: '1 change waiting', tone: 'warn' });
-  assert.deepEqual(chipOf(headline('changes', { operations: 5 })), { text: '5 changes waiting', tone: 'warn' });
+test('the chip of the status row says each state in a few words: ok only when in sync, a warning only when something is wrong, a step still to take plain', () => {
+  assert.deepEqual(chipOf(headline('no-harness')), { text: 'No harness', tone: 'info' });
+  assert.deepEqual(chipOf(headline('not-checked')), { text: 'Not checked yet', tone: 'info' });
+  assert.deepEqual(chipOf(headline('changed')), { text: 'List changed', tone: 'info' });
+  assert.deepEqual(chipOf(headline('changes', { operations: 1 })), { text: '1 change waiting', tone: 'info' });
+  assert.deepEqual(chipOf(headline('changes', { operations: 5 })), { text: '5 changes waiting', tone: 'info' });
   assert.deepEqual(chipOf(headline('blocked')), { text: 'Needs attention', tone: 'warn' });
   assert.deepEqual(chipOf(headline('unreadable')), { text: 'A harness cannot be read', tone: 'warn' });
   const codex = { id: 't', harness: 'codex', name: 'Codex', root: '/c', executable: 'codex', exclusive: false, enabled: true };
   assert.deepEqual(chipOf(headline('unreadable', { unreadable: [{ target: codex, count: 1 }] })), { text: 'A plugin cannot be read', tone: 'warn' }, 'a harness that reads fine is not blamed for a plugin');
   assert.deepEqual(chipOf(headline('sources')), { text: 'Sources not checked', tone: 'warn' });
   assert.deepEqual(chipOf(headline('projects', { projects: 1 })), { text: 'A plugin needs attention', tone: 'warn' });
-  assert.deepEqual(chipOf(headline('installed')), { text: 'Check the rest', tone: 'warn' });
+  assert.deepEqual(chipOf(headline('installed')), { text: 'Check the rest', tone: 'info' });
   assert.deepEqual(chipOf(headline('ok')), { text: 'In sync', tone: 'ok' });
+});
+
+test('on a page that is not Sync the chip names Sync first, so its words say what they are about; in sync they already do', () => {
+  assert.deepEqual(chipOf(headline('changes', { operations: 3 }), true), { text: 'Sync: 3 changes waiting', tone: 'info' });
+  assert.deepEqual(chipOf(headline('not-checked'), true), { text: 'Sync: not checked yet', tone: 'info' });
+  assert.deepEqual(chipOf(headline('blocked'), true), { text: 'Sync: needs attention', tone: 'warn' });
+  assert.deepEqual(chipOf(headline('ok'), true), { text: 'In sync', tone: 'ok' });
 });
 
 test('the lines of times: the last check, the last sync, and whether continuous scan is on or off', () => {
@@ -204,12 +218,13 @@ test('the lines of times: the last check, the last sync, and whether continuous 
   assert.equal(checkedLine(never), 'Last check never');
   assert.equal(timesLine(never), 'Last check never · Last sync never · Continuous scan off');
   const automatic = snapshot(record({ last_check: 'May 5', last_sync: 'May 4' }), [target('t1', 'Codex')], true);
-  assert.equal(checkedLine(automatic), 'Last check May 5 · continuous scan on');
+  assert.equal(checkedLine(automatic), 'Last check May 5 · Continuous scan on');
   assert.equal(timesLine(automatic), 'Last check May 5 · Last sync May 4 · Continuous scan on');
-  assert.equal(checkedLine(snapshot(record(), [target('t1', 'Codex')], true)), 'Last check never · continuous scan on');
+  assert.equal(checkedLine(snapshot(record(), [target('t1', 'Codex')], true)), 'Last check never · Continuous scan on');
   automatic.registry.settings.auto_remove_unlisted = true;
-  assert.equal(checkedLine(automatic), 'Last check May 5 · continuous scan on (auto-delete)');
-  assert.equal(timesLine(automatic), 'Last check May 5 · Last sync May 4 · Continuous scan on · auto-delete on');
+  // One name for it on both lines, and what it does to the plugins outside the list in the words of Settings.
+  assert.equal(checkedLine(automatic), 'Last check May 5 · Continuous scan on · removes unlisted plugins');
+  assert.equal(timesLine(automatic), 'Last check May 5 · Last sync May 4 · Continuous scan on · removes unlisted plugins');
 });
 
 test('the review sheet says why in plain words: the service\'s own terms become the change they stand for, any other reason stays', () => {

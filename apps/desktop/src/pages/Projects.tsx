@@ -9,7 +9,7 @@ import { message, unknownTo } from '../words.ts';
 import { Workspace } from './project/Workspace.tsx';
 import { DeleteDialog, atRevision, nameOf } from './project/write/DeleteDialog.tsx';
 import { GatedButton, JobCard } from './project/write/JobCard.tsx';
-import { busyReason, editBlockedReason, exporterUpgrade, pickProjectFile, runningOn } from './project/write/jobs.ts';
+import { busyReason, exporterUpgrade, pickProjectFile } from './project/write/jobs.ts';
 import { NewProjectDialog } from './project/write/NewProjectDialog.tsx';
 import { RebuildDialog } from './project/write/RebuildDialog.tsx';
 import { useJobs } from './project/write/useJobs.tsx';
@@ -39,20 +39,24 @@ export function Projects() {
   const lastListRead = React.useRef<{ settled: number; ids: string } | null>(kept ? { settled: kept.settled, ids: kept.ids } : null);
   const [list, setList] = React.useState<ProjectSummary[] | null>(kept ? kept.rows : null);
   const [error, setError] = React.useState<string | null>(null);
+  const listRequest = React.useRef(0);
   const keep = React.useCallback((rows: ProjectSummary[]) => {
     const at = lastListRead.current;
     cache.list = at ? { ...at, rows } : null;
   }, [cache]);
   const loadList = React.useCallback(async (): Promise<void> => {
+    const reading = ++listRequest.current;
     lastListRead.current = { settled, ids };
     setError(null);
     try {
       const rows = await request<ProjectSummary[]>('projects');
+      if (reading !== listRequest.current) return;
       const shown = Array.isArray(rows) ? rows : [];
       keep(shown);
       setList(shown);
-    } catch (e) { setError(message(e)); }
+    } catch (e) { if (reading === listRequest.current) setError(message(e)); }
   }, [request, settled, ids, keep]);
+  React.useEffect(() => () => { ++listRequest.current; }, []);
   // Keep the last list ready for Back. A job or edit invalidates its summaries, but those reads
   // can wait until the list is visible instead of delaying the open project's own refresh.
   // The registry's projects moved since the last reading and the list does not show them as they are now: read again, once for each such move.
@@ -91,7 +95,7 @@ function ProjectList({ list, error, loadList, showOpened }: {
   const { request, snapshot, adopt, reload } = useRegistry();
   const project = useProject();
   const notify = useNotify();
-  const { jobs, running } = useJobs();
+  const { blocked, running } = useJobs();
   const [noPicker, setNoPicker] = React.useState(false);
   const [opening, setOpening] = React.useState(false);
   const [making, setMaking] = React.useState(false);
@@ -142,12 +146,15 @@ function ProjectList({ list, error, loadList, showOpened }: {
     } finally { setRemoving(false); }
   }
 
-  // The one solid button of the list is New project; opening a file is the other way in, so it is an outline.
+  // The one solid button of the page is New project; opening a file is the other way in, so it is an outline. With no project yet New project is the step of the empty
+  // state, and the head keeps only the other way in: each button once on the page.
+  const empty = list !== null && !list.length;
+  const newProject = <Button ref={newButton} disabled={busy !== null} disabledReason={busy ?? undefined} onClick={() => setMaking(true)}><Icon name="plus" />New project…</Button>;
   const openButton = noPicker ? null : <Button variant="outline" loading={opening} loadingText="Opening the project file…" onClick={() => void openFile()}>Open project file…</Button>;
   let body: React.ReactNode;
   if (list === null && error) body = <Empty title="Projects could not be read" description={error} action={<Button variant="outline" onClick={() => void loadList()}>Try again</Button>} />;
   else if (list === null) body = <Text as="p" variant="muted" role="status">Reading the projects…</Text>;
-  else if (!list.length) body = <Empty title="No project yet" description="Make one from the plugins and skills you want in it, or open a project file to add it here." action={openButton} />;
+  else if (!list.length) body = <Empty title="No project yet" description="Make one from the plugins and skills you want in it, or open a project file to add it here." action={newProject} />;
   else body = (
     <Table aria-label="Projects">
       <TableHeader>
@@ -161,8 +168,8 @@ function ProjectList({ list, error, loadList, showOpened }: {
           <ProjectRow
             key={p.id}
             p={p}
-            busyReason={busy}
-            deleteReason={editBlockedReason(runningOn(jobs, p.id))}
+            busyReason={blocked(p.id)}
+            deleteReason={blocked(p.id)}
             onOpen={() => project.open(p.id)}
             onRebuild={() => setRebuilding({ open: true, target: p })}
             onRemove={() => setRemoval({ open: true, target: p })}
@@ -183,8 +190,8 @@ function ProjectList({ list, error, loadList, showOpened }: {
           <Text as="p" variant="muted">A project turns plugins and skills into one plugin, harmonized by the AI, for every harness.</Text>
         </Column>
         <Cluster>
-          {list && !list.length ? null : openButton}
-          <Button ref={newButton} disabled={busy !== null} disabledReason={busy ?? undefined} onClick={() => setMaking(true)}><Icon name="plus" />New project…</Button>
+          {openButton}
+          {empty ? null : newProject}
         </Cluster>
       </Split>
       <JobCard projectId={null} />

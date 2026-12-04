@@ -150,10 +150,14 @@ fn discard_unpack(data: &Path, registry: &Value, file: &Path) {
 /// where it is (it is not copied). Opened again, it is the same entry; another file with the same slug is
 /// refused, since a plugin of that name is one project.
 pub fn open(data: &Path, payload: &Value) -> Result<Value> {
+    open_with_registry_wait(data, payload, Duration::ZERO)
+}
+
+pub(crate) fn open_with_registry_wait(data: &Path, payload: &Value, wait: Duration) -> Result<Value> {
     let path = payload["path"].as_str().context("Choose a project file")?;
     list::validate_path(path)?;
     ensure!(Path::new(path).is_file(), "{}", missing(path));
-    let current = registry(data)?;
+    let current = muro_registry::service::read_registry(data)?;
     let factory = Factory::from_settings(&current["settings"])?;
     let read = match factory.project_info(Path::new(path), &cache_dir(data), true) {
         Ok(read) => read,
@@ -168,7 +172,7 @@ pub fn open(data: &Path, payload: &Value) -> Result<Value> {
     }
     let slug = read["plugin"]["slug"].as_str().context("The project names no plugin")?.to_owned();
     let mut shown = read;
-    update(data, |current| {
+    crate::cli::retry_while_busy(wait, Duration::from_millis(250), || update(data, |current| {
         let items = listed(current);
         if let Some(same) = items.iter().find(|p| p["path"].as_str().is_some_and(|p| same_file(p) == same_file(path))) {
             shown["id"] = same["id"].clone();
@@ -186,7 +190,7 @@ pub fn open(data: &Path, payload: &Value) -> Result<Value> {
         let mut next = items.to_vec();
         next.push(json!({"id":slug,"path":path}));
         Ok(Some(("save_projects", json!({"projects":next}))))
-    })?;
+    }))?;
     sweep_cache(data);
     Ok(shown)
 }
@@ -224,7 +228,7 @@ fn plugin_of<'a>(registry: &'a Value, id: &str) -> Option<&'a Value> {
 /// nothing already in `folder` is overwritten. Answers what the command printed, `{harness, folders}`; what it
 /// refused is its sentence, without the command's own prefix.
 pub fn extract(data: &Path, payload: &Value) -> Result<Value> {
-    let current = registry(data)?;
+    let current = muro_registry::service::read_registry(data)?;
     let file = listed_file(&current, payload["id"].as_str().unwrap_or(""))?;
     let result = extract_file(data, &current["settings"], &file, payload, None);
     sweep_cache(data);
@@ -468,7 +472,8 @@ pub fn folder_to_open(registry: &Value, path: &str) -> Result<PathBuf> {
 
 /// `open_folder {path}`: the file manager on the folder of a listed project.
 pub fn open_folder(data: &Path, payload: &Value) -> Result<Value> {
-    let folder = folder_to_open(&registry(data)?, payload["path"].as_str().unwrap_or(""))?;
+    let current = muro_registry::service::read_registry(data)?;
+    let folder = folder_to_open(&current, payload["path"].as_str().unwrap_or(""))?;
     ensure!(folder.is_dir(), "The folder is missing: {}", folder.display());
     crate::open_in_file_manager(&folder)?;
     Ok(json!({"path":folder}))

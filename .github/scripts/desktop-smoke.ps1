@@ -1,4 +1,4 @@
-# The built Muro on a real window and a real WebView2, on a runner of GitHub (the job `program` of tests.yml): the window,
+# The built Muro on a real window and a real WebView2, on a runner of GitHub (the release, after the build: build in .github/release.json): the window,
 # its commands, the notification area, the second start, the end, the kept place and theme. Never on a person's machine:
 # it writes a policy of WebView2, starts Muro and kills it.
 #   -Exe   Muro.exe in its portable folder      -Data  a new data folder of this run      -Out  where the pictures go

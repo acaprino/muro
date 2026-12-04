@@ -248,7 +248,7 @@ export function PluginFields({ ids, form, onChange, problems, targets, saved, so
           <Checkbox key={t.id} id={fieldId(ids, `target-${t.id}`)} label={t.name} checked={form.targets.includes(t.id)} onCheckedChange={on => toggle(t.id, on === true)} />
         )) : <Text as="p" variant="muted">No harness yet. Add one in Sync.</Text>}
       </Column>
-      <Fold label="Advanced" open={advanced || !!problems.pinned || !!problems.builds} onToggle={() => onAdvanced(!advanced)}>
+      <Fold label="Updates, instructions and builds" open={advanced || !!problems.pinned || !!problems.builds} onToggle={() => onAdvanced(!advanced)}>
         <Column gap="sm">
           <Text variant="strong" id={fieldId(ids, 'policy')}>Updates</Text>
           <RadioGroup aria-labelledby={fieldId(ids, 'policy')} value={form.policy} onValueChange={value => { if (isPolicy(value)) onChange({ policy: value }); }}>
@@ -521,7 +521,8 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
     const staleReason = archive?.digest === checked?.digest ? undefined : 'The source changed. Close this window and check for updates.';
     return <ExtractDialog id={shown.id} name={label} action="extract_plugin" harnesses={checked?.harnesses ?? []} digest={checked?.digest}
       unavailableReason={sourceFailure || staleReason} open={open}
-      onOpenChange={next => { if (!next) back(); }} onExported={() => onOpenChange(false)} />;
+      onOpenChange={next => { if (!next) back(); }}
+      onExported={() => onOpenChange(false)} onContinueInBackground={() => onOpenChange(false)} />;
   }
 
   let title: string, description: string, body: React.ReactNode, footer: React.ReactNode;
@@ -591,7 +592,7 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
           </Fold>
           <Text as="p" variant="note" role="status">{ui.status}</Text>
         </Column>
-        <Fold label="More" open={ui.more} onToggle={() => patchUi({ more: !ui.more })}>
+        <Fold label="Other actions" open={ui.more} onToggle={() => patchUi({ more: !ui.more })}>
           <Cluster gap="sm">
             <Button variant="outline" loading={working === 'resolve'} loadingText="Checking the source…" disabled={working !== null && working !== 'resolve'} onClick={checkUpdates}><Icon name="refresh" />Check for updates</Button>
             <Button id={fieldId(ids, 'adapt-open')} variant="outline" disabled={working !== null} onClick={openAdapt}><Icon name="ai" />Adapt with AI</Button>
@@ -607,7 +608,7 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
     footer = gone ? <Button key="gone" variant="outline" onClick={() => onOpenChange(false)}>Close</Button> : (
       <React.Fragment key="form">
         <Button variant="outline" disabled={working !== null} onClick={leave}>Cancel</Button>
-        <Button type="submit" form={formId} loading={working === 'save'} loadingText="Saving…" disabled={!dirty}>Save</Button>
+        <Button type="submit" form={formId} loading={working === 'save'} loadingText="Saving…" disabled={!dirty} disabledReason={dirty ? undefined : 'Nothing has changed yet'}>Save</Button>
       </React.Fragment>
     );
   }

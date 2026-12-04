@@ -149,3 +149,15 @@ test('a native picker can finish while a check is still running', async () => {
   m.answer('save_plugin');
   await save;
 });
+
+test('a rebuild and Activity snapshot go straight through during a sync apply', async () => {
+  const m = manual(), request = serial(m.send, ALONE);
+  const apply = request('apply'), rebuild = request('rebuild_project'), activity = request('snapshot');
+  await later();
+  assert.deepEqual([...m.sent].sort(), ['apply', 'rebuild_project', 'snapshot']);
+  m.answer('rebuild_project');
+  m.answer('snapshot');
+  await Promise.all([rebuild, activity]);
+  m.answer('apply');
+  await apply;
+});

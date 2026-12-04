@@ -262,7 +262,7 @@ function PluginRow({ plugin, targets, snapshot, plan, resolving, tabStop, onFocu
       <TableCell>
         <Column gap="xs">
           <Cluster gap="xs" wrap={false}>
-            <Text variant="strong" role={resolving ? 'status' : undefined}>{resolving ? 'Checking source…' : v.version || 'Not checked'}</Text>
+            <Text variant="strong" truncate role={resolving ? 'status' : undefined}>{resolving ? 'Checking source…' : v.version || 'Not checked'}</Text>
             <Button
               variant="ghost"
               size="icon-xs"
@@ -275,8 +275,8 @@ function PluginRow({ plugin, targets, snapshot, plan, resolving, tabStop, onFocu
               <Icon name="refresh" />
             </Button>
           </Cluster>
-          {/* The policy only when it is not the default (the latest release), so the column holds one line. */}
-          {sub ? <Text variant="note">{sub}</Text> : null}
+          {/* The policy only when it is not the default (the latest release), so the column holds one line. Neither line breaks: the column is as wide as its words. */}
+          {sub ? <Text variant="note" truncate>{sub}</Text> : null}
         </Column>
       </TableCell>
       {targets.map(target => <TableCell key={target.id}>{resolving && target.enabled && plugin.targets.includes(target.id)

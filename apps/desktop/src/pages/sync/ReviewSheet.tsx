@@ -1,13 +1,13 @@
 // The review sheet: what a plan would change, harness by harness, each operation with its reason, and what is not ready yet. A port of the Imago window's
-// `reviewSheet` (sheets.ts of commit 5e33a82) on Sigrid's dialog. It shows the sheet useSync holds (`review`: the whole plan, the plan of one harness, or a
+// `reviewSheet` (sheets.ts of commit 5e33a82) on Sigrid's dialog, as a side panel (`drawer`): its title and its buttons stay in place while a long list scrolls
+// between them, at any height of the window, and the table stays in view beside it. It shows the sheet useSync holds (`review`: the whole plan, the plan of one harness, or a
 // reinstall someone else planned) and asks useSync to apply it; it sends nothing itself.
 // - With blockers, Apply still applies what is ready (`allow_blocked`): each item left out says so, and the notice afterwards counts them.
 // - Removals are applied only through the main button, which names them (model.ts `removalLabel`: "Apply and uninstall 6 plugins", "Apply and clear 25 records
 //   without files", "Apply, uninstall 6 and clear 25 without files") and sends their number; "Apply without uninstalling" leaves them out. A plan of removals only
-//   has no such button. With removals the focus starts on Cancel; without, on Apply.
-// - While it applies the sheet cannot be closed (Escape and Cancel do nothing), and the button pressed says "Applying N changes…".
-// - A refusal stays in the sheet, in its own line: a notice would cover its buttons. A plan refused because the registry moved is made again by useSync, and the
-//   sheet shows the new one.
+//   has no such button. With removals the focus starts on Cancel; without, on Apply. The button that uninstalls is the destructive one, never the accent.
+// - While changes apply, the sheet can be dismissed. Sync tracks the operation and reports its
+//   result even if the user has left the page.
 import * as React from 'react';
 import { Badge, Button, Cluster, Column, Heading, Icon, Text } from '@acaprino/sigrid/primitives';
 import { Dialog } from '@acaprino/sigrid/components';
@@ -17,7 +17,7 @@ import { plural } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
 import { RefusalLine } from '../project/write/HarmonizeDialog.tsx';
 import { useSync } from './useSync.tsx';
-import { reasonOf, type Choice } from './words.ts';
+import { reasonOf, WARNINGS_TITLE, type Choice } from './words.ts';
 
 const KINDS: Record<string, string> = { install: 'Install', update: 'Update', reinstall: 'Reinstall', activate: 'Activate', remove: 'Remove', 'remove-marketplace': 'Remove' };
 /** What an operation changes: a plugin by its name; a marketplace the harness cannot load, said as such. */
@@ -69,9 +69,9 @@ export function ReviewSheet() {
 
   const skipping = running && choice === 'skip';
   const footer = (
-    // Three buttons whose words count what they do: they wrap where the dialog has no room for them on one line.
+    // Three buttons whose words count what they do: they wrap where the panel has no room for them on one line.
     <Cluster justify="end">
-      <Button variant="outline" disabled={running} onClick={() => sync.closeReview()}>{ops.length ? 'Cancel' : 'Close'}</Button>
+      <Button variant="outline" onClick={() => sync.closeReview()}>{running ? 'Continue in background' : ops.length ? 'Cancel' : 'Close'}</Button>
       {gone.total > 0 && ops.length > gone.total ? (
         <Button variant="outline" loading={skipping} loadingText={`Applying ${plural(sync.progress?.total ?? ops.length - gone.total, 'change')}…`} disabled={running && !skipping} onClick={() => void apply('skip')}>
           Apply without uninstalling
@@ -79,7 +79,7 @@ export function ReviewSheet() {
       ) : null}
       {ops.length ? (
         <Button
-          variant="default"
+          variant={gone.uninstall > 0 ? 'destructive' : 'default'}
           autoFocus={gone.total === 0}
           data-autofocus={gone.total === 0 ? '' : undefined}
           loading={running && !skipping}
@@ -95,6 +95,7 @@ export function ReviewSheet() {
 
   return (
     <Dialog
+      drawer
       open={sync.review !== null}
       onOpenChange={open => { if (!open) sync.closeReview(); }}
       title={plugin ? (scope ? `Review ${plugin} on ${scope}` : `Reinstall ${plugin}`) : scope ? `Sync ${scope}` : 'Review changes'}
@@ -134,11 +135,11 @@ export function ReviewSheet() {
         ) : null}
         {(plan.warnings?.length ?? 0) > 0 && !running ? (
           <Column as="section" aria-labelledby={`${uid}-warnings`}>
-            <Heading size="small" id={`${uid}-warnings`} icon={<Icon name="alert" />}>Activation warnings</Heading>
+            <Heading size="small" id={`${uid}-warnings`} icon={<Icon name="alert" />}>{WARNINGS_TITLE}</Heading>
             <Column as="ul" gap="sm">
               {(plan.warnings ?? []).map((warning, k) => (
                 <Column key={k} as="li" gap="xs">
-                  <Text variant="note" pre>{warning}</Text>
+                  <Text pre>{warning}</Text>
                 </Column>
               ))}
             </Column>

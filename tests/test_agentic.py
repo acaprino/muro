@@ -84,6 +84,40 @@ def test_scaffold_head_pin_when_asked(tmp_path):
     assert source["pin"] == "head" and len(source["commit"]) == 40
 
 
+def test_scaffold_holds_the_commit_of_an_upstream_without_releases(tmp_path):
+    """`static` takes the commit that is the upstream HEAD now and holds it: a later upstream commit stops the
+    check of a package that follows the head, and leaves this one as it was."""
+    from muro.sources import check_sources
+
+    upstream = licensed_repo(tmp_path, tags=())
+    held = scaffold_package(tmp_path / "held", str(upstream), slug=None, license_name="MIT",
+                            goal="g", selected=["SKILL.md"], release=None, head=False, static=True)
+    followed = scaffold_package(tmp_path / "followed", str(upstream), slug=None, license_name="MIT",
+                                goal="g", selected=["SKILL.md"], release=None, head=True)
+    source = json.loads(held.read_text(encoding="utf-8"))["sources"][0]
+    assert source["pin"] == "static" and "release" not in source
+    assert source["commit"] == git(upstream, "rev-parse", "HEAD").strip()
+
+    (upstream / "NOTES.md").write_text("unrelated", encoding="utf-8")
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-q", "-m", "two")
+    def errors(path):
+        return check_sources(json.loads(path.read_text(encoding="utf-8")), path.parent, coverage=False)
+    assert errors(held) == []
+    assert any("does not match" in e and "HEAD" in e for e in errors(followed))
+
+
+def test_scaffold_without_releases_asks_which_way_and_takes_one(tmp_path):
+    upstream = licensed_repo(tmp_path, tags=())
+    with pytest.raises(ValueError, match="--static to hold the commit .* --head to follow every upstream commit"):
+        scaffold_package(tmp_path / "none", str(upstream), slug=None, license_name="MIT",
+                         goal="g", selected=["SKILL.md"], release=None, head=False)
+    with pytest.raises(ValueError, match="one of --release <tag>, --static and --head"):
+        scaffold_package(tmp_path / "both", str(upstream), slug=None, license_name="MIT",
+                         goal="g", selected=["SKILL.md"], release=None, head=True, static=True)
+    assert not (tmp_path / "none").exists() and not (tmp_path / "both").exists()
+
+
 def test_baseline_reports_a_moved_pinned_tag_as_drifted(tmp_path):
     from muro.baseline import baseline_report as report
 

@@ -1,5 +1,5 @@
 // The Activity page's list (src/pages/activity/entries.ts): events and finished AI runs in one list, newest first, the filters, the titles, and what an action or a status this window
-// does not know becomes. Pure data under Node; the page itself is run by tests/browser-activity.mjs on the fake service.
+// does not know becomes. Pure data under Node.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FILTERS, emptyWords, entries, finished, matches } from '../src/pages/activity/entries.ts';

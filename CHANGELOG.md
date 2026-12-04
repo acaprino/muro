@@ -3,6 +3,53 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.2
+
+Desktop app:
+
+- The buttons of a form are always in reach. Add input, Move pin, Remove input, Harmonize again, Release, Export, the
+  record editor and Review changes open as a side panel: the title and the buttons stay in place and the content
+  scrolls, at any window size.
+- A first run shows one step: **Add harness**, then **Add plugin**. Add plugin and Check now are not offered before a
+  harness exists.
+- In the review of a sync, the button that uninstalls plugins is the red one, no longer the main one.
+- A button that starts an AI run says the most it may spend: `Harmonize · up to $5`, `Create project · up to $5`,
+  `Simulate · up to $0.50`.
+- Empty lists offer their next step: New project…, Add input…, Add record…, Harmonize again…, and Show all in Activity
+  when a filter hides everything.
+- One name for one thing. The background watcher is **Continuous scan** everywhere, and its settings are under
+  **Sync**; the rule that removes plugins outside your list by itself is **Uninstall at once, without asking**. The
+  request field above the decision graph and the one in the Examples panel are both **Try a request** with **Simulate**.
+  In a plugin's panel, **Advanced** is now **Updates, instructions and builds** and **More** is **Other actions**.
+- Activity and the card of a run say what happened in plain words, and an AI adaptation is called by the names of its
+  plugin and its harness.
+- The status row uses the warning colour only when something is wrong; a step still to take is neutral. On the other
+  pages the chip names Sync (`Sync: 3 changes waiting`). In sync is said by the chip alone: the Sync page no longer
+  shows a green note over the table.
+- Activation warnings say what is at stake, which plugins cause it and what to do. The warning about a harness's number
+  of skills is said once, and only when the changes to apply raise it.
+- Add harness chooses the harness it found when there is only one. New project starts with the author and the folder of
+  the project you changed last. A Save that is off says why.
+- The window stays responsive while a background check or sync runs.
+- The Version column of the Sync table no longer breaks its values over two lines.
+- **Move pin** works for an input held at a reviewed commit: Check for updates fills the field with the latest commit of
+  its upstream, and an empty field is refused, because nothing moves a held input by itself.
+
+Factory:
+
+- A source whose upstream publishes no release is held at the commit that was read and moves only by a reviewed
+  re-pin: `muro init` and `muro absorb` take `--static`. More than one of `--release`, `--static` and `--head` is
+  refused. A source follows its upstream commit by commit only when you ask for it with `--head`.
+- `muro baseline` says of a held source whether its upstream is still at the held commit, and names the upstream's
+  commit when it is not. `muro repin <id> --to <full commit>` moves a held source there and keeps it held.
+- In a generated plugin, every answer of the coordinator carries the arguments of the call that follows it, and a call
+  with a missing or unknown argument says what to pass.
+- Harmonization and intake ask of every check whether a task can lack what it examines, and declare the condition; the
+  refusal of an undeclared `not-applicable` says what to record instead.
+
+Not executed before this release: the program in its real window (the release build tries it and publishes nothing when
+it fails), a screen reader, and a right-to-left layout.
+
 ## 0.0.1
 
 - The numbering starts again from 0.0.1: the earlier releases (1.x) were withdrawn and their downloads are gone.

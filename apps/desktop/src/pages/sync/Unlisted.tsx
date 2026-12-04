@@ -88,7 +88,7 @@ export function Unlisted() {
     try {
       adopt(await registryWrite(request, held.registry.revision, 'set_removal_policy', { mode: choice }));
       notify(choice === 'immediate'
-        ? 'Saved. Continuous scan will remove unlisted plugins immediately.'
+        ? 'Saved. The continuous scan uninstalls plugins outside your list at once, without asking.'
         : choice === 'remove'
           ? 'Saved. Muro will ask before it uninstalls plugins outside your list.'
           : 'Saved. Plugins outside your list are left alone.');
@@ -116,8 +116,8 @@ export function Unlisted() {
           <Text variant="strong">What Muro does with them</Text>
           <Text as="p" variant="note" id={note}>
             {immediate
-              ? 'Continuous scan removes unlisted plugins immediately on harnesses set for removal. Also configurable in Settings → Realtime sync.'
-              : 'Choose whether to leave them alone, ask before uninstalling, or remove them immediately during continuous scan. One harness can differ, in its own panel.'}
+              ? 'The continuous scan uninstalls them at once, without asking, on the harnesses set to uninstall. Also in Settings, under Sync.'
+              : 'One rule for every harness; a harness can differ, in its own panel.'}
           </Text>
           <Cluster gap="lg">
             <RadioGroup aria-label="Plugins that are not in my list" aria-describedby={note} orientation={narrow ? 'vertical' : 'horizontal'} value={selectedRule} onValueChange={value => {
@@ -125,7 +125,7 @@ export function Unlisted() {
             }}>
               <RadioGroupItem value="keep">Leave alone</RadioGroupItem>
               <RadioGroupItem value="remove">Uninstall, asking first</RadioGroupItem>
-              <RadioGroupItem value="immediate">Remove immediately in realtime</RadioGroupItem>
+              <RadioGroupItem value="immediate">Uninstall at once, without asking</RadioGroupItem>
             </RadioGroup>
             {mode === 'mixed' ? <Text variant="note">Differs per harness</Text> : null}
           </Cluster>
@@ -137,7 +137,7 @@ export function Unlisted() {
             const removal = target.exclusive ? removalOf(snapshot, plan, target, plugin) : null;
             // What happens to it sits on its own wrapping row under the name so long badges never collide with Add to my list at 375px.
             const fate = removal === null ? <Text variant="note">Left alone</Text>
-              : immediate && removal !== 'held' ? <Badge tone="danger">Removed automatically in realtime</Badge>
+              : immediate && removal !== 'held' ? <Badge tone="danger">Uninstalled at once</Badge>
               : removal === 'planned' ? <Badge tone="warning" title="Muro asks before it uninstalls">Removal waits for your confirmation</Badge>
               : removal === 'held' ? <Badge variant="outline" title={`A harness with something not ready gets no removal: ${target.name} keeps it until the plan is clear`}>Kept until the harness is ready</Badge>
               : <Text variant="note">Uninstalled after a check, when you confirm</Text>;

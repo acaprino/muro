@@ -93,6 +93,13 @@ export function AddHarnessDialog({ open, onOpenChange }: AddHarnessDialogProps) 
     patch({ pick, values: found ? { name: found.name, harness: found.harness, root: found.config_root ?? '', executable: found.executable } : session.pick === '' ? session.values : BLANK, tried: false, error: null });
   }
 
+  // One harness found and nothing chosen or typed yet: it is the choice, already made (the person can still choose by hand). Two or more are theirs to choose between.
+  const usable = offered.filter(d => d.supported), only = usable.length === 1 ? keyOf(usable[0]!) : null;
+  const untouched = session.pick === '' && session.values === BLANK;
+  React.useEffect(() => {
+    if (open && !search.busy && only !== null && untouched) choose(only);
+  }, [open, search.busy, only, untouched]);
+
   const shown = session.tried ? harnessProblems(session.values) : {};
   async function save(): Promise<void> {
     patch({ tried: true });
