@@ -202,6 +202,49 @@ await test('with blockers Apply all opens the review sheet, which says what is n
   await titled(page, 'Some plugins are not ready');
 });
 
+await test('an activation warning the check brings: one note with the sync note, titled by what is at stake, a sentence for one and a list for several, and the review sheet says it before the apply', 'changes', {}, async app => {
+  const { page } = app;
+  const surface = 'Codex isolated test goes from 14 to 16 skills: Package adds 2. Above 15 a host picks the right skill less often. Sync fewer plugins to a harness, or harmonize a package into fewer, wider entries.';
+  const overlap = 'Codex isolated test: Package and Notes both replace style-polish, so a host has more than one answer for the same request. Keep one of them on this harness.';
+  const warning = page.locator('#plan-warnings');
+  await ready(page);
+  await check(app);
+  assert.equal(await warning.count(), 0, 'a plan that makes nothing worse has no warning: the page does not say that it works');
+  await app.flags({ planWarnings: [surface] });
+  await check(app);
+  await warning.waitFor();
+  assert.equal(await warning.getAttribute('data-tone'), 'warning');
+  assert.match(await warning.locator('[data-slot="note-title"]').textContent(), /^Warning:\s*A host may pick the wrong skill$/, 'the title says what is at stake, after the tone\'s word, and counts nothing');
+  assert.equal(await warning.locator('[data-slot="note-description"]').innerText(), surface, 'one warning is the note\'s sentence, in the service\'s words');
+  assert.equal(await warning.locator('li').count(), 0, 'and not a list of one');
+  assert.equal(await warning.getAttribute('role'), null, 'not an alert, which would be read again at each return to the page');
+  assert.equal(await warning.evaluate(n => n.closest('[aria-live]')?.getAttribute('aria-live')), 'polite', 'the live region of the page tells it as it comes');
+  assert.equal(await note(page).evaluate(n => n.closest('[aria-live]')?.contains(document.querySelector('h1'))), true, 'a region that was there before the notes: the page\'s head and they are in it');
+  assert.equal(await page.locator('#sync-state [aria-live], #plan-warnings [aria-live]').count(), 0, 'and nothing inside it switches the telling off');
+  const gaps = await page.evaluate(() => {
+    const box = s => document.querySelector(s).getBoundingClientRect();
+    const state = box('#sync-state'), plan = box('#plan-warnings'), card = document.querySelector('#sync-table').closest('[data-slot="card"]').getBoundingClientRect();
+    return { between: Math.round(plan.top - state.bottom), after: Math.round(card.top - plan.bottom) };
+  });
+  assert.ok(gaps.between < gaps.after, `the two notes stand closer to each other than to the table (${gaps.between} < ${gaps.after})`);
+  await page.screenshot({ path: shots + '/sync-warning.png' });
+  await barButton(page, 'Review').click();
+  await sheet(page).waitFor();
+  const section = sheet(page).getByRole('region', { name: 'A host may pick the wrong skill' });
+  await section.getByText(surface, { exact: true }).waitFor();
+  assert.equal(await section.getByText(surface, { exact: true }).getAttribute('data-variant'), 'body', 'in the text of the sheet, not in its small print');
+  await sheetFoot(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await sheet(page).waitFor({ state: 'detached' });
+  await app.flags({ planWarnings: [overlap, surface] });
+  await check(app);
+  await warning.locator('li').nth(1).waitFor();
+  assert.deepEqual(await warning.locator('li').allInnerTexts(), [overlap, surface], 'several warnings are a list under the same title');
+  assert.equal(await warning.locator('[data-slot="note-description"]').count(), 0);
+  await app.flags({ planWarnings: [] });
+  await check(app);
+  await warning.waitFor({ state: 'detached' });
+});
+
 await test('a plan with nothing ready: the note says what is not ready, Review leads to a sheet with no Apply', 'unlisted', {}, async app => {
   const { page } = app;
   await ready(page);

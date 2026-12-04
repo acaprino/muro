@@ -8,6 +8,8 @@
 //   brokenMarketplace            the first harness holds a marketplace it cannot load: it is read all the same (complete inventory), with the service's warning, and every plan
 //                                takes the marketplace out of it (remove-marketplace, whatever `exclusive` says); applying that turns the flag off
 //   checkErrors                  check reports a source it could not resolve
+//   planWarnings (texts)         the activation warnings of every plan that installs, updates or switches a plugin on (the service says them only for a plan that raises a harness's
+//                                skills), in the service's words; the record of the last full check keeps them, as the service's does
 //   checkDelay, applyDelay (ms)  check / apply take that long; rejectApply makes apply fail
 //   autostartUnsupported         autostart answers supported:false
 //   instructionFiles, instructionStale   the custom-instructions state of every plugin
@@ -208,7 +210,7 @@ function scenarioData(scenario) {
 
 export function createTransport(scenario = 'default') {
   const data = scenarioData(scenario), calls = [];
-  const flags = { rejectSave: false, rejectSettings: false, blockPlan: false, unreadable: false, brokenMarketplace: false, checkErrors: false, checkDelay: 0, planDelay: 0, applyDelay: 0, rejectApply: false, autostartUnsupported: false, instructionFiles: [], instructionStale: false, staleSettings: 0, pickPath: 'D:/Projects/extra/Notes.mp', noShellActions: false, rejectInstall: false, installLeavesTargets: false, simulate: 'selected', simulateDelay: 0, simulateError: '', bigGraph: false, emptyGraph: false, noEntries: false, oddNames: false, objectFields: false, projectChanged: false };
+  const flags = { rejectSave: false, rejectSettings: false, blockPlan: false, unreadable: false, brokenMarketplace: false, checkErrors: false, checkDelay: 0, planDelay: 0, applyDelay: 0, rejectApply: false, autostartUnsupported: false, instructionFiles: [], instructionStale: false, staleSettings: 0, pickPath: 'D:/Projects/extra/Notes.mp', noShellActions: false, rejectInstall: false, installLeavesTargets: false, simulate: 'selected', simulateDelay: 0, simulateError: '', bigGraph: false, emptyGraph: false, noEntries: false, oddNames: false, objectFields: false, projectChanged: false, planWarnings: [] };
   const reg = { schema: 1, revision: 1, plugins: data.plugins, targets: data.targets, settings: { auto_sync: data.auto_sync, auto_install_update: true, auto_restore: true, auto_remove_unlisted: false, interval_minutes: 60, close_to_tray: true, agent: 'claude-code', python: 'python', factory_path: '', ai: { engine: 'harness', harness: 'claude-code', harness_model: '', budget_usd: 0.5, api_base: 'https://api.openai.com/v1', model: '', api_key_env: 'MURO_API_KEY' } } };
   Object.assign(reg.settings, data.settings);   // a scenario may store settings of its own
   Object.assign(flags, { envSet: [], noEnvCheck: false, modelsError: '' });   // the knobs of the Settings AI section
@@ -308,13 +310,14 @@ export function createTransport(scenario = 'default') {
     if (broken) operations.push({ target_id: broken.id, plugin_id: '', name: 'old-notes', kind: 'remove-marketplace', from_version: '', to_version: '', reason: inventory(broken).warnings[0], plugins: ['notes@old-notes'] });
     if (flags.blockPlan) blockers.push('Codex isolated test: Inventory incomplete');
     operations.sort((a, b) => (a.kind === 'remove') - (b.kind === 'remove'));
-    const plan = { id: 'plan-' + ++planNumber, revision: reg.revision, operations: pluginId ? operations.filter(op => op.plugin_id === pluginId && ['install', 'update', 'reinstall', 'activate'].includes(op.kind)) : operations, blockers, ...(pluginId ? { plugin_id: pluginId } : {}) };
+    const warnings = operations.some(op => ['install', 'update', 'activate'].includes(op.kind)) ? [...flags.planWarnings] : [];
+    const plan = { id: 'plan-' + ++planNumber, revision: reg.revision, operations: pluginId ? operations.filter(op => op.plugin_id === pluginId && ['install', 'update', 'reinstall', 'activate'].includes(op.kind)) : operations, blockers, warnings, ...(pluginId ? { plugin_id: pluginId } : {}) };
     plans.set(plan.id, plan);
     if (pluginId) return structuredClone(plan);
     const checked = reg.targets.filter(t => t.enabled && (!only || t.id === only)).map(t => t.id), time = ago(0);
     for (const id of checked) sync.targets[id] = { ...sync.targets[id], checked: time, synced: sync.targets[id]?.synced ?? null };
     if (!only) {
-      Object.assign(sync, { last_check: time, revision: reg.revision, pending: operations.length, blockers: blockers.length });
+      Object.assign(sync, { last_check: time, revision: reg.revision, pending: operations.length, blockers: blockers.length, warnings });
       if (flags.observePlans) Object.assign(sync, { plan, observation: String(++observation) });
     }
     return structuredClone(plan);

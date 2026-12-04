@@ -116,6 +116,10 @@ export function noteOf(snapshot: Snapshot, plan: Plan | null, doing: { checking:
  * that Muro works): it is the chip of the status row alone, and the page keeps its room for the table. */
 export const noteShown = (n: Note): boolean => n.kind !== 'ok';
 
+/** The title of the activation warnings, on the page and in the review sheet: what is at stake, in the person's words. Never a count, and never the word "warning", which the
+ * note's tone already says (and reads first to a screen reader). */
+export const WARNINGS_TITLE = 'A host may pick the wrong skill';
+
 /** The chip of the status row: the state in a few words, `ok` only when in sync. */
 export interface Chip { text: string; tone: 'ok' | 'warn' }
 export function chipOf(h: SyncHeadline): Chip {

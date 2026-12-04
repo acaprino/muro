@@ -32,7 +32,7 @@ export interface SyncTimes { checked:string|null; synced:string|null }
 /** Non-blocking activation-surface warnings produced by `plan` and persisted in `sync` on full checks. A `SurfaceWarning` is there only for a harness whose plan raises
  * its skills above the threshold: from `installed_skills`, what it exposes now, to `exposed_skills`. */
 export interface PlanOverlap { target_id:string; replaced:string; plugin_ids:string[]; kind:'shared_replacement'|'installed_original'; installed_id?:string }
-export interface SurfaceWarning { target_id:string; installed_skills?:number; exposed_skills:number; threshold:number; by_plugin:{plugin_id:string;name:string;skills:number}[]; unmanaged_skills?:number }
+export interface SurfaceWarning { target_id:string; installed_skills?:number; exposed_skills:number; threshold:number; by_plugin:{plugin_id:string;name:string;installed_skills?:number;skills:number}[]; unmanaged_skills?:number }
 /** `installed_since`: the counts were dropped because a plugin was installed on its own since the last full check (the list did not change). */
 export interface SyncStatus { last_check:string|null; last_sync:string|null; revision:number|null; pending:number|null; blockers:number|null; errors:number|null; plan?:Plan|null; observation?:string; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[]; installed_since?:boolean; targets:Record<string,SyncTimes> }
 /** Apply adds a verified count, its outcome, deferred changes and blockers, and the number of removals skipped by request. */

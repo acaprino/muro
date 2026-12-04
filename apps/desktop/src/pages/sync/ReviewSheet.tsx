@@ -16,7 +16,7 @@ import { plural } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
 import { RefusalLine } from '../project/write/HarmonizeDialog.tsx';
 import { useSync } from './useSync.tsx';
-import { reasonOf, type Choice } from './words.ts';
+import { reasonOf, WARNINGS_TITLE, type Choice } from './words.ts';
 
 const KINDS: Record<string, string> = { install: 'Install', update: 'Update', reinstall: 'Reinstall', activate: 'Activate', remove: 'Remove', 'remove-marketplace': 'Remove' };
 /** What an operation changes: a plugin by its name; a marketplace the harness cannot load, said as such. */
@@ -133,11 +133,11 @@ export function ReviewSheet() {
         ) : null}
         {(plan.warnings?.length ?? 0) > 0 && !running ? (
           <Column as="section" aria-labelledby={`${uid}-warnings`}>
-            <Heading size="small" id={`${uid}-warnings`} icon={<Icon name="alert" />}>Activation warnings</Heading>
+            <Heading size="small" id={`${uid}-warnings`} icon={<Icon name="alert" />}>{WARNINGS_TITLE}</Heading>
             <Column as="ul" gap="sm">
               {(plan.warnings ?? []).map((warning, k) => (
                 <Column key={k} as="li" gap="xs">
-                  <Text variant="note" pre>{warning}</Text>
+                  <Text pre>{warning}</Text>
                 </Column>
               ))}
             </Column>

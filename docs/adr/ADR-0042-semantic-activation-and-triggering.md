@@ -207,6 +207,28 @@ The threshold stays 15 and the warning stays non-blocking.
   row says it, there as on the other pages (`noteShown` in
   `apps/desktop/src/pages/sync/words.ts`). The note stays for every other
   state, a check and an apply under way included.
+- The owner then asked for the page's state and warnings to be reviewed with
+  the design package of the suite ("Usa muiux"). What changed, each for a reason
+  of that review:
+  - The sentence names the plugins that add skills and by how many ("…each go
+    from 41 to 49 skills: A adds 1 and B adds 7"), not every plugin of the
+    harness with its count: the cause is read, not worked out. Each entry of
+    `by_plugin` gains `installed_skills`, so the whole list is still on record.
+  - The overlap warnings keep their cases and say them in plain words with what
+    to do: "X and Y both replace Z, so a host has more than one answer for the
+    same request. Keep one of them on this harness." and "Z is still installed
+    beside X, which replaces it, … Uninstall Z there, or switch it off." The
+    words "co-authoritative skill overlap" are gone.
+  - The note's title says what is at stake, *A host may pick the wrong skill*,
+    on the page and in the review sheet (`WARNINGS_TITLE`), never a count. One
+    warning is the note's sentence, several are its list.
+  - The sync note, the harness note and the warnings are one group, closer to
+    each other than to the heading and the table.
+  - What a check finds is told to a screen reader: the head of the page and
+    that group are one polite live region that stays for the page's life. The
+    notes are still not alerts, which would be read again at each return to
+    the page. No screen reader was run: what is told was read from the changes
+    inside the live regions in a browser.
 
 ## Rejected alternatives (invariants preserved)
 

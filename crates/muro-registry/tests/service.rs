@@ -2924,8 +2924,14 @@ fn plan_warns_when_listed_plugins_share_an_absorbed_skill_or_an_installed_origin
         ]),
         "{plan}"
     );
-    let warnings = plan["warnings"].to_string();
-    assert!(warnings.contains("style-polish") && warnings.contains("story-kit"), "{warnings}");
+    assert_eq!(
+        plan["warnings"],
+        json!([
+            "Antigravity CLI: Copy Desk and Pressroom both replace style-polish, so a host has more than one answer for the same request. Keep one of them on this harness.",
+            "Antigravity CLI: story-kit is still installed beside Pressroom, which replaces it, so a host has more than one answer for the same request. Uninstall story-kit there, or switch it off."
+        ]),
+        "{plan}"
+    );
 
     // Single-plugin plan scopes overlap warnings to that plugin only.
     let single_plan = request(&root, "plan", json!({"target_id": "agy", "plugin_id": "copy-desk"})).unwrap();
@@ -3005,8 +3011,8 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
                 "exposed_skills": 16,
                 "threshold": 15,
                 "by_plugin": [
-                    {"plugin_id": "suite-a", "name": "Suite A", "skills": 8},
-                    {"plugin_id": "suite-b", "name": "Suite B", "skills": 8}
+                    {"plugin_id": "suite-a", "name": "Suite A", "installed_skills": 0, "skills": 8},
+                    {"plugin_id": "suite-b", "name": "Suite B", "installed_skills": 0, "skills": 8}
                 ]
             }
         ]),
@@ -3014,7 +3020,7 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
     );
     let warn_text = over["warnings"].to_string();
     assert!(
-        warn_text.contains("Antigravity CLI goes from 0 to 16 skills: Suite A (8), Suite B (8). Above 15 a host picks the right skill less often."),
+        warn_text.contains("Antigravity CLI goes from 0 to 16 skills: Suite A adds 8 and Suite B adds 8. Above 15 a host picks the right skill less often."),
         "{warn_text}"
     );
 
@@ -3054,7 +3060,15 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
         (&json!(16), &json!(17)),
         "{grown}"
     );
-    assert!(grown["warnings"].to_string().contains("Antigravity CLI goes from 16 to 17 skills: Suite A (8), Suite B (9)."), "{grown}");
+    assert!(grown["warnings"].to_string().contains("Antigravity CLI goes from 16 to 17 skills: Suite B adds 1."), "{grown}");
+    assert_eq!(
+        grown["surface_warnings"][0]["by_plugin"],
+        json!([
+            {"plugin_id": "suite-a", "name": "Suite A", "installed_skills": 8, "skills": 8},
+            {"plugin_id": "suite-b", "name": "Suite B", "installed_skills": 8, "skills": 9}
+        ]),
+        "{grown}"
+    );
 }
 
 #[test]

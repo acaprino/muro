@@ -14,7 +14,7 @@ import { plural } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
 import { indexProjectPlugins } from '../project/write/jobs.ts';
 import { useCheckProgress, useSync } from './useSync.tsx';
-import { nameList, noteOf, noteShown, type NoteTone } from './words.ts';
+import { nameList, noteOf, noteShown, WARNINGS_TITLE, type NoteTone } from './words.ts';
 import { SyncTable } from './SyncTable.tsx';
 import { ReviewSheet } from './ReviewSheet.tsx';
 import { PluginDialog } from './PluginDialog.tsx';
@@ -53,27 +53,30 @@ export function Sync({ openHarness, entry }: SyncProps) {
   const listEmpty = noPlugin && !noHarness && availableProjects.length === 0;
   return (
     <Column gap="xl" pad="xl">
-      <Split>
-        <Column gap="xs">
-          <Heading level={1}>Sync</Heading>
-          <Text as="p" variant="muted">Your plugins on each harness you use.</Text>
-        </Column>
-        <Cluster>
-          {noHarness ? null : addHarness}
-          {listEmpty ? null : addPlugin}
-        </Cluster>
-      </Split>
-      {noHarness ? (
-        <Column pad="xl">
-          <Empty
-            title="No harness is managed"
-            description="Muro needs at least one harness to install plugins into: add the coding agents whose plugins it keeps in line with your list."
-            action={addHarness}
-          />
-        </Column>
-      ) : <SyncNote snapshot={snapshot} />}
-      <HarnessWarnings snapshot={snapshot} />
-      <PlanWarnings snapshot={snapshot} />
+      {/* The head and what the last check found are one polite live region that stays for the page's life: a note that comes, changes or gives way to another while the page is
+          open (a check that ends, a warning it brings, the list that changed) is told to a screen reader once, and nothing is read again at a return to the page. */}
+      <Column gap="xl" aria-live="polite">
+        <Split>
+          <Column gap="xs">
+            <Heading level={1}>Sync</Heading>
+            <Text as="p" variant="muted">Your plugins on each harness you use.</Text>
+          </Column>
+          <Cluster>
+            {noHarness ? null : addHarness}
+            {listEmpty ? null : addPlugin}
+          </Cluster>
+        </Split>
+        {noHarness ? (
+          <Column pad="xl">
+            <Empty
+              title="No harness is managed"
+              description="Muro needs at least one harness to install plugins into: add the coding agents whose plugins it keeps in line with your list."
+              action={addHarness}
+            />
+          </Column>
+        ) : null}
+        <Found snapshot={snapshot} />
+      </Column>
       {availableProjects.length > 0 ? (
         <Card pad="lg" gap="md">
           <Section
@@ -130,12 +133,22 @@ export function Sync({ openHarness, entry }: SyncProps) {
 
 const TONE: Record<NoteTone, 'success' | 'info' | 'warning'> = { ok: 'success', info: 'info', warn: 'warning' };
 
+/** What the last check found, as one group over the lists: the sync note, what a harness holds that it cannot load, and what applying would make worse. They stand closer to each
+ * other than to the heading and the lists (half the page's gap), so they read as one answer to "what did the check find"; with nothing to say the group is not there.
+ * None of them is an alert (`announce` false): the page's live region tells each as it comes, and an alert would be read again at each return to the page. */
+function Found({ snapshot }: { snapshot: Snapshot }) {
+  const sync = useSync();
+  const progress = useCheckProgress();
+  const state = snapshot.registry.targets.length ? syncNote(snapshot, sync, progress) : null;   // with no harness the page says so in the note's place
+  const harness = harnessNote(snapshot), plan = planNote(snapshot, sync);
+  if (!state && !harness && !plan) return null;
+  return <Column gap="md">{state}{harness}{plan}</Column>;
+}
+
 /** The sync note: what the last check found, in a title and a sentence, and under it the sources the last check could not resolve, each with the service's words (they stay until the
  * next check; the sentence already counts them). In sync it is not drawn (words.ts `noteShown`): the status row says it with its chip. When it was checked, synced and is checked next
  * is the status row's too. */
-function SyncNote({ snapshot }: { snapshot: Snapshot }) {
-  const sync = useSync();
-  const progress = useCheckProgress();
+function syncNote(snapshot: Snapshot, sync: ReturnType<typeof useSync>, progress: ReturnType<typeof useCheckProgress>): React.ReactNode {
   const note = noteOf(snapshot, sync.plan, { checking: sync.checking, progress: sync.progress });
   if (!noteShown(note)) return null;
   const detail = progress?.phase === 'source'
@@ -146,14 +159,14 @@ function SyncNote({ snapshot }: { snapshot: Snapshot }) {
   return (
     <Note id="sync-state" data-kind={note.kind} tone={note.tone ? TONE[note.tone] : 'info'} announce={false} title={<Text id="sync-state-title">{note.title}</Text>}
       items={errors.length ? errors.map(e => <><Text variant="strong">{nameOf(e.plugin_id)}</Text>: {e.message}</>) : undefined}>
-      <Text id="sync-state-text" aria-live={sync.checking ? 'polite' : 'off'}>{detail}</Text>
+      <Text id="sync-state-text">{detail}</Text>
     </Note>
   );
 }
 
 /** What a harness holds that it cannot load itself (model.ts `harnessWarnings`: a marketplace of Codex whose folder is gone), in the service's words. Muro read around it, so the
  * harness is listed and managed and the sync note says its state. The plan holds the repair (a marketplace that is not in the list is removed, a plugin of the list is installed again); this stays until a check no longer finds it. */
-function HarnessWarnings({ snapshot }: { snapshot: Snapshot }) {
+function harnessNote(snapshot: Snapshot): React.ReactNode {
   const warnings = harnessWarnings(snapshot);
   if (!warnings.length) return null;
   const names = [...new Set(warnings.map(w => w.target.name))];
@@ -171,10 +184,9 @@ function HarnessWarnings({ snapshot }: { snapshot: Snapshot }) {
 }
 
 /** The activation warnings of the latest full plan: two plugins that answer for one skill, and a harness whose skills the changes to apply raise above what a host chooses
- * well from (a count already synced is the person's choice and is not said again). Each says what it found and what lowers it, in the service's words, so the note adds
- * no text of its own; they hold nothing back, which the note's tone already says. */
-function PlanWarnings({ snapshot }: { snapshot: Snapshot }) {
-  const sync = useSync();
+ * well from (a count already synced is the person's choice and is not said again). The title says what is at stake (words.ts `WARNINGS_TITLE`), never a count; each warning
+ * says what the check found and what lowers it, in the service's words, so the note adds no text of its own. One warning is the note's sentence, several are its list. */
+function planNote(snapshot: Snapshot, sync: ReturnType<typeof useSync>): React.ReactNode {
   const rev = snapshot.registry.revision;
   const warnings = sync.plan && sync.plan.revision === rev
     ? (sync.plan.warnings ?? [])
@@ -182,14 +194,11 @@ function PlanWarnings({ snapshot }: { snapshot: Snapshot }) {
       ? (snapshot.sync.warnings ?? [])
       : [];
   if (!warnings.length) return null;
+  const [only, ...more] = warnings;
   return (
-    <Note
-      id="plan-warnings"
-      tone="warning"
-      announce={false}
-      title={<Text>{plural(warnings.length, 'activation warning')}</Text>}
-      items={warnings.map(message => <Text pre>{message}</Text>)}
-    />
+    <Note id="plan-warnings" tone="warning" announce={false} title={<Text>{WARNINGS_TITLE}</Text>} items={more.length ? warnings.map(message => <Text pre>{message}</Text>) : undefined}>
+      {more.length ? null : <Text pre>{only}</Text>}
+    </Note>
   );
 }
 
