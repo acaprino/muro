@@ -367,7 +367,7 @@ Upstream code stays inert during intake and build. If a selected capability need
 
 See [AGENTS.md](AGENTS.md) for repository conventions. [Architecture decisions](docs/adr/README.md), the [functional requirements](docs/frd/README.md), and [verification records](docs/verification/) explain how the desktop app, the factory and the adapters fit together.
 
-Muro's tests run in GitHub Actions, in the Verify workflow (`.github/verify.json` lists its checks), on every push to and pull request to `develop` (and by hand on any branch). The whole Python suite runs there: no test names a package, and the tests that need one use the fixture in `tests/fixtures/package/`. A package has its tests, its source check and its build in its own repository, so a problem of a package cannot fail Verify or block a release of Muro. Locally, run the tests of what you changed:
+Muro's tests run in GitHub Actions, in the Verify workflow (`.github/verify.json` lists its checks), on every push to and pull request to `develop` (and by hand on any branch), in one job on Linux. The whole Python suite runs there: no test names a package, and the tests that need one use the fixture in `tests/fixtures/package/`. A package has its tests, its source check and its build in its own repository, so a problem of a package cannot fail Verify or block a release of Muro. Locally, run the tests of what you changed:
 
 ```sh
 python -m pytest -q tests/test_<area>.py
@@ -375,14 +375,13 @@ python muro_build.py --manifest tests/fixtures/package/sources.json --validate
 cargo test -p muro-registry -p muro-desktop-runtime
 npm test
 npx tsc --noEmit
-node apps/desktop/tests/browser.mjs
 ```
 
-The test that drives the real executable, `native-shell.mjs`, is described in [the desktop app in detail](docs/desktop.md#verification).
+The checks that drive the real executable, `native-shell.mjs` and `.github/scripts/desktop-smoke.ps1`, run in the release, on the program it publishes: see [the desktop app in detail](docs/desktop.md#verification).
 
 For source and packaging changes, also run `--check-sources` with a real package's manifest and stage a fresh release with `--build --out <fresh-directory>`. Use `--check-sources --offline-pins` to check manifest pins and local repositories offline. For changes to the routing prompt or catalog, use `--prepare-eval` and score the host AI's decisions with `--score-eval <decisions.json>`.
 
-The screenshots in this README come from `node apps/desktop/tests/screenshots.mjs`, which uses demo data; `MURO_GUIDE=<a release's GUIDE.html>` adds that release's guide. Since the window moved to React on Sigrid the script draws only the Projects list and the project workspace, and it has not been run on the React window yet: the pictures of Sync, the review sheet, the harness panel, Settings, Activity, Adapt with AI and the first run are those of the earlier window, and stay as they are until those pages return ([the desktop app in detail](docs/desktop.md#the-window)). A release is the pull request develop → main, merged only when the Verify run on develop's tip is green: the release workflow builds and publishes, it does not run the tests again. Every merge of `develop` into `main` publishes a Muro release. A package is released from its own repository, by its own workflow.
+The screenshots in this README come from `node apps/desktop/tests/screenshots.mjs`, which uses demo data; `MURO_GUIDE=<a release's GUIDE.html>` adds that release's guide. Since the window moved to React on Sigrid the script draws only the Projects list and the project workspace, and it has not been run on the React window yet: the pictures of Sync, the review sheet, the harness panel, Settings, Activity, Adapt with AI and the first run are those of the earlier window, and stay as they are until those pages return ([the desktop app in detail](docs/desktop.md#the-window)). A release is the pull request develop → main, merged only when the Verify run on develop's tip is green: the release workflow builds, starts the program it built on a real window (the checks above), and publishes only when they pass; it does not run the tests again. Every merge of `develop` into `main` publishes a Muro release. A package is released from its own repository, by its own workflow.
 
 [Routing verification](docs/verification/2026-11-09-ai-owned-routing.md) · [Guide verification](docs/verification/2026-11-10-release-html-guide.md) · [Routing eval and development principles](docs/adr/ADR-0015-design-principles-from-first-real-use.md)
 

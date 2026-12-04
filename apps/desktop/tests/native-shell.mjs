@@ -10,8 +10,8 @@
 //
 // Not covered here: the tray menu itself, and the kept place and theme, which .github/scripts/desktop-smoke.ps1 covers.
 //
-// Runs in the job `program` of Verify (.github/verify.json), on the release program. Its engine must open a debugging port of its own choice
-// (--remote-debugging-port=0, by the policy AdditionalBrowserArguments of WebView2, as that job sets it): the port is read
+// Runs in the release (build in .github/release.json), on the program it built. Its engine must open a debugging port of its own choice
+// (--remote-debugging-port=0, by the policy AdditionalBrowserArguments of WebView2, as the release sets it): the port is read
 // from the engine's folder, one for each data directory.
 import { chromium } from '@playwright/test';
 import { spawn, spawnSync } from 'node:child_process';

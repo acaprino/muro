@@ -1,7 +1,7 @@
 // Plan R1, Task 1: the pure parts of the Sync state (src/pages/sync/words.ts): what an apply sends and runs for each kind of plan, what it says afterwards, and the
 // headline of the sync note, the chip of the status row and the lines of times for each state of the sync. Pure data under Node. What a plan means for a cell or a
 // harness (cellState, harnessState, syncHeadline) is model.ts's and is tested in model.test.ts; the guards of the state (one plan at a time, a refused plan planned again)
-// live in useSync.tsx and are run by the browser tests of the Sync page (tests/browser-sync.mjs, on the fake service).
+// live in useSync.tsx.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appliedMessage, applyRequest, checkedLine, chipOf, executedOf, nameList, noteOf, noteShown, reasonOf, timesLine } from '../src/pages/sync/words.ts';

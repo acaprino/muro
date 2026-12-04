@@ -16,5 +16,11 @@
     "muro-desktop",
     "muro-desktop-runtime"
   ],
-  "prepare": []
+  "prepare": [],
+  "build": [
+    "build-release.bat --no-install --ci",
+    "pwsh -NoProfile -File .github/scripts/desktop-smoke.ps1 -Exe release/Muro.exe -Data %RUNNER_TEMP%/muro-data -Out %RUNNER_TEMP%/muro-window",
+    "reg add HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments /v Muro.exe /d --remote-debugging-port=0 /f",
+    "set MURO_DESKTOP_EXE=release/Muro.exe&& node apps/desktop/tests/native-shell.mjs"
+  ]
 }
