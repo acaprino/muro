@@ -2,9 +2,19 @@
   "app": "Muro",
   "tagPrefix": "muro-v",
   "files": [
-    "muro/__init__.py"
+    "muro/__init__.py",
+    "package.json",
+    "package-lock.json",
+    "apps/desktop/src-tauri/Cargo.toml",
+    "apps/desktop/src-tauri/tauri.conf.json",
+    "crates/muro-desktop-runtime/Cargo.toml"
   ],
-  "locks": [],
-  "crates": [],
+  "locks": [
+    "Cargo.lock"
+  ],
+  "crates": [
+    "muro-desktop",
+    "muro-desktop-runtime"
+  ],
   "prepare": []
 }
