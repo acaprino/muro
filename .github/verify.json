@@ -1,0 +1,52 @@
+{
+  "jobs": {
+    "tests": {
+      "runner": "ubuntu-latest",
+      "prepare": ["python -m pip install pytest"],
+      "checks": ["python -m pytest -q -rf --tb=short"]
+    },
+    "desktop": {
+      "cargo-workspace": ".",
+      "prepare": [
+        "npm ci",
+        "if exist target\\debug\\tools rmdir /s /q target\\debug\\tools",
+        "python scripts/desktop_tools.py --only-mukade --out target/debug/tools",
+        "if not exist apps\\desktop\\src-tauri\\resources mkdir apps\\desktop\\src-tauri\\resources"
+      ],
+      "checks": [
+        "cargo test --locked -p muro-registry -p muro-desktop-runtime",
+        "npm test",
+        "npx tsc --noEmit",
+        "npm run build",
+        "npx --no sigrid-check apps/desktop/src",
+        "npx --no imago-check",
+        "cargo test --locked -p muro-desktop"
+      ]
+    },
+    "browser": {
+      "prepare": ["npm ci", "git rm -q --ignore-unmatch apps/desktop/tests/artifacts/*.png"],
+      "checks": ["node apps/desktop/tests/browser.mjs"],
+      "artifact": { "name": "desktop-screenshots", "path": "apps/desktop/tests/artifacts/*.png" }
+    },
+    "shots": {
+      "prepare": ["npm ci"],
+      "checks": ["node apps/desktop/tests/shots.mjs"],
+      "artifact": { "name": "muro-shots", "path": "apps/desktop/tests/shots/*.png" }
+    },
+    "program": {
+      "cargo-workspace": ".",
+      "env": { "MURO_DESKTOP_EXE": "release/Muro.exe" },
+      "prepare": [
+        "pwsh -NoProfile -File .github/scripts/inno-setup.ps1",
+        "build-release.bat --ci --no-install",
+        "if exist release\\installer rmdir /s /q release\\installer"
+      ],
+      "checks": [
+        "pwsh -NoProfile -File .github/scripts/desktop-smoke.ps1 -Exe release/Muro.exe -Data %RUNNER_TEMP%/muro-data -Out muro-window",
+        "reg add HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments /v Muro.exe /d --remote-debugging-port=0 /f",
+        "node apps/desktop/tests/native-shell.mjs"
+      ],
+      "artifact": { "name": "muro-desktop", "path": ["release", "muro-window"] }
+    }
+  }
+}

@@ -367,7 +367,7 @@ Upstream code stays inert during intake and build. If a selected capability need
 
 See [AGENTS.md](AGENTS.md) for repository conventions. [Architecture decisions](docs/adr/README.md), the [functional requirements](docs/frd/README.md), and [verification records](docs/verification/) explain how the desktop app, the factory and the adapters fit together.
 
-Muro's tests run in GitHub Actions, in the `Tests` workflow (the Verify run of the gate below), on every push to and pull request to `develop` (and by hand on any branch). The whole Python suite runs there: no test names a package, and the tests that need one use the fixture in `tests/fixtures/package/`. A package has its tests, its source check and its build in its own repository, so a problem of a package cannot fail `Tests` or block a release of Muro. Locally, run the tests of what you changed:
+Muro's tests run in GitHub Actions, in the Verify workflow (`.github/verify.json` lists its checks), on every push to and pull request to `develop` (and by hand on any branch). The whole Python suite runs there: no test names a package, and the tests that need one use the fixture in `tests/fixtures/package/`. A package has its tests, its source check and its build in its own repository, so a problem of a package cannot fail Verify or block a release of Muro. Locally, run the tests of what you changed:
 
 ```sh
 python -m pytest -q tests/test_<area>.py

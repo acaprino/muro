@@ -55,10 +55,10 @@ confirmed design choices within the requested scope. Use its components and
 never build a control of your own (the suite's rule above). Report conflicts and keep unresolved choices explicit.
 Run `npx --no sigrid-check apps/desktop/src` and `npx --no imago-check` before you
 say UI work is done: they read files and build nothing. They need the packages
-installed; the Tests workflow runs both, and both gate. Where they were not run, say
+installed; the Verify workflow runs both, and both gate. Where they were not run, say
 so. The rule `own-class` of `sigrid-check` is on
 (`sigrid-check.config.json`): no class, no style and no stylesheet. The
-artifact `muro-shots` of Tests holds every screen in both schemes, wide and narrow: look
+artifact `muro-shots` of Verify holds every screen in both schemes, wide and narrow: look
 at it after a change of a screen.
 
 ## Product contract
@@ -542,10 +542,10 @@ of what changed, then push the branch and read the run.
 
 Owner rule of 2026-11-22 ("Muro non deve avere test su [il pacchetto]"): Muro's own CI and
 release never run a package's checks, so a problem of a package (a source that moved)
-cannot block them. The `Tests` workflow, which is Muro's Verify run (`.github/workflows/tests.yml`: every push to
-and pull request to `develop`, or `gh workflow run tests.yml --ref <branch>`; never the
-`develop` -> `main` pull request or `main`, whose commit the push to `develop` already
-verified) runs every Python test and the desktop job: no test names a package, nothing is
+cannot block them. The Verify workflow (`.github/workflows/verify.yml`, the suite's one file, with
+Muro's checks in `.github/verify.json`: every push to and pull request to `develop`, or
+`gh workflow run verify.yml --ref <branch>`; never the `develop` -> `main` pull request or `main`, whose commit the push to `develop` already
+verified) runs every Python test and the desktop jobs: no test names a package, nothing is
 deselected, and a test that needs a whole package borrows the neutral fixture
 `tests/fixtures/package/` (`tests/routing_helpers.py`: `FIXTURE`, `copy_fixture`), whose
 sources are remotes that do not exist, so it is validated and never fetched or built. A
@@ -566,7 +566,7 @@ repository address). The records of what was decided and verified (`docs/adr/`,
 `docs/verification/`, `docs/releases/`, `docs/frd/`, `docs/mockups/`) keep the names they
 were written with (owner's answer of the same day: "Solo ciò che esegue"). Add nothing new
 that names a package. The rule is applied in full: the factory tests run on the neutral
-fixture, inside the `Tests` run; no package, package test or package workflow lives in this repository; and no passage
+fixture, inside the Verify run; no package, package test or package workflow lives in this repository; and no passage
 of this file names a package.
 
 Run `python -m pytest -q` and `python muro_build.py --manifest
@@ -727,7 +727,7 @@ verification records belong in docs/verification/. Never write new docs/superpow
 - Before the pull request, on `develop`: `node .github/scripts/release.mjs bump <patch|minor|major>` writes the next
   version in every file `.github/release.json` lists, and `CHANGELOG.md` gets its section `## <version>`: what changed
   for whoever uses the app. The pull request has a body. Its check "version and changelog" refuses it without them; it
-  is merged when that check and Tests are green.
+  is merged when that check and Verify are green.
 - The merge builds the program with the release profile of `Cargo.toml` and publishes the tag `muro-v<version>` and its
   GitHub Release, with the `CHANGELOG.md` section as its notes. Nothing is committed to `main`. A published version
   is never replaced and its tag never moves; nothing is published when the build fails.
