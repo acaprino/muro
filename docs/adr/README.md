@@ -365,4 +365,7 @@ opt-in `plugin.turn_reminder` for Claude Code/Antigravity) with `state_anchor`,
 and non-blocking Sync `surface_warnings` above 15 exposed skills per harness.
 Proposed: decisions are the owner's; the text is not separately approved.
 
-[ADR-0043](ADR-0043-coordinator-transport-and-state.md) records how generated plugins pass structured requests and keep resumable state in the user profile.
+[ADR-0043](ADR-0043-coordinator-transport-and-state.md) records how generated plugins pass structured requests and keep resumable state in the user profile. Its amendment of 2026-12-04 records what whole jobs in live host sessions found and what the runtime and the
+generated skill answer since: the arguments of the next call in every answer, tools by name in an area, the
+capabilities whose prerequisites are judged, outputs handed over as data, and where the method is. Proposed: the
+request to correct the engine is the owner's; the text is not separately approved.

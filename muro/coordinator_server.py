@@ -22,26 +22,51 @@ def serve(package: Path) -> int:
     slug = json.loads((package / "sources.json").read_text(encoding="utf-8"))["plugin"]["slug"]
     name = "coordinate"
     properties = {
-        "action": {"type": "string", "enum": list(ACTIONS)},
-        "project": {"type": "string", "description": "Absolute project directory"},
-        **{key: {"type": "string"} for key in TEXT_FIELDS},
-        **{key: {"type": "boolean"} for key in FLAGS},
-        **{key: {"type": "array", "items": {"type": "string"}} for key in LIST_FIELDS},
-        "payload": {"description": "Decision for plan, outputs for record, step data for step, evidence for check",
+        "action": {"type": "string", "enum": list(ACTIONS),
+                   "description": "plan (read the catalog, then decide with payload), step (hand a mapped step over), "
+                                  "record (outputs alone; with direct for work without a map), check, complete, resume, unlock"},
+        "project": {"type": "string", "description": "Absolute project directory. Every call needs it."},
+        "task": {"type": "string", "description": "plan: the user's task; the same text when the decision is passed"},
+        "capability": {"type": "string", "description": "step, record, check: the capability or step_id returned with the step"},
+        "map_id": {"type": "string", "description": "step, record, check, complete: the map_id returned with the step"},
+        "token": {"type": "string", "description": "unlock: the recovery token of the lock"},
+        "confirm": {"type": "boolean", "description": "plan with a decision: start the plan now, the user asked for the work"},
+        "new": {"type": "boolean", "description": "plan: start a fresh map and archive the previous one"},
+        "amend": {"type": "boolean", "description": "plan: replan the refined request of the active map"},
+        "brief": {"type": "boolean", "description": "plan: the index of every capability, none in full"},
+        "direct": {"type": "boolean", "description": "record: outputs of work done without a map"},
+        "verify_files": {"type": "boolean", "description": "step, record: check that path outputs exist on disk"},
+        "focus": {"type": "array", "items": {"type": "string"},
+                  "description": "plan: skill names or capability ids to read in full"},
+        "stack": {"type": "array", "items": {"type": "string"}, "description": "plan: stack:* constraint tokens"},
+        "preserve_completed": {"type": "array", "items": {"type": "string"},
+                               "description": "plan with new or amend: completed step ids whose outputs still hold"},
+        "payload": {"description": "A JSON object, not text. plan: the decision. step: {outputs: {name: text}, checks: "
+                                   "[{name, status, evidence}]}. record: {name: text}. check: one {name, status, "
+                                   "evidence} or a list of them.",
                     "anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}]},
     }
-    definition = {"name": name, "description": f"Plan, advance or resume work with {slug}.",
+    definition = {"name": name,
+                  "description": f"Plan, advance or resume work with {slug}. Start with action plan, the task and "
+                                 "focus; each answer says what to call next.",
                   "inputSchema": {"type": "object", "properties": properties, "required": ["action", "project"],
                                   "additionalProperties": False}}
 
     def dispatch(tool, arguments):
-        if tool != name or not isinstance(arguments, dict) or set(arguments) - properties.keys():
-            raise ValueError("Unknown coordinator tool or arguments")
+        if tool != name or not isinstance(arguments, dict):
+            raise ValueError("Unknown coordinator tool")
+        unknown = sorted(set(arguments) - properties.keys())
+        if unknown:
+            raise ValueError(f"Unknown argument {', '.join(unknown)}. coordinate takes: {', '.join(properties)}")
         action = arguments.get("action")
-        project = Path(arguments["project"])
-        if action not in ACTIONS or not project.is_absolute() or not project.is_dir():
-            raise ValueError("Expected a coordinator action and an absolute project directory")
-        argv = [action, "--package", str(package), "--project", str(project), "--compact"]
+        if action not in ACTIONS:
+            raise ValueError(f"action must be one of {', '.join(ACTIONS)}")
+        # A missing project is the first mistake of a host that calls before it has read the schema: say what to pass.
+        project = arguments.get("project")
+        if not isinstance(project, str) or not Path(project).is_absolute() or not Path(project).is_dir():
+            raise ValueError("project is required: the absolute path of the project directory "
+                             f"(the directory the session works in); got {project!r}. Repeat the call with it.")
+        argv = [action, "--package", str(package), "--project", project, "--compact"]
         if action == "plan" and "focus" not in arguments and "brief" not in arguments:
             argv.append("--brief")
         for key in TEXT_FIELDS:
@@ -64,9 +89,18 @@ def serve(package: Path) -> int:
                 else:
                     argv.append("--" + key.replace("_", "-") + "=" + ",".join(values))
         if "payload" in arguments:
-            if action not in PAYLOAD or not isinstance(arguments["payload"], (dict, list)):
-                raise ValueError(f"Invalid payload for {action}")
-            argv.append("--" + PAYLOAD[action] + "=" + json.dumps(arguments["payload"]))
+            payload = arguments["payload"]
+            if action not in PAYLOAD:
+                raise ValueError(f"{action} takes no payload")
+            if isinstance(payload, str):
+                # The same object sent as its JSON text: one meaning, so it is read, not refused.
+                try:
+                    payload = json.loads(payload)
+                except ValueError:
+                    payload = None
+            if not isinstance(payload, (dict, list)):
+                raise ValueError(f"payload for {action} must be a JSON object, passed as an object and not as text")
+            argv.append("--" + PAYLOAD[action] + "=" + json.dumps(payload))
         return _captured(lambda: runtime_main(argv))
 
     return serve_tools(slug + "-coordinator", [definition], dispatch)
