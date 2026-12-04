@@ -784,13 +784,8 @@ fn sync_now_applies_what_it_can_and_leaves_the_removals_for_a_person_to_confirm(
 }
 
 /// A factory that refuses a source's license the way the real one does: it keeps the arguments it
-/// was called with, as the stand-in of `common` does, and says why on stderr with exit code 1.
+/// was called with (`common::RECORD`, as the stand-in of `common` does), and says why on stderr with exit code 1.
 const REFUSING_FACTORY: &str = r#"
-import json, sys
-from pathlib import Path
-
-with open(Path(__file__).resolve().parent / "calls.ndjson", "a", encoding="utf-8") as log:
-    log.write(json.dumps({"args": sys.argv[1:]}) + "\n")
 print("no file in the source is the complete MIT or Apache-2.0 text the factory accepts", file=sys.stderr)
 sys.exit(1)
 "#;
@@ -812,7 +807,7 @@ fn adaptation_refuses_a_source_that_cannot_succeed_before_it_creates_anything() 
     fs::create_dir_all(licensed.temp.path().join(".git")).unwrap();
     let factory = licensed.temp.path().join("factory");
     fs::create_dir_all(&factory).unwrap();
-    fs::write(factory.join("muro_build.py"), REFUSING_FACTORY).unwrap();
+    fs::write(factory.join("muro_build.py"), format!("{}{REFUSING_FACTORY}", common::RECORD)).unwrap();
     let current = muro_desktop_runtime::request(&licensed.data(), "registry", json!({})).unwrap();
     let mut settings = current["settings"].clone();
     settings["python"] = json!(common::python());
