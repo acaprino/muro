@@ -168,8 +168,9 @@ function HarnessWarnings({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
-/** The activation warnings of the latest full plan (two plugins that answer for one skill, a harness with more skills than a host chooses well from). Each says what it
- * found and what lowers it, in the service's words, so the note adds no text of its own; they hold nothing back, which the note's tone already says. */
+/** The activation warnings of the latest full plan: two plugins that answer for one skill, and a harness whose skills the changes to apply raise above what a host chooses
+ * well from (a count already synced is the person's choice and is not said again). Each says what it found and what lowers it, in the service's words, so the note adds
+ * no text of its own; they hold nothing back, which the note's tone already says. */
 function PlanWarnings({ snapshot }: { snapshot: Snapshot }) {
   const sync = useSync();
   const rev = snapshot.registry.revision;

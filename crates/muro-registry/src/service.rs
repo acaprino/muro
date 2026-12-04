@@ -1416,37 +1416,40 @@ fn text(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
-/// Soft skill-exposure budget per harness before sync emits a non-blocking surface warning.
+/// Soft skill-exposure budget per harness: a sync that raises a harness's count above it emits a non-blocking surface warning.
 /// Grounded in empirical skill dilution findings (6 -> 25 skills drops compliance by 11.7 pp).
 const SKILL_SURFACE_WARNING_THRESHOLD: usize = 15;
 
-/// What one harness exposes above the budget: its name, the count and who brings it.
+/// What a plan does to the skills one harness exposes: its name, the count now and after, and who brings it.
 struct SurfaceLine {
     target_name: String,
+    installed: usize,
     total: usize,
     breakdown: String,
 }
 
-/// The surface warnings in words, one for the harnesses that expose the same skills of the same plugins
-/// (a list synced to three harnesses is one fact, not three), in the order the harnesses were read:
-/// the count, who brings it, what it costs and what lowers it.
+/// The surface warnings in words, one for the harnesses that go from the same count to the same count with the
+/// same plugins (a list synced to three harnesses is one fact, not three), in the order the harnesses were read:
+/// the change, who brings it, what it costs and what lowers it.
 fn surface_messages(lines: &[SurfaceLine]) -> Vec<String> {
-    let mut groups: Vec<(usize, &str, Vec<&str>)> = vec![];
+    let mut groups: Vec<(usize, usize, &str, Vec<&str>)> = vec![];
     for line in lines {
-        match groups.iter_mut().find(|(total, breakdown, _)| *total == line.total && *breakdown == line.breakdown) {
-            Some((_, _, names)) => names.push(line.target_name.as_str()),
-            None => groups.push((line.total, line.breakdown.as_str(), vec![line.target_name.as_str()])),
+        match groups.iter_mut().find(|(installed, total, breakdown, _)| {
+            *installed == line.installed && *total == line.total && *breakdown == line.breakdown.as_str()
+        }) {
+            Some((_, _, _, names)) => names.push(line.target_name.as_str()),
+            None => groups.push((line.installed, line.total, line.breakdown.as_str(), vec![line.target_name.as_str()])),
         }
     }
     groups
         .into_iter()
-        .map(|(total, breakdown, names)| {
+        .map(|(installed, total, breakdown, names)| {
             let who = match names.split_last() {
-                Some((last, rest)) if !rest.is_empty() => format!("{} and {last} each expose", rest.join(", ")),
-                _ => format!("{} exposes", names.concat()),
+                Some((last, rest)) if !rest.is_empty() => format!("{} and {last} each go", rest.join(", ")),
+                _ => format!("{} goes", names.concat()),
             };
             format!(
-                "{who} {total} skills: {breakdown}. Above {SKILL_SURFACE_WARNING_THRESHOLD} a host picks the right skill less often. Sync fewer plugins to a harness, or harmonize a package into fewer, wider entries."
+                "{who} from {installed} to {total} skills: {breakdown}. Above {SKILL_SURFACE_WARNING_THRESHOLD} a host picks the right skill less often. Sync fewer plugins to a harness, or harmonize a package into fewer, wider entries."
             )
         })
         .collect()
@@ -1565,34 +1568,51 @@ fn record_target_surface(
         .filter(|(pid, (_, skills))| !blocked_plugins.contains(**pid) && !skills.is_empty())
         .map(|(pid, (name, skills))| (*pid, name.as_str(), skills.len()))
         .collect();
+    // What the harness exposes now (`installed_skills`) beside what it will after this plan (`total`): a count
+    // the person already synced is a fact of their list, and only a plan that raises it is a warning.
+    let shown = |old: &Value| old["present"] != false && old["enabled"] != false;
+    let mut installed_skills = 0usize;
     let mut unmanaged_skills = 0usize;
-    if target["exclusive"] != true {
-        let desired_keys: BTreeSet<String> = desired_native
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|id| native::id_key(h, id))
-            .collect();
-        let removed_keys: BTreeSet<String> = removed_native
-            .iter()
-            .map(|id| native::id_key(h, id))
-            .collect();
-        for old in installed {
-            if old["present"] == false || old["enabled"] == false {
-                continue;
-            }
-            let Some(oid) = old["id"].as_str() else { continue };
-            let key = native::id_key(h, oid);
-            if desired_keys.contains(&key) || removed_keys.contains(&key) {
-                continue;
-            }
-            if let Some(pkg_dir) = old["path"].as_str().filter(|s| !s.is_empty()) {
-                unmanaged_skills += artifact_skills(Path::new(pkg_dir)).len();
+    let desired_keys: BTreeSet<String> = desired_native
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|id| native::id_key(h, id))
+        .collect();
+    let removed_keys: BTreeSet<String> = removed_native
+        .iter()
+        .map(|id| native::id_key(h, id))
+        .collect();
+    for old in installed.iter().filter(|old| shown(*old)) {
+        let Some(oid) = old["id"].as_str() else { continue };
+        let key = native::id_key(h, oid);
+        let removed = removed_keys.contains(&key);
+        // An exclusive harness keeps nothing outside the list, so what this plan does not remove there is not counted on either side.
+        if desired_keys.contains(&key) || (target["exclusive"] == true && !removed) {
+            continue;
+        }
+        if let Some(pkg_dir) = old["path"].as_str().filter(|s| !s.is_empty()) {
+            let skills = artifact_skills(Path::new(pkg_dir)).len();
+            installed_skills += skills;
+            if !removed {
+                unmanaged_skills += skills;
             }
         }
     }
+    for (pid, _, count) in &active {
+        let mut copies = installed.iter().filter(|old| old["registry_id"] == *pid && shown(*old)).peekable();
+        if copies.peek().is_none() {
+            continue;
+        }
+        let found: BTreeSet<String> = copies
+            .filter_map(|old| old["path"].as_str().filter(|s| !s.is_empty()))
+            .flat_map(|dir| artifact_skills(Path::new(dir)))
+            .collect();
+        // A harness that keeps its copy where it cannot be read as a folder of skills is taken to hold what the build holds.
+        installed_skills += if found.is_empty() { *count } else { found.len() };
+    }
     let active_total: usize = active.iter().map(|(_, _, count)| *count).sum();
     let total = active_total + unmanaged_skills;
-    if total <= SKILL_SURFACE_WARNING_THRESHOLD {
+    if total <= SKILL_SURFACE_WARNING_THRESHOLD || total <= installed_skills {
         return;
     }
     let target_name = text(&target["name"]);
@@ -1608,9 +1628,10 @@ fn record_target_surface(
         .iter()
         .map(|(pid, name, count)| json!({"plugin_id": pid, "name": name, "skills": count}))
         .collect();
-    surface_lines.push(SurfaceLine { target_name, total, breakdown });
+    surface_lines.push(SurfaceLine { target_name, installed: installed_skills, total, breakdown });
     let mut entry = json!({
         "target_id": tid,
+        "installed_skills": installed_skills,
         "exposed_skills": total,
         "threshold": SKILL_SURFACE_WARNING_THRESHOLD,
         "by_plugin": by_plugin,
@@ -2675,29 +2696,30 @@ fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<
 mod tests {
     use super::*;
     #[test]
-    fn harnesses_that_expose_the_same_skills_share_one_surface_warning() {
-        let line = |target: &str, total, breakdown: &str| SurfaceLine { target_name: target.to_owned(), total, breakdown: breakdown.to_owned() };
+    fn harnesses_that_change_alike_share_one_surface_warning() {
+        let line = |target: &str, installed, total, breakdown: &str| SurfaceLine { target_name: target.to_owned(), installed, total, breakdown: breakdown.to_owned() };
         let tail = "Above 15 a host picks the right skill less often. Sync fewer plugins to a harness, or harmonize a package into fewer, wider entries.";
         assert_eq!(surface_messages(&[]), Vec::<String>::new());
         assert_eq!(
-            surface_messages(&[line("Claude Code", 16, "Suite A (8), Suite B (8)")]),
-            vec![format!("Claude Code exposes 16 skills: Suite A (8), Suite B (8). {tail}")]
+            surface_messages(&[line("Claude Code", 8, 16, "Suite A (8), Suite B (8)")]),
+            vec![format!("Claude Code goes from 8 to 16 skills: Suite A (8), Suite B (8). {tail}")]
         );
-        // The same list on three harnesses is said once; a harness with another count keeps its own line, in the order they were read.
+        // The same change on three harnesses is said once; a harness with another count keeps its own line, in the order they were read.
         assert_eq!(
             surface_messages(&[
-                line("Claude Code", 16, "Suite A (8), Suite B (8)"),
-                line("Pi", 20, "Suite A (8), Suite B (8), unmanaged (4)"),
-                line("Codex CLI", 16, "Suite A (8), Suite B (8)"),
-                line("Antigravity CLI", 16, "Suite A (8), Suite B (8)"),
+                line("Claude Code", 8, 16, "Suite A (8), Suite B (8)"),
+                line("Pi", 12, 20, "Suite A (8), Suite B (8), unmanaged (4)"),
+                line("Codex CLI", 8, 16, "Suite A (8), Suite B (8)"),
+                line("Antigravity CLI", 8, 16, "Suite A (8), Suite B (8)"),
             ]),
             vec![
-                format!("Claude Code, Codex CLI and Antigravity CLI each expose 16 skills: Suite A (8), Suite B (8). {tail}"),
-                format!("Pi exposes 20 skills: Suite A (8), Suite B (8), unmanaged (4). {tail}"),
+                format!("Claude Code, Codex CLI and Antigravity CLI each go from 8 to 16 skills: Suite A (8), Suite B (8). {tail}"),
+                format!("Pi goes from 12 to 20 skills: Suite A (8), Suite B (8), unmanaged (4). {tail}"),
             ]
         );
-        // The same count from other plugins is another fact.
-        assert_eq!(surface_messages(&[line("Claude Code", 16, "Suite A (16)"), line("Pi", 16, "Suite B (16)")]).len(), 2);
+        // The same count reached from another one, or with other plugins, is another fact.
+        assert_eq!(surface_messages(&[line("Claude Code", 0, 16, "Suite A (16)"), line("Pi", 8, 16, "Suite A (16)")]).len(), 2);
+        assert_eq!(surface_messages(&[line("Claude Code", 0, 16, "Suite A (16)"), line("Pi", 0, 16, "Suite B (16)")]).len(), 2);
     }
     #[test]
     fn startup_recognizes_an_interrupted_install_only_from_verified_installed_bytes() {

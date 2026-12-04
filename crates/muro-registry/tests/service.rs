@@ -3001,6 +3001,7 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
         json!([
             {
                 "target_id": "agy",
+                "installed_skills": 0,
                 "exposed_skills": 16,
                 "threshold": 15,
                 "by_plugin": [
@@ -3013,7 +3014,7 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
     );
     let warn_text = over["warnings"].to_string();
     assert!(
-        warn_text.contains("Antigravity CLI exposes 16 skills: Suite A (8), Suite B (8). Above 15 a host picks the right skill less often."),
+        warn_text.contains("Antigravity CLI goes from 0 to 16 skills: Suite A (8), Suite B (8). Above 15 a host picks the right skill less often."),
         "{warn_text}"
     );
 
@@ -3021,6 +3022,39 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
     let single = request(&root, "plan", json!({"target_id": "agy", "plugin_id": "suite-b"})).unwrap();
     assert_eq!(single["surface_warnings"].as_array().unwrap().len(), 1, "{single}");
     assert_eq!(single["surface_warnings"][0]["exposed_skills"], 16, "{single}");
+
+    // Once it is applied the count is what the person chose: a plan that does not raise it says nothing.
+    let plan = request(&root, "plan", json!({})).unwrap();
+    request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap();
+    let synced = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(
+        (&synced["operations"], &synced["surface_warnings"], &synced["warnings"]),
+        (&json!([]), &json!([]), &json!([])),
+        "{synced}"
+    );
+    assert_eq!(snapshot(&root)["sync"]["warnings"], json!([]));
+
+    // An update that brings one more skill raises it again, from what is installed.
+    adapter_at(&suite_b, "suite-b", "1.1.0");
+    let extra = suite_b.join("skills").join("beta-8");
+    fs::create_dir_all(&extra).unwrap();
+    fs::write(extra.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+    request(
+        &root,
+        "save_plugin",
+        json!({"revision":revision_of(&root),"plugin":{"id":"suite-b","name":"Suite B","source":suite_b,
+            "policy":"pinned","pinned_version":"1.1.0","targets":["agy"],
+            "distributions":[{"harness":"antigravity","path":suite_b,"version":"1.1.0"}]}}),
+    )
+    .unwrap();
+    let grown = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(grown["blockers"], json!([]), "{grown}");
+    assert_eq!(
+        (&grown["surface_warnings"][0]["installed_skills"], &grown["surface_warnings"][0]["exposed_skills"]),
+        (&json!(16), &json!(17)),
+        "{grown}"
+    );
+    assert!(grown["warnings"].to_string().contains("Antigravity CLI goes from 16 to 17 skills: Suite A (8), Suite B (9)."), "{grown}");
 }
 
 #[test]
