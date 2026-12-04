@@ -914,7 +914,8 @@ class Coordinator:
                 f"{', '.join(scoped)}. Nothing was recorded; record a check only on the step it verifies")
         if item["status"] == "not-applicable" and item["name"] not in cap.check_conditions:
             raise ValueError(f"Check {item['name']} declares no condition, so it applies to every {capability} step: "
-                             "record pass, fail or not-tested")
+                             "record pass, fail or not-tested, and where what it examines was absent in this task, "
+                             "say so in the evidence")
         return {**item, "capability": capability}
 
     def record(self, outputs: dict[str, str], map_id: str, capability: str, verify_files: bool = False) -> dict[str, Any]:

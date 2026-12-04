@@ -369,3 +369,9 @@ Proposed: decisions are the owner's; the text is not separately approved.
 generated skill answer since: the arguments of the next call in every answer, tools by name in an area, the
 capabilities whose prerequisites are judged, outputs handed over as data, and where the method is. Proposed: the
 request to correct the engine is the owner's; the text is not separately approved.
+
+[ADR-0018](ADR-0018-checks-scoped-to-the-step-intent.md) has an amendment of 2026-12-04: intake, harmonization and
+review put one question to every check of every capability (can a task lack what the check examines?), so that a
+check's premise is declared in `check_conditions` also in a capability with one intent, and the refusal of an
+undeclared `not-applicable` says what is left to record. Proposed: the request to correct the engine is the owner's;
+the text is not separately approved.

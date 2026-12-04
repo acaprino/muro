@@ -69,6 +69,16 @@ keyword checker, scoring script or fixed checklist to perform it for you.
   sentences, no bloated filler), and `## Output handoff` states the minimal JSON
   shape or fields of every declared output key. A hidden body operation, a
   bloated description or a shapeless output handoff is a finding.
+- **Checks that may not apply.** For every check of every capability, also one
+  with a single intent: where a task the capability serves can lack what the
+  check examines (nothing was already saved, no entry of that kind was used, no
+  reviewer failed), the case in which it applies is declared in
+  `check_conditions`, also when the sentence in `## Checks` states the premise
+  itself ("where…", "wherever…", "every … that …"). The runtime reads the field,
+  not the sentence: without it the host records a pass that proves nothing or
+  has `not-applicable` refused. A conditional check with no declared case is a
+  finding; so is a condition on a check whose subject every such task produces,
+  and so are two checks on one premise of which only one declares it.
 - **Session text against capabilities.** A section of the always-on text that
   governs a kind of work a capability also does inside it (an interface built in
   code, an explanation given in a reply) has its marked boundary line naming the

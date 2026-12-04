@@ -420,6 +420,21 @@ still require your analysis and the host's checks.
    multi-intent capability and rejects a check recorded outside it; the judgment
    is yours. A capability reached through `after` has no chosen intent, so its
    intents keep one scope.
+   A merge is not the only origin of a conditional check: a capability with one
+   intent and one source has them too. So put one question to every check of
+   every capability, on every pass: can a task this capability serves lack what
+   the check examines (the file that was already there, an entry of one kind, a
+   reviewer that failed, a paid placement, a pinned section)? Where it can, the
+   check's own premise ("where…", "wherever…", "every … that …", "an existing
+   …") is its condition: declare it in `check_conditions` in the source's terms,
+   also when the sentence in `## Checks` already states it, because the runtime
+   reads the field and never the sentence. Without the field the host can record
+   only a pass that proves nothing, or has its `not-applicable` refused. A check
+   that says what holds when the thing is absent ("or the report says none was
+   found", "otherwise recorded as not-tested") answers every task and takes no
+   condition, and no condition is declared for a check whose subject every task
+   of the capability produces. Two checks that rest on one premise carry the
+   same condition.
 7. **Sequential execution:** one active capability body per step, no runtime MoE.
    The compact catalog is available to the classifying host AI. Static checks are
    instructions for collecting evidence, not proof of successful execution.
