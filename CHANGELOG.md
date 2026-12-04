@@ -32,12 +32,16 @@ Desktop app:
   the project you changed last. A Save that is off says why.
 - The window stays responsive while a background check or sync runs.
 - The Version column of the Sync table no longer breaks its values over two lines.
+- **Move pin** works for an input held at a reviewed commit: Check for updates fills the field with the latest commit of
+  its upstream, and an empty field is refused, because nothing moves a held input by itself.
 
 Factory:
 
 - A source whose upstream publishes no release is held at the commit that was read and moves only by a reviewed
   re-pin: `muro init` and `muro absorb` take `--static`. More than one of `--release`, `--static` and `--head` is
   refused. A source follows its upstream commit by commit only when you ask for it with `--head`.
+- `muro baseline` says of a held source whether its upstream is still at the held commit, and names the upstream's
+  commit when it is not. `muro repin <id> --to <full commit>` moves a held source there and keeps it held.
 - In a generated plugin, every answer of the coordinator carries the arguments of the call that follows it, and a call
   with a missing or unknown argument says what to pass.
 - Harmonization and intake ask of every check whether a task can lack what it examines, and declare the condition; the
