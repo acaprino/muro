@@ -50,7 +50,7 @@ export function ReviewSheet() {
   const targets = snapshot?.registry.targets ?? [];
   const scope = review.target_id ? targets.find(t => t.id === review.target_id)?.name ?? 'this harness' : null;
   const plugin = review.plugin_id ? snapshot?.registry.plugins.find(p => p.id === review.plugin_id)?.name ?? review.plugin_id : null;
-  const running = sync.progress !== null && sync.progress.plan_id === plan.id;
+  const running = sync.progress !== null;
   // The operations harness by harness, in the order the plan holds them.
   const groups: { id: string; name: string; ops: Operation[] }[] = [];
   for (const o of ops) {

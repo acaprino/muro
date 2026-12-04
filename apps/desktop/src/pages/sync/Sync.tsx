@@ -64,13 +64,13 @@ export function Sync({ openHarness, entry }: SyncProps) {
         </Cluster>
       </Split>
       {noHarness ? (
-        <Card variant="quiet" pad="xl">
+        <Column pad="xl">
           <Empty
             title="No harness is managed"
             description="Muro needs at least one harness to install plugins into: add the coding agents whose plugins it keeps in line with your list."
             action={addHarness}
           />
-        </Card>
+        </Column>
       ) : <SyncNote snapshot={snapshot} />}
       <HarnessWarnings snapshot={snapshot} />
       <PlanWarnings snapshot={snapshot} />
@@ -87,7 +87,7 @@ export function Sync({ openHarness, entry }: SyncProps) {
               {availableProjects.map(project => {
                 const filename = project.path.split(/[\\/]/).pop() || project.id;
                 return (
-                  <Card key={project.id} as="li" variant="quiet" pad="sm" gap="xs">
+                  <Column key={project.id} as="li" pad="sm" gap="xs">
                     <Split gap="sm">
                       <Text variant="strong" truncate>{filename}</Text>
                       <Button variant="outline" size="sm" aria-label={`Choose harnesses for ${filename}`} onClick={() => {
@@ -96,7 +96,7 @@ export function Sync({ openHarness, entry }: SyncProps) {
                       }}>Choose harnesses…</Button>
                     </Split>
                     <Text variant="note" mono truncate title={project.path}>{project.path}</Text>
-                  </Card>
+                  </Column>
                 );
               })}
             </Grid>

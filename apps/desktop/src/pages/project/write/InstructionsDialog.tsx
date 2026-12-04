@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Button, Card, Cluster, Heading, Icon, Input, Text, Textarea } from '@acaprino/sigrid/primitives';
+import { Button, Cluster, Column, Heading, Icon, Input, Text, Textarea } from '@acaprino/sigrid/primitives';
 import { Dialog, FormField } from '@acaprino/sigrid/components';
 import type { InstructionFile } from '../../../types.ts';
 import { checkInstructions, instructionDiff, operationWords } from './jobs.ts';
@@ -73,7 +73,7 @@ export function InstructionsDialog(props: ChangeDialogProps) {
         {rows.length ? rows.map((row, i) => {
           const named = row.path.trim();
           return (
-            <Card key={row.key} variant="quiet" pad="md" role="group" aria-labelledby={`${ids}-head-${row.key}`}>
+            <Column key={row.key} pad="md" gap="md" role="group" aria-labelledby={`${ids}-head-${row.key}`}>
               <Heading size="small" id={`${ids}-head-${row.key}`} truncate>{named || 'New file'}</Heading>
               <FormField label="File name" id={`${ids}-path-${row.key}`} help={i === 0 ? 'Markdown, such as house-style.md or team/tone.md.' : undefined}>
                 <Input
@@ -92,7 +92,7 @@ export function InstructionsDialog(props: ChangeDialogProps) {
               <Cluster>
                 <Button variant="outline" size="sm" aria-label={`Remove file ${named || '(new)'}`} onClick={() => removeRow(row.key)}><Icon name="delete" />Remove file</Button>
               </Cluster>
-            </Card>
+            </Column>
           );
         }) : <Text as="p" variant="muted">This project has no instruction file yet.</Text>}
         <Cluster>

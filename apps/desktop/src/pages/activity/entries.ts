@@ -8,6 +8,8 @@ import { isRunning, jobTitle, startedAt } from '../project/write/jobs.ts';
 const TITLES: Readonly<Record<string, readonly [string, string]>> = {
   check: ['Checked sources and harnesses', 'Check with problems'],
   sync: ['Synced your harnesses', 'Sync failed'],
+  'sync recovery': ['Recovered a plugin installation', 'Plugin installation needs recovery'],
+  plan: ['Compared installed plugins', 'Could not refresh the sync plan'],
   resolve: ['Checked a plugin source', 'Source check failed'],
   'Automatic sync': ['Automatic sync', 'Automatic sync failed'],
   'Background check': ['Background check', 'Background check failed'],
@@ -19,7 +21,7 @@ const TITLES: Readonly<Record<string, readonly [string, string]>> = {
   maintenance: ['Maintenance', 'Maintenance failed'],
 };
 /** The actions that make up a sync run, the background worker's included (a check that only looked, and one that applied). Every other action is only under All. */
-const SYNC_ACTIONS: ReadonlySet<string> = new Set(['check', 'sync', 'resolve', 'Automatic sync', 'Background check']);
+const SYNC_ACTIONS: ReadonlySet<string> = new Set(['check', 'sync', 'sync recovery', 'plan', 'resolve', 'Automatic sync', 'Background check']);
 /** The filters, in order, with their words. An AI run is an adaptation of a plugin or a change of a project (ADR-0032 decision 7). */
 export const FILTERS: readonly { id: ActivityFilter; label: string }[] = [
   { id: 'all', label: 'All' },

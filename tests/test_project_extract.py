@@ -41,6 +41,43 @@ def test_export_uses_the_archive_version_sync_checked(tmp_path, mp, capsys):
     assert (out / "codex" / "INSTALL.md").is_file()
 
 
+@pytest.mark.parametrize("damage", ["changed", "missing", "extra", "partial"])
+def test_sync_restores_a_damaged_unpack_from_the_exact_archive(tmp_path, mp, damage):
+    cache_root = tmp_path / "kept"
+    folder = project.cached(mp, cache_root)
+    adapters = folder / "release" / SLUG / "adapters"
+    skill = adapters / "codex" / "skills" / "x" / "SKILL.md"
+    unexpected = adapters / "hermes-mcp" / "extra.txt"
+    original = skill.read_bytes()
+    if damage == "changed":
+        skill.write_bytes(b"!" * len(original))  # equal size does not mean equal bytes
+    elif damage == "missing":
+        skill.unlink()
+    elif damage == "extra":
+        unexpected.write_bytes(b"not part of the archive")
+    else:
+        (folder / "sources.json").unlink()
+
+    result = project.verified_build(mp, cache_root)
+
+    assert result["digest"] == folder.name == project.digest(mp)
+    assert skill.read_bytes() == original
+    assert not unexpected.exists()
+    assert sorted(cache_root.iterdir()) == [folder]
+
+
+def test_export_rechecks_the_cached_hermes_companion(tmp_path, mp):
+    cache_root = tmp_path / "kept"
+    folder = project.cached(mp, cache_root)
+    manifest = folder / "release" / SLUG / "adapters" / "hermes-mcp" / "plugin.json"
+    manifest.write_bytes(b"[]")
+
+    _, companion = project.extract(mp, "hermes", tmp_path / "out", cache_root, expect_digest=folder.name)
+
+    assert (companion / "plugin.json").read_bytes() == b"{}"
+    assert manifest.read_bytes() == b"{}"
+
+
 def test_only_the_named_harness_is_written_byte_for_byte(tmp_path, mp):
     written = project.extract(mp, "codex", tmp_path / "out", tmp_path / "kept")
     assert written == [tmp_path / "out" / "codex"]

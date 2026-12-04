@@ -726,6 +726,23 @@ await test('Plan a reinstall closes the drawer and opens the plan it made in the
   assert.equal((await actions(app)).includes('apply'), false, 'looking is not applying');
 });
 
+await test('a refused reinstall review recalculates the plugin reinstall scope before retry', 'changes', {}, async app => {
+  const { page } = app;
+  const drawer = await openPlugin(page, 'Package');
+  await fold(drawer, 'More').click();
+  await fold(drawer, 'Plan a reinstall').click();
+  const review = page.getByRole('dialog', { name: 'Reinstall Package', exact: true });
+  const apply = review.getByRole('button', { name: 'Reinstall Package', exact: true });
+  await page.evaluate(() => window.behind.bump());
+  await apply.click();
+  await review.getByRole('alert').filter({ hasText: 'Registry revision changed' }).waitFor();
+  assert.deepEqual((await callsOf(app, 'plan')).at(-1).payload, { reinstall: 'p1', plugin_id: 'p1' });
+  await apply.click();
+  await review.waitFor({ state: 'detached' });
+  const applied = await callsOf(app, 'apply');
+  assert.notEqual(applied[0].payload.plan_id, applied[1].payload.plan_id);
+});
+
 await test('Remove from my list asks first, in the drawer, with Cancel in focus; Escape and Cancel remove nothing; the removal is on the revision, plans again and leaves the page its focus', 'changes', {}, async app => {
   const { page } = app;
   const s = await openPlugin(page, 'Package');

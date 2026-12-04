@@ -262,7 +262,7 @@ fn changed_artifact_blocks_removal() {
     fs::write(a.join("index.js"), "changed").unwrap();
     let error = request(&r, "apply", json!({"plan_id":plan["id"],"confirm_removals":1}))
         .unwrap_err();
-    assert_eq!(error.to_string(), "Artifact changed since plan; prepare again");
+    assert_eq!(error.to_string(), "Test: Artifact changed since plan; prepare again");
     assert!(
         fs::read_to_string(p.join("opencode.json"))
             .unwrap()
@@ -449,6 +449,7 @@ fn is_epoch_seconds(v: &Value) -> bool {
 /// within the same second still shows as a new time.
 fn age_checks(root: &Path) -> Value {
     let mut aged = snapshot(root)["sync"].clone();
+    aged.as_object_mut().unwrap().remove("plan");
     let old = json!("1000000000");
     aged["last_check"] = old.clone();
     for times in aged["targets"].as_object_mut().unwrap().values_mut() {
@@ -469,7 +470,7 @@ fn snapshot_carries_an_empty_sync_state_before_any_check() {
     plugin(&r, &a);
     assert_eq!(
         snapshot(&r)["sync"],
-        json!({"last_check":null,"last_sync":null,"revision":null,"pending":null,"blockers":null,"errors":null,"targets":{}})
+        json!({"last_check":null,"last_sync":null,"revision":null,"pending":null,"blockers":null,"errors":null,"targets":{},"plan":null})
     );
     assert!(!r.join("sync-status.json").exists());
 }
@@ -489,8 +490,79 @@ fn plan_records_the_check_and_the_pending_count() {
     assert_eq!(sync["blockers"], 0);
     assert_eq!(sync["revision"], s["registry"]["revision"]);
     assert_eq!(sync["targets"]["oc"]["checked"], sync["last_check"]);
+    assert_eq!(sync["plan"], plan);
     assert!(sync["targets"]["oc"]["synced"].is_null());
     assert!(sync["last_sync"].is_null());
+}
+
+#[test]
+fn applying_a_plan_publishes_new_work_and_a_scan_invalidates_that_observation() {
+    let (_temp, root, profile, artifact) = fixture();
+    target(&root, &profile);
+    plugin(&root, &artifact);
+    let check = request(&root, "check", json!({"plugin_ids":[]})).unwrap();
+    assert_eq!(check["errors"], json!([]));
+    assert_eq!(check["snapshot"]["sync"]["plan"], check["plan"]);
+    assert!(check["plan"]["operations"].as_array().is_some_and(|ops| ops.len() == 1));
+    let applied = request(&root, "apply", json!({"plan_id":check["plan"]["id"]})).unwrap();
+    assert_eq!(applied["applied"], 1);
+    assert_eq!(applied["sync"]["plan"]["operations"], json!([]));
+    assert_ne!(applied["sync"]["observation"], check["snapshot"]["sync"]["observation"]);
+    fs::write(root.join("inventory.json"), "{damaged").unwrap();
+    let scanned = request(&root, "scan", json!({})).unwrap();
+    assert_eq!(scanned["inventory"][0]["complete"], true);
+    assert_eq!(scanned["sync"]["plan"], Value::Null);
+    assert_ne!(scanned["sync"]["observation"], applied["sync"]["observation"]);
+    assert_eq!(scanned["inventory"][0]["plugins"][0]["registry_id"], "example");
+}
+
+#[test]
+fn a_profile_locked_after_planning_leaves_the_other_profile_free_to_install() {
+    let (temp, root, profile, artifact) = fixture();
+    two_targets(temp.path(), &root, &profile, &artifact);
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"].as_array().unwrap().len(), 2);
+    let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(profile.join(".muro-plugin-writer.lock")).unwrap();
+    fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+    let result = request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap();
+    assert_eq!(result["status"], "partial");
+    assert_eq!(result["applied"], 1);
+    assert!(result["failures"].to_string().contains("Another Muro instance is updating this target"));
+    assert_eq!(result["sync"]["plan"]["operations"][0]["target_id"], "oc");
+}
+
+#[test]
+fn global_removal_policy_changes_all_targets_in_one_revision() {
+    let (temp, root, profile, artifact) = fixture();
+    two_targets(temp.path(), &root, &profile, &artifact);
+    let before = revision_of(&root).as_u64().unwrap();
+    let immediate = request(&root, "set_removal_policy", json!({"revision":before,"mode":"immediate"})).unwrap();
+    assert_eq!(immediate["registry"]["revision"], before + 1);
+    assert!(immediate["registry"]["targets"].as_array().unwrap().iter().all(|target| target["exclusive"] == true));
+    assert_eq!(immediate["registry"]["settings"]["auto_sync"], true);
+    assert_eq!(immediate["registry"]["settings"]["auto_remove_unlisted"], true);
+    assert!(request(&root, "set_removal_policy", json!({"revision":before,"mode":"keep"})).is_err());
+    let keep = request(&root, "set_removal_policy", json!({"revision":before + 1,"mode":"keep"})).unwrap();
+    assert!(keep["registry"]["targets"].as_array().unwrap().iter().all(|target| target["exclusive"] == false));
+    assert_eq!(keep["registry"]["settings"]["auto_remove_unlisted"], false);
+}
+
+#[test]
+fn plan_retention_bounds_history_without_removing_other_files() {
+    let (_temp, root, profile, artifact) = fixture();
+    target(&root, &profile);
+    plugin(&root, &artifact);
+    let folder = root.join("plans");
+    fs::create_dir(&folder).unwrap();
+    for _ in 0..140 {
+        fs::write(folder.join(format!("{}.json", uuid::Uuid::new_v4())), "{}").unwrap();
+    }
+    fs::write(folder.join("notes.txt"), "keep unrelated files").unwrap();
+    let current = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(snapshot(&root)["sync"]["plan"], current);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 129);
+    assert!(folder.join("notes.txt").is_file());
 }
 
 #[test]
@@ -860,6 +932,7 @@ mod blockers {
         let (t, r, p, a) = fixture();
         let plan = one_ready_one_blocked(t.path(), &r, &p, &a);
         let applied = apply_allowing_blockers(&r, &plan);
+        assert_eq!(applied["status"], "partial");
         assert_eq!(applied["left_out"].as_array().unwrap().len(), 1);
         assert_eq!(applied["left_out"], plan["blockers"]);
         let ids: Vec<_> = installed(&r)
@@ -1102,10 +1175,10 @@ fn status_is_the_revision_the_settings_and_the_sync_state_and_needs_no_lock() {
         .unwrap();
     fs2::FileExt::try_lock_exclusive(&held).unwrap();
     let status = request(&r, "status", json!({})).unwrap();
-    assert_eq!(
-        status,
-        json!({"revision":full["registry"]["revision"],"settings":full["registry"]["settings"],"sync":full["sync"]})
-    );
+    let mut expected = full["sync"].clone();
+    expected.as_object_mut().unwrap().remove("plan");
+    assert_eq!(status,
+        json!({"revision":full["registry"]["revision"],"settings":full["registry"]["settings"],"sync":expected}));
     assert!(
         request(&r, "snapshot", json!({}))
             .unwrap_err()
@@ -1142,7 +1215,9 @@ fn status_of_a_registry_never_written_is_the_default_one() {
     let status = request(&r, "status", json!({})).unwrap();
     assert_eq!(status["revision"], 0);
     assert_eq!(status["settings"]["close_to_tray"], true);
-    assert_eq!(status["sync"], snapshot(&r)["sync"]);
+    let mut expected = snapshot(&r)["sync"].clone();
+    assert_eq!(expected.as_object_mut().unwrap().remove("plan"), Some(Value::Null));
+    assert_eq!(status["sync"], expected);
     assert!(!r.join("registry.json").exists(), "a read writes nothing");
 }
 
@@ -1197,7 +1272,9 @@ fn a_corrupt_sync_status_reads_as_no_record_and_the_next_check_rewrites_it() {
     let none = json!({"last_check":null,"last_sync":null,"revision":null,"pending":null,"blockers":null,"errors":null,"targets":{}});
     for broken in ["{broken", "[]", r#"{"targets":3}"#, ""] {
         fs::write(r.join("sync-status.json"), broken).unwrap();
-        assert_eq!(snapshot(&r)["sync"], none, "{broken:?}");
+        let mut published = none.clone();
+        published["plan"] = Value::Null;
+        assert_eq!(snapshot(&r)["sync"], published, "{broken:?}");
         assert_eq!(request(&r, "status", json!({})).unwrap()["sync"], none);
     }
     request(&r, "plan", json!({})).unwrap();
@@ -2009,7 +2086,9 @@ fn hermes_pair_fixture(root: &Path, profile: &Path, adapters: &Path) -> Value {
     request(root, "save_target", json!({"revision":0,"target":{"id":"h","harness":"hermes","name":"Hermes","root":profile,
         "executable":env!("CARGO_BIN_EXE_fake-hermes"),"exclusive":false,"enabled":true}})).unwrap();
     json!({"id":"demo","name":"Demo","source":adapters,"policy":"head","pinned_version":"","targets":["h"],
-           "distributions":[{"harness":"hermes","path":main,"version":"1.0","project_digest":"snapshot"}]})
+           "distributions":[{"harness":"hermes","path":main,"version":"1.0","project_digest":"snapshot",
+               "project_artifact_digest":muro_registry::artifact_digest(&main).unwrap(),
+               "project_companion_digest":muro_registry::artifact_digest(&server).unwrap()}]})
 }
 
 fn save_hermes(root: &Path, plugin: &Value) {
@@ -2050,7 +2129,8 @@ fn all_plugins_contesting_either_member_of_a_hermes_pair_are_blocked_in_every_or
 fn hermes_project_sync_tracks_both_packages_and_recovers_after_a_partial_install() {
     let (_t, root, profile, adapters) = fixture();
     let server = adapters.join("hermes-mcp");
-    save_hermes(&root, &hermes_pair_fixture(&root, &profile, &adapters));
+    let mut plugin = hermes_pair_fixture(&root, &profile, &adapters);
+    save_hermes(&root, &plugin);
 
     // An independently installed package with the server's name is never overwritten.
     let state = profile.join("installed.json");
@@ -2065,7 +2145,9 @@ fn hermes_project_sync_tracks_both_packages_and_recovers_after_a_partial_install
     fs::write(profile.join("refuse-server"), "").unwrap();
     let scoped = request(&root, "plan", json!({"target_id":"h","plugin_id":"demo"})).unwrap();
     assert_eq!(snapshot(&root)["sync"]["pending"], 2);
-    assert!(request(&root, "apply", json!({"plan_id":scoped["id"]})).is_err());
+    let result = request(&root, "apply", json!({"plan_id":scoped["id"]})).unwrap();
+    assert_eq!(result["status"], "partial");
+    assert_eq!(result["applied"], 1);
     let failed = snapshot(&root);
     assert!(failed["sync"]["revision"].is_null());
     assert!(failed["sync"]["pending"].is_null());
@@ -2080,6 +2162,10 @@ fn hermes_project_sync_tracks_both_packages_and_recovers_after_a_partial_install
     assert_eq!(repair["operations"].as_array().unwrap().len(), 2, "{repair}");
     request(&root, "apply", json!({"plan_id":repair["id"]})).unwrap();
     fs::write(server.join("mcp.json"), r#"{"changed":true}"#).unwrap();
+    let detached = request(&root, "plan", json!({})).unwrap();
+    assert!(detached["blockers"].to_string().contains("differs from its verified archive"));
+    plugin["distributions"][0]["project_companion_digest"] = json!(muro_registry::artifact_digest(&server).unwrap());
+    save_hermes(&root, &plugin);
     let updated = request(&root, "plan", json!({})).unwrap();
     assert_eq!(updated["operations"].as_array().unwrap().len(), 1, "{updated}");
     assert_eq!(updated["operations"][0]["kind"], "update");
@@ -2088,6 +2174,8 @@ fn hermes_project_sync_tracks_both_packages_and_recovers_after_a_partial_install
     // The new release drops just the companion. Even on a non-exclusive target it
     // is retired, with the normal removal confirmation, while the primary stays.
     fs::remove_dir_all(&server).unwrap();
+    plugin["distributions"][0]["project_companion_digest"] = Value::Null;
+    save_hermes(&root, &plugin);
     let removed = request(&root, "plan", json!({})).unwrap();
     assert_eq!(removed["operations"].as_array().unwrap().len(), 1, "{removed}");
     assert_eq!(removed["operations"][0]["native_id"], "demo-mcp");
@@ -2195,6 +2283,32 @@ fn exclusive_codex_sync_leaves_catalog_defaults_installed() {
 }
 
 #[test]
+fn an_update_that_leaves_the_old_same_version_files_keeps_the_old_receipt() {
+    let (_temp, root, profile, artifact) = fixture();
+    let manifest = artifact.join(".codex-plugin");
+    fs::create_dir(&manifest).unwrap();
+    fs::write(manifest.join("plugin.json"), r#"{"name":"demo","version":"1.0.0"}"#).unwrap();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,
+        "executable":env!("CARGO_BIN_EXE_fake-codex"),"exclusive":false,"enabled":true
+    }})).unwrap();
+    request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{
+        "id":"demo","name":"Demo","source":artifact,"policy":"pinned","pinned_version":"1.0.0",
+        "targets":["codex"],"distributions":[{"harness":"codex","path":artifact,"version":"1.0.0"}]
+    }})).unwrap();
+    apply_planned(&root, &["install"]);
+    let receipts = fs::read(root.join("receipts.json")).unwrap();
+    fs::write(artifact.join("index.js"), "updated contents").unwrap();
+    fs::write(profile.join("pretend-install"), "").unwrap();
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&plan), ["update"]);
+    let error = request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap_err();
+    assert!(error.to_string().contains("Installed plugin files could not be verified"), "{error}");
+    assert_eq!(fs::read(root.join("receipts.json")).unwrap(), receipts);
+    assert_eq!(kinds_of(&request(&root, "plan", json!({})).unwrap()), ["update"]);
+}
+
+#[test]
 fn a_codex_adapter_inside_a_project_file_installs_through_sync() {
     use std::process::Command;
     use muro_registry::{projects::VerifiedBuild, service::request_with_projects};
@@ -2236,6 +2350,18 @@ fn a_codex_adapter_inside_a_project_file_installs_through_sync() {
     assert!(installed.join(".codex-plugin/plugin.json").is_file());
     assert!(fs::read_to_string(installed.join("INSTALL.md")).unwrap().contains("codex-check"));
     assert_eq!(request(&data, "plan", json!({})).unwrap()["operations"], json!([]));
+    let source = checked["snapshot"]["registry"]["plugins"][0]["distributions"].as_array().unwrap()
+        .iter().find(|distribution| distribution["harness"] == "codex").unwrap()["path"]
+        .as_str().unwrap();
+    fs::write(Path::new(source).join("INSTALL.md"), "cache changed after verification").unwrap();
+    let changed = request(&data, "plan", json!({})).unwrap();
+    assert!(changed["blockers"].to_string().contains("differs from its verified archive"), "{changed}");
+    fs::remove_file(archive).unwrap();
+    fs::write(installed.join("INSTALL.md"), "installed copy damaged").unwrap();
+    let repair = request(&data, "plan", json!({"reinstall":"from-mp","plugin_id":"from-mp"})).unwrap();
+    assert_eq!(repair["blockers"], json!([]), "{repair}");
+    request(&data, "apply", json!({"plan_id":repair["id"]})).unwrap();
+    assert!(fs::read_to_string(installed.join("INSTALL.md")).unwrap().contains("codex-check"));
 }
 
 // Owner, 2026-11-25, "Muro deve funzionare": on the owner's computer one configured marketplace whose
@@ -2266,6 +2392,15 @@ fn codex_is_read_and_written_beside_a_marketplace_whose_folder_is_gone() {
         s["inventory"][0]["plugins"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_owned()).collect()
     };
 
+    let unavailable = t.path().join("unavailable-distribution");
+    fs::rename(&a, &unavailable).unwrap();
+    let blocked = request(&r, "plan", json!({})).unwrap();
+    assert_eq!(blocked["blockers"].as_array().unwrap().len(), 1, "{blocked}");
+    assert_eq!(removal_count(&blocked), 0, "{blocked}");
+    let partial = request(&r, "apply", json!({"plan_id":blocked["id"],"allow_blocked":true})).unwrap();
+    assert_eq!(ids(&partial), ["keep@lost"]);
+    fs::rename(&unavailable, &a).unwrap();
+
     // Read: what is installed is listed, the marketplace is named, and nothing blocks the plan. The
     // list is the truth: the marketplace holds no plugin of the list, so the plan takes it out of Codex
     // with the plugin configured from it, though this harness keeps what is outside the list.
@@ -2288,9 +2423,19 @@ fn codex_is_read_and_written_beside_a_marketplace_whose_folder_is_gone() {
     assert!(refused.contains("This plan uninstalls 1 plugin; review it and confirm the removals"), "{refused}");
     assert_eq!(ids(&snapshot(&r)), ["keep@lost"], "nothing changed");
 
-    // Written and repaired: the install runs beside the marketplace Codex cannot load, then the
-    // marketplace goes, with Codex's own commands. Codex lists again, and the next plan has nothing to do.
-    request(&r, "apply", json!({"plan_id":plan["id"],"confirm_removals":1})).unwrap();
+    // The install can succeed while a locked member keeps its broken marketplace in place.
+    fs::write(p.join("refuse-remove"), "").unwrap();
+    let partial = request(&r, "apply", json!({"plan_id":plan["id"],"confirm_removals":1})).unwrap();
+    assert_eq!(partial["status"], "partial");
+    assert_eq!(partial["applied"], 1);
+    assert!(partial["failures"].to_string().contains("plugin files are locked"));
+    assert_eq!(partial["inventory"][0]["warnings"], warning);
+    assert!(p.join("plugins/cache/lost/keep").exists());
+
+    fs::remove_file(p.join("refuse-remove")).unwrap();
+    let retry = request(&r, "plan", json!({})).unwrap();
+    assert_eq!(kinds(&retry), ["remove-marketplace"], "{retry}");
+    request(&r, "apply", json!({"plan_id":retry["id"],"confirm_removals":1})).unwrap();
     let s = snapshot(&r);
     assert_eq!(ids(&s), ["muro-registry-test@muro-native-test"], "{s}");
     let ours = &s["inventory"][0]["plugins"][0];

@@ -33,9 +33,9 @@ export interface SyncTimes { checked:string|null; synced:string|null }
 export interface PlanOverlap { target_id:string; replaced:string; plugin_ids:string[]; kind:'shared_replacement'|'installed_original'; installed_id?:string }
 export interface SurfaceWarning { target_id:string; exposed_skills:number; threshold:number; by_plugin:{plugin_id:string;name:string;skills:number}[]; unmanaged_skills?:number }
 /** `installed_since`: the counts were dropped because a plugin was installed on its own since the last full check (the list did not change). */
-export interface SyncStatus { last_check:string|null; last_sync:string|null; revision:number|null; pending:number|null; blockers:number|null; errors:number|null; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[]; installed_since?:boolean; targets:Record<string,SyncTimes> }
-/** An apply also reports the verified count (`applied`), blockers and changes deferred during the run (`left_out`), and the number of removals skipped by request. */
-export interface Snapshot { registry:Registry; inventory:Inventory[]; activity:Activity[]; sync:SyncStatus; jobs?:Job[]; data_dir?:string; custom_instructions?:InstructionState[]; applied?:number; left_out?:string[]; skipped_removals?:number }
+export interface SyncStatus { last_check:string|null; last_sync:string|null; revision:number|null; pending:number|null; blockers:number|null; errors:number|null; plan?:Plan|null; observation?:string; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[]; installed_since?:boolean; targets:Record<string,SyncTimes> }
+/** Apply adds a verified count, its outcome, deferred changes and blockers, and the number of removals skipped by request. */
+export interface Snapshot { registry:Registry; inventory:Inventory[]; activity:Activity[]; sync:SyncStatus; jobs?:Job[]; data_dir?:string; custom_instructions?:InstructionState[]; applied?:number; status?:'complete'|'partial'|'failed'; failures?:string[]; left_out?:string[]; skipped_removals?:number }
 /** What `mcp_status`, `install_mcp` and `remove_mcp` answer for a harness: whether the runtime registers Muro's MCP server there (`supported`: Claude Code and Codex), whether the harness has an
  * entry by Muro's name (`registered`), and whether that entry starts this Muro (`current`; false for one that starts another copy, moved or updated elsewhere). */
 export interface McpStatus { target_id:string; supported:boolean; registered:boolean; current:boolean }
@@ -52,7 +52,7 @@ export type CheckProgress = { phase:'source'; index:number; total:number; name:s
 /** A source the last check could not resolve, with the service's words. */
 export type CheckError = CheckResult['errors'][number];
 /** The review sheet that is open: a plan, and the harness it was made for (null for the whole plan). A one-harness plan is never the plan the note and the table read. */
-export interface Review { plan:Plan; target_id:string|null; plugin_id?:string }
+export interface Review { plan:Plan; target_id:string|null; plugin_id?:string; reinstall?:string }
 /** An apply under way: the plan, how many operations it runs (the removals it leaves out are not counted) and the names of their plugins, for the note and the sheet. */
 export interface ApplyProgress { plan_id:string; total:number; names:string }
 export interface Autostart { supported:boolean; enabled:boolean; current:boolean }

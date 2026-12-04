@@ -30,6 +30,14 @@ const status = page => page.locator('[data-slot="app-shell-status"]');
 const controls = page => titleBar(page).locator('[data-slot="window-controls"] button');
 const palette = page => page.locator('[data-slot="command-palette"]');
 const options = page => palette(page).getByRole('option');
+const checkedCommand = async option => {
+  const description = await option.evaluate(row => {
+    const id = row.getAttribute('aria-describedby');
+    return id ? document.getElementById(id)?.textContent?.trim() : null;
+  });
+  assert.equal(description, 'Checked', 'the palette describes the active command');
+  assert.equal(await option.locator('[data-slot="command-palette-check"]').isVisible(), true);
+};
 const texts = loc => loc.evaluateAll(elements => elements.map(e => e.textContent.trim()));
 const count = async (app, action) => (await app.calls()).filter(c => c.action === action).length;
 const behind = (page, change) => page.evaluate(change);
@@ -196,7 +204,7 @@ await test('Settings has the glass of the window, off at first; a press makes it
   assert.deepEqual(await page.evaluate(() => window.native.filter(([command]) => command === 'plugin:imago-shell|set_glass').map(([, args]) => args)), [{ glass: true }]);
   await page.screenshot({ path: shots + '/shell-glass.png' });
   await page.keyboard.press('Control+k');
-  assert.equal(await options(page).filter({ hasText: 'Glass' }).getAttribute('aria-checked'), 'true', 'the command of the look is checked');
+  await checkedCommand(options(page).filter({ hasText: 'Glass' }));
 });
 
 await test('Settings switches continuous scan and granular auto-apply toggles at once on the registry as it is; the status row says it is on', 'default', {}, async app => {
@@ -279,7 +287,7 @@ await test('Settings chooses the theme with the shell\'s own commands: dark at f
   await page.waitForFunction(() => localStorage.getItem('muro.theme') === 'system');
   assert.equal((await painted(page)).scheme, 'light', 'the system\'s look, here light');
   await page.keyboard.press('Control+k');
-  assert.equal(await options(page).filter({ hasText: 'System theme' }).getAttribute('aria-checked'), 'true', 'the palette says the same choice');
+  await checkedCommand(options(page).filter({ hasText: 'System theme' }));
 });
 
 // ---------- the registry, read again ----------

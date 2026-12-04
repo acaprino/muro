@@ -420,22 +420,19 @@ await test('Installed, not in your list: each line says what the rule does to it
   await chosen(page, rule(section, 'Uninstall, asking first')).waitFor();
   await line.getByText('Removal waits for your confirmation', { exact: true }).waitFor();
   await notice(page, 'Saved. Muro will ask before it uninstalls plugins outside your list.').waitFor();
-  const saved = (await callsOf(app, 'save_target')).at(-1).payload;
-  assert.equal(saved.target.exclusive, true);
-  assert.equal(saved.target.id, 't1');
-  assert.equal(saved.revision, 1);
+  const saved = (await callsOf(app, 'set_removal_policy')).at(-1).payload;
+  assert.deepEqual(saved, { revision: 1, mode: 'remove' });
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('role') ?? (document.activeElement?.tagName === 'INPUT' ? document.activeElement.getAttribute('type') : null)), 'radio', 'the radio keeps the focus');
   await planned(page);
-  assert.deepEqual((await actions(app)).slice(-2), ['save_target', 'plan'], 'the plan is asked for after the save, and nothing is applied');
+  assert.deepEqual((await actions(app)).slice(-2), ['set_removal_policy', 'plan'], 'the plan is asked for after the save, and nothing is applied');
   assert.equal((await actions(app)).includes('apply'), false, 'looking is not applying');
   await pickRadio(rule(section, 'Leave alone'));
   await line.getByText('Left alone', { exact: true }).waitFor();
-  const back = (await callsOf(app, 'save_target')).at(-1).payload;
-  assert.equal(back.target.exclusive, false);
-  assert.equal(back.revision, 2, 'with the revision the first save returned');
+  const back = (await callsOf(app, 'set_removal_policy')).at(-1).payload;
+  assert.deepEqual(back, { revision: 2, mode: 'keep' }, 'with the revision the first save returned');
 });
 
-await test('the rule is saved harness by harness; it stops at the first one that fails, says so, and keeps the ones saved', 'unlisted', {}, async app => {
+await test('a refused all-harness removal rule leaves every target unchanged; retry saves it atomically', 'unlisted', {}, async app => {
   const { page } = app;
   const dialog = await openAdd(page);
   await dialog.getByRole('radio', { name: 'Another harness, by hand', exact: true }).check({ force: true });
@@ -445,28 +442,22 @@ await test('the rule is saved harness by harness; it stops at the first one that
   await addIn(dialog).click();
   await dialog.waitFor({ state: 'detached' });
   await column(page, 'Second').waitFor();
-  const section = unlistedSection(page), before = (await callsOf(app, 'save_target')).length;
-  // The second save of the rule is the one the fixture refuses.
-  await page.evaluate(() => { let reads = 0; Object.defineProperty(window.flags, 'rejectSave', { get: () => ++reads >= 2, configurable: true }); });
+  await planned(page);
+  const section = unlistedSection(page), before = (await actions(app)).length;
+  await app.flags({ rejectSave: true });
   await pickRadio(rule(section, 'Uninstall, asking first'));
-  const alert = section.getByRole('alert').filter({ hasText: 'was not saved' });
+  const alert = section.getByRole('alert').filter({ hasText: 'Version conflict' });
   await alert.waitFor();
-  const saves = (await callsOf(app, 'save_target')).slice(before);
-  assert.equal(saves.length, 2, 'it did not go on after the failure');
-  assert.equal(saves[0].payload.target.id, 't1');
-  assert.equal(saves[0].payload.target.exclusive, true);
-  assert.equal(saves[1].payload.revision, saves[0].payload.revision + 1, 'the second save carries the revision the first one returned');
-  assert.match(await alert.textContent(), /1 harness saved\. Second was not saved: Version conflict/);
-  await section.getByText('Differs per harness', { exact: true }).waitFor();
-  assert.equal(await rule(section, 'Uninstall, asking first').getAttribute('aria-checked'), 'false', 'neither choice claims what is half done');
-  assert.equal(await rule(section, 'Leave alone').getAttribute('aria-checked'), 'false');
-  await section.getByRole('listitem').filter({ hasText: 'old-snippets' }).getByText('Removal waits for your confirmation').first().waitFor();
-  await page.evaluate(() => { delete window.flags.rejectSave; window.flags.rejectSave = false; });
+  assert.deepEqual((await actions(app)).slice(before), ['set_removal_policy']);
+  await chosen(page, rule(section, 'Leave alone')).waitFor();
+  await app.flags({ rejectSave: false });
   await pickRadio(rule(section, 'Uninstall, asking first'));
   await chosen(page, rule(section, 'Uninstall, asking first')).waitFor();
-  const again = (await callsOf(app, 'save_target')).slice(before + 2);
-  assert.deepEqual(again.map(c => c.payload.target.id).filter(id => id === 't1'), [], 'the harness already saved is not saved again');
-  assert.equal(again.length, 1);
+  const saves = (await callsOf(app, 'set_removal_policy')).map(call => call.payload);
+  assert.equal(saves.length, 2);
+  assert.deepEqual(saves[0], saves[1], 'a refused write does not advance the revision');
+  await planned(page);
+  assert.deepEqual((await actions(app)).slice(before), ['set_removal_policy', 'set_removal_policy', 'plan']);
 });
 
 await test('Add to my list calls save_plugin with the installation to adopt, the plugin becomes a row, and the line is gone', 'unlisted', {}, async app => {

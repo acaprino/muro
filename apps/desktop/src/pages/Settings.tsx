@@ -7,7 +7,7 @@
 // (`ai.rs`): what answers a simulation (a coding agent on this computer, or an OpenAI-compatible API) and the agent that adapts a plugin and changes a project.
 import * as React from 'react';
 import { useGlass, useNotify, useWindow } from '@acaprino/imago';
-import { Button, Card, Cluster, Column, Heading, Icon, Input, Page, Section, Select, Switch, Text, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
+import { Button, Cluster, Column, Heading, Icon, Input, Page, Section, Select, Switch, Text, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
 import { FormField, SettingRow } from '@acaprino/sigrid/components';
 import { useCommands } from '@acaprino/sigrid/assemblies';
 import type { AgentModel, AiSettings, Settings as RegistrySettings, Snapshot } from '../types.ts';
@@ -89,7 +89,7 @@ function SyncSettings() {
         description="Watches tracked .mp files and harness folders continuously with minimal overhead, and applies enabled actions automatically."
         control={<Switch aria-label="Continuous scan" checked={settings.auto_sync} disabled={saving} onCheckedChange={on => void save({ auto_sync: on })} />}
       />
-      <Card variant="quiet" pad="md">
+      <Column pad="md">
         <Column gap="md">
           <Text variant="strong">Apply automatically during continuous scan</Text>
           <SettingRow
@@ -111,7 +111,7 @@ function SyncSettings() {
               onCheckedChange={on => void save({ auto_remove_unlisted: on })} />}
           />
         </Column>
-      </Card>
+      </Column>
     </Section>
   );
 }

@@ -1,6 +1,7 @@
 pub mod ai;
 mod holds;
 mod native;
+pub use holds::deferred_retry_token;
 pub use native::HARNESSES;
 pub mod instructions;
 pub mod projects;

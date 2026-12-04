@@ -12,7 +12,7 @@
 // or docked inspector), the same facts and per-harness actions reflow into cards: harnesses in a responsive grid above, and one card per plugin below.
 import * as React from 'react';
 import { NARROW, useMedia } from '@acaprino/sigrid';
-import { Badge, Button, Card, Cluster, Column, Grid, Icon, Split, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '@acaprino/sigrid/primitives';
+import { Badge, Button, Cluster, Column, Grid, Icon, Split, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '@acaprino/sigrid/primitives';
 import type { Plan, Plugin, Snapshot, Target } from '../../types.ts';
 import { cellState, harnessState, notBuilt, outsideList, versionOf, type CellStatus } from '../../model.ts';
 import { isFullPath } from '../project/write/jobs.ts';
@@ -375,7 +375,7 @@ function SyncCards({ snapshot, plan, resolving, current, onFocusRow, onOpenPlugi
         {targets.map(t => {
           const { line, extra } = harnessSummary(t, snapshot, plan);
           return (
-            <Card key={t.id} as="li" variant="quiet" pad="sm" gap="xs">
+            <Column key={t.id} as="li" pad="sm" gap="xs">
               <Split gap="xs">
                 <Button variant="link" size="inline" onClick={event => onOpenHarness(t.id, event.currentTarget)} title={`Configure ${t.name} (${t.root})`}>
                   <Text truncate>{t.name}</Text>
@@ -385,7 +385,7 @@ function SyncCards({ snapshot, plan, resolving, current, onFocusRow, onOpenPlugi
               </Split>
               <Text variant="note" mono truncate title={t.root}>{t.root}</Text>
               {extra ? <Text variant="note">{extra}</Text> : null}
-            </Card>
+            </Column>
           );
         })}
       </Grid>
@@ -393,7 +393,7 @@ function SyncCards({ snapshot, plan, resolving, current, onFocusRow, onOpenPlugi
         {plugins.map(p => {
           const v = versionOf(p), checking = resolving.includes(p.id), sub = policyLine(p, v.commit);
           return (
-            <Card key={p.id} as="li" variant="quiet" pad="sm" gap="sm" data-plugin-row="">
+            <Column key={p.id} as="li" pad="sm" gap="sm" data-plugin-row="">
               <Column gap="xs">
                 <Split gap="sm">
                   <Cluster gap="xs" wrap={false}>
@@ -438,7 +438,7 @@ function SyncCards({ snapshot, plan, resolving, current, onFocusRow, onOpenPlugi
                   </Column>
                 ))}
               </Grid>
-            </Card>
+            </Column>
           );
         })}
       </Grid>

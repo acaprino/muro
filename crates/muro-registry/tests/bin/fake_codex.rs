@@ -82,6 +82,9 @@ fn main() {
             println!("Removed marketplace `{name}`.");
         }
         ["plugin", "add", id] => {
+            if home.join("pretend-install").is_file() {
+                return;
+            }
             let (name, market) = id.split_once('@').expect("PLUGIN@MARKETPLACE");
             let Some(root) = config["marketplaces"][market]["source"].as_str().map(PathBuf::from) else {
                 fail(&format!("marketplace `{market}` is not configured"))
@@ -114,6 +117,9 @@ fn main() {
             println!("Added plugin `{name}` from marketplace `{market}`.");
         }
         ["plugin", "remove", id] => {
+            if home.join("refuse-remove").is_file() {
+                fail("plugin files are locked");
+            }
             let (name, market) = id.split_once('@').expect("PLUGIN@MARKETPLACE");
             let _ = fs::remove_dir_all(cache.join(market).join(name));
             if let Some(plugins) = config["plugins"].as_object_mut() {

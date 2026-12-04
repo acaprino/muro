@@ -120,6 +120,17 @@ const exited = async (app, ms) => {
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 const automation = () => json(join(data, 'automation-status.json'));
 
+async function writeRegistry(dataDir, action, payloadOf) {
+  const file = join(root, 'payload.json');
+  // The packaged program records its own Python in a new registry, so its revision is not 0.
+  const read = spawnSync(ctl, ['--data', dataDir, 'request', 'registry'], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const registry = JSON.parse(read.stdout);
+  await writeFile(file, JSON.stringify({ revision: registry.revision, ...payloadOf(registry) }));
+  const done = spawnSync(ctl, ['--data', dataDir, 'request', action, '--input', file], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr);
+}
+
 const running = new Set();
 /** Starts the executable with `args` and reaches its page over CDP. The window is not hidden by the
  *  operating system's start-up flags: whether it shows is the shell's own doing. */
@@ -296,11 +307,11 @@ try {
   assert.equal(await plugins(), 0, 'applied with auto_sync off');
   results.push('--background starts without a window; a value of another copy is repaired; a check leaves the plugin uninstalled');
 
-  // 7. Automatic sync on: the next start applies what the check found.
-  await second.settings({ auto_sync: true });
+  // 7. Enable automatic sync between launches so only the startup pass can install the plugin.
   assert.equal(await closeWindow(second, 3000), true);
   await second.browser.close().catch(() => {});
   running.delete(second.app);
+  await writeRegistry(data, 'settings', registry => ({ settings: { ...registry.settings, auto_sync: true } }));
   // A value that names another Muro that is still there is left to it: a development build or a
   // portable copy that starts does not become the one that starts with Windows.
   const installed = `"${process.execPath}" --background`;
@@ -323,17 +334,8 @@ try {
   const slowData = join(root, 'slow-data'), slowProfile = join(root, 'slow-profile');
   await mkdir(slowProfile);
   await writeFile(join(slowProfile, 'opencode.json'), '{}');
-  const seed = async (action, payload) => {
-    const file = join(root, 'payload.json');
-    // The packaged program records its own Python in a new registry, so its revision is not 0.
-    const read = spawnSync(ctl, ['--data', slowData, 'request', 'registry'], { encoding: 'utf8' });
-    assert.equal(read.status, 0, read.stderr);
-    await writeFile(file, JSON.stringify({ revision: JSON.parse(read.stdout).revision, ...payload }));
-    const done = spawnSync(ctl, ['--data', slowData, 'request', action, '--input', file], { encoding: 'utf8' });
-    assert.equal(done.status, 0, done.stderr);
-  };
-  await seed('save_target', { target: { id: 'slow-oc', harness: 'opencode', name: 'OpenCode slow test', root: slowProfile, executable: '', exclusive: false, enabled: true } });
-  await seed('save_plugin', { plugin: { id: 'slow', name: 'Slow source', source: `https://127.0.0.1:${stall.address().port}/slow/plugin.git`, policy: 'pinned', pinned_version: 'v1', targets: [], distributions: [] } });
+  await writeRegistry(slowData, 'save_target', () => ({ target: { id: 'slow-oc', harness: 'opencode', name: 'OpenCode slow test', root: slowProfile, executable: '', exclusive: false, enabled: true } }));
+  await writeRegistry(slowData, 'save_plugin', () => ({ plugin: { id: 'slow', name: 'Slow source', source: `https://127.0.0.1:${stall.address().port}/slow/plugin.git`, policy: 'pinned', pinned_version: 'v1', targets: [], distributions: [] } }));
   const startHolder = () => { const holder = spawn(ctl, ['--data', slowData, 'request', 'check'], { stdio: 'ignore', windowsHide: true }); holders.push(holder); return holder; };
   const registryBusy = () => /Registry is busy/.test(spawnSync(ctl, ['--data', slowData, 'request', 'snapshot'], { encoding: 'utf8' }).stderr);
   // A check that meets another reader at its start is refused and ends, the probe's own included: it is given a second alone, and started again.

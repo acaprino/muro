@@ -1,19 +1,8 @@
-// The sync state of the window: the plan the note and the table read, the review sheet that is open, a check or an apply under way, and what asks the service for a plan.
-// A port of the Imago window's check, plan, apply, adopt and replan (app.ts, pages/sync.ts of commit 5e33a82), with their guards:
-//  - one request of the person's at a time (`attempt`): a second click while a check, a plan for the sheet or an apply runs does nothing, and a service that refuses a second request
-//    never sees one (the window's queue, state/registry.tsx, orders the rest);
-//  - the plans the window makes for its own sake (after a mutation, after an apply, after a failure) go through `make`: a plan already being made makes one more after it, never two at once;
-//    the plans the person asks for (Review, Apply all, one harness's own) are requests of the person's, counted by `attempt`;
-//  - a snapshot a mutation returns plans again only when the registry revision moved and the plan held is not for it (`adopt`);
-//  - the 30 s refresh and the shell's `onShown` (state/registry.tsx) take no plan: the recorded check says what changed (the note reads it, model.ts `syncHeadline`);
-//  - a plan counts only for the revision it was made for (model.ts `currentPlan`): `plan` is held as it came, and every reader asks `currentPlan` or a function that does;
-//  - an apply sends the plan's id, `allow_blocked` with blockers, and `confirm_removals` equal to the removals the sheet named or `skip_removals`: a plan that would run nothing is not sent
-//    (words.ts `applyRequest`). One the service refuses (the registry moved, a harness refused a change) leaves the sheet open with the service's words, the registry and the plan are read
-//    again, and a sheet that showed the whole plan shows the new one, so the next Apply never sends a plan that was refused and the table says what is installed.
-// The pages ask for what they need here and send nothing about a plan themselves.
+// One user request runs at a time. Full plans received directly count until a fresh service
+// observation replaces them. A refused apply refreshes the same review scope before a retry.
 import * as React from 'react';
 import type { ApplyProgress, CheckError, CheckProgress, CheckResult, Plan, Review, Snapshot } from '../../types.ts';
-import { currentPlan, mustReview, type CellStatus } from '../../model.ts';
+import { displayedPlan, mustReview, planObservation, type CellStatus, type HeldPlan } from '../../model.ts';
 import { message } from '../../words.ts';
 import { useNotify } from '@acaprino/imago';
 import { useRegistry } from '../../state/registry.tsx';
@@ -24,7 +13,7 @@ export interface ApplyOptions {
   /** `confirm` (the default) runs the removals of the plan, `skip` leaves them out and runs the rest. Only a plan with removals has a difference. */
   choice?: Choice;
 }
-interface PluginTarget { plugin_id: string; target_id: string }
+type ReviewScope = Omit<Review, 'plan'>;
 export interface ReviewOptions {
   /** Plan for this harness alone: the sheet shows only its changes, and the plan is not the one the note and the table read. */
   targetId?: string;
@@ -35,7 +24,7 @@ export interface ReviewOptions {
 }
 
 export interface SyncApi {
-  /** The last whole plan this window made, for whatever revision it was made: readers pass it with the snapshot to `currentPlan`, `cellState`, `syncHeadline`, `noteOf`. Null before any. */
+  /** The latest whole plan for the current snapshot, including background observations. */
   plan: Plan | null;
   /** The registry revision `plan` was made for, or null with no plan. A plan counts only while the snapshot is at this revision. */
   planFor: number | null;
@@ -94,7 +83,7 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
   const snapshotRef = React.useRef<Snapshot | null>(snapshot);
   snapshotRef.current = snapshot;
 
-  const [plan, setPlan] = React.useState<Plan | null>(null);
+  const [heldPlan, setHeldPlan] = React.useState<HeldPlan | null>(null);
   const [review, setReview] = React.useState<Review | null>(null);
   const [checking, setChecking] = React.useState(false);
   const [resolvingSources, setResolvingSources] = React.useState<string[]>([]);
@@ -104,7 +93,7 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
   const [errors, setErrors] = React.useState<CheckError[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   // The same state as the guards read it, without waiting for a render.
-  const planRef = React.useRef<Plan | null>(null);
+  const planRef = React.useRef<HeldPlan | null>(null);
   const reviewRef = React.useRef<Review | null>(null);
   const progressRef = React.useRef<ApplyProgress | null>(null);
   const working = React.useRef(false);
@@ -117,7 +106,11 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
 
   React.useEffect(() => { if (snapshot) seen.current = snapshot.registry.revision; }, [snapshot]);
 
-  const hold = React.useCallback((next: Plan | null) => { planRef.current = next; setPlan(next); }, []);
+  const hold = React.useCallback((next: Plan | null, observation = planObservation(snapshotRef.current)) => {
+    const held = next ? { plan: next, observation } : null;
+    planRef.current = held;
+    setHeldPlan(held);
+  }, []);
   const show = React.useCallback((next: Review | null) => { reviewRef.current = next; setReview(next); }, []);
   const running = React.useCallback((next: ApplyProgress | null) => { progressRef.current = next; setProgress(next); }, []);
 
@@ -139,6 +132,13 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
     finally { working.current = false; setBusy(false); }
   }, [report]);
 
+  const refreshPlan = React.useCallback(async (): Promise<Plan> => {
+    const observation = planObservation(snapshotRef.current);
+    const fresh = await send.current<Plan>('plan');
+    hold(fresh, observation);
+    return fresh;
+  }, [hold]);
+
   /** Where the window asks for a whole plan for its own sake (after a mutation, an apply or a failure; `replan`). A plan already being made makes one more after it, never two at once, and every asker
    * waits for the last. `quiet` asks for no word on a failure. */
   const make = React.useCallback((quiet: boolean): Promise<void> => {
@@ -156,21 +156,22 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
       try {
         do {
           again.current = false;
-          hold(await send.current<Plan>('plan'));
+          await refreshPlan();
         } while (again.current);
       } catch (e) { if (loud.current) report(e); }
       finally { planning.current = null; release(); }
     })();
     return guard;
-  }, [hold, report]);
+  }, [refreshPlan, report]);
 
   const replan = React.useCallback((): Promise<void> => make(false), [make]);
 
   const adopt = React.useCallback((next: Snapshot, options?: { replan?: boolean }): void => {
     const before = seen.current;
     seen.current = next.registry.revision;
+    snapshotRef.current = next;
     take.current(next);
-    if (options?.replan === false || before === null || before === next.registry.revision || planRef.current?.revision === next.registry.revision) return;
+    if (options?.replan === false || before === null || before === next.registry.revision || displayedPlan(next, planRef.current)) return;
     void make(false);
   }, [make]);
 
@@ -238,17 +239,15 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
     if (progressRef.current) return;
     if (options.plan) {
       setError(null);
-      show({ plan: options.plan, target_id: null, ...(options.pluginId ? { plugin_id: options.pluginId } : {}) });
+      show({ plan: options.plan, target_id: null, ...(options.pluginId ? { plugin_id: options.pluginId, reinstall: options.pluginId } : {}) });
       return;
     }
     const target = options.targetId ? snapshotRef.current?.registry.targets.find(t => t.id === options.targetId) : undefined;
     if (options.targetId && !target) return;
-    const fresh = await attempt(() => send.current<Plan>('plan', target ? { target_id: target.id } : {}));
+    const fresh = await attempt(() => target ? send.current<Plan>('plan', { target_id: target.id }) : refreshPlan());
     if (!fresh) return;
-    // Only a whole plan is the plan of the note and the table; the plan of one harness is for its sheet alone.
-    if (!target) hold(fresh);
     show({ plan: fresh, target_id: target?.id ?? null });
-  }, [attempt, hold, show]);
+  }, [attempt, refreshPlan, show]);
 
   const selectTarget = React.useCallback(async (pluginId: string, targetId: string): Promise<void> => {
     const snapshot = snapshotRef.current;
@@ -273,16 +272,20 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
     setError(null);
   }, [show]);
 
-  /** After an apply that failed: the registry and the plan are read again, quietly (the failure stays what the sheet says). Part of the plan may have been applied before the harness refused,
-   * and a plan refused because the registry moved is no longer the plan: either way the table must say what is installed. A sheet that showed the whole plan held (`replaced`: its id) shows
-   * the new one, so the next Apply sends a plan the service can take; the sheet of one harness or of a reinstall cannot be made again from what the window holds, and stays as it was. */
-  const settle = React.useCallback(async (replaced: string | null, scope?: PluginTarget): Promise<void> => {
-    const open = reviewRef.current;
-    if (scope) {
-      hold(null);
-      // A native apply can fail after changing files. Refresh this target's inventory before adopting the snapshot.
+  /** Refresh the inventory and the refused plan. Another apply requires a newly reviewed plan. */
+  const settle = React.useCallback(async (refused: Plan, scope: ReviewScope): Promise<void> => {
+    const open = reviewRef.current?.plan.id === refused.id ? reviewRef.current : null;
+    const { target_id, plugin_id, reinstall } = scope;
+    const scoped = !!(target_id || reinstall);
+    hold(null);
+    if (scoped) {
       try {
-        const plan = await pluginPlan(scope.plugin_id, scope.target_id);
+        const plan = target_id && plugin_id && !reinstall
+          ? await pluginPlan(plugin_id, target_id)
+          : await send.current<Plan>('plan', {
+              ...(target_id ? { target_id } : {}),
+              ...(reinstall ? { reinstall, plugin_id } : {}),
+            });
         if (open) show({ ...scope, plan });
       } catch {
         if (open) show(null);
@@ -290,30 +293,28 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
     }
     try { adopt(await send.current<Snapshot>('snapshot'), { replan: false }); }
     catch { /* the next focus or tick of the window reads it again */ }
-    if (scope) return;
+    if (scoped) return;
     await make(true);
-    const fresh = planRef.current;
-    if (replaced && fresh && fresh.id !== replaced && open && open.target_id === null && open.plan.id === replaced) show({ plan: fresh, target_id: null });
+    const fresh = planRef.current?.plan;
+    if (open) show(fresh && fresh.id !== refused.id ? { ...scope, plan: fresh } : null);
   }, [adopt, hold, make, show, pluginPlan]);
 
-  const applyPlan = React.useCallback(async (planned: Plan, choice: Choice, scope?: PluginTarget): Promise<void> => {
+  const applyPlan = React.useCallback(async (planned: Plan, choice: Choice, scope: ReviewScope = { target_id: null }): Promise<void> => {
     const sent = applyRequest(planned, choice);
     if (!sent) return;
-    // Whether the sheet shows the plan the window holds: only then can it be replaced by the new one after a refusal.
-    const whole = planRef.current?.id === planned.id ? planned.id : null;
     await attempt(async () => {
       running(sent.progress);
       try {
         let answer: Snapshot;
         // The request that failed is reported by `attempt` once the window has read the registry again; nothing is applied from the sheet before that.
         try { answer = await send.current<Snapshot>('apply', sent.payload); }
-        catch (e) { await settle(whole, scope); throw e; }
+        catch (e) { await settle(planned, scope); throw e; }
         // The plan is made again from what is installed now; the note says "Applying…" until it is.
         adopt(answer, { replan: false });
         hold(null);
         show(null);
-        if (!scope) await make(false);
-        say.current(appliedMessage(planned, answer));
+        if (answer.sync.plan === null || (answer.sync.plan === undefined && !(scope.target_id && scope.plugin_id))) await make(false);
+        say.current(appliedMessage(planned, answer), answer.status === 'failed' ? { kind: 'error' } : undefined);
       } finally { running(null); }
     });
   }, [attempt, running, settle, adopt, hold, show, make]);
@@ -321,11 +322,13 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
   const apply = React.useCallback(async (options: ApplyOptions = {}): Promise<void> => {
     const open = reviewRef.current;
     if (!open) return;
-    const scope = open.plugin_id && open.target_id ? { plugin_id: open.plugin_id, target_id: open.target_id } : undefined;
-    await applyPlan(open.plan, options.choice ?? 'confirm', scope);
+    const { plan, ...scope } = open;
+    await applyPlan(plan, options.choice ?? 'confirm', scope);
   }, [applyPlan]);
 
   const syncPlugin = React.useCallback(async (pluginId: string, targetId: string, shown: CellStatus): Promise<void> => {
+    const shownBuild = displayedPlan(snapshotRef.current, planRef.current)?.operations
+      .find(op => op.plugin_id === pluginId && op.target_id === targetId)?.artifact?.digest;
     const fresh = await attempt(async () => {
       const plan = await pluginPlan(pluginId, targetId);
       if (shown.kind === 'unscanned') adopt(await send.current<Snapshot>('snapshot'), { replan: false });
@@ -334,7 +337,8 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
     if (!fresh) return;
     const [operation] = fresh.operations;
     if (!fresh.blockers.length && fresh.operations.length === 1 && operation?.kind === shown.kind
-      && (operation.from_version || '') === (shown.from || '') && (operation.to_version || '') === (shown.to || '')) {
+      && (operation.from_version || '') === (shown.from || '') && (operation.to_version || '') === (shown.to || '')
+      && (shownBuild === undefined || operation.artifact?.digest === shownBuild)) {
       await applyPlan(fresh, 'confirm', { plugin_id: pluginId, target_id: targetId });
     } else {
       show({ plan: fresh, target_id: targetId, plugin_id: pluginId });
@@ -344,17 +348,14 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
   const applyAll = React.useCallback(async (): Promise<void> => {
     if (working.current) return;
     // What the note showed: the plan of the snapshot's revision, if any.
-    const shown = snapshotRef.current ? currentPlan(snapshotRef.current, planRef.current) : null;
-    const fresh = await attempt(async () => {
-      const made = await send.current<Plan>('plan');
-      hold(made);
-      return made;
-    });
+    const shown = displayedPlan(snapshotRef.current, planRef.current);
+    const fresh = await attempt(refreshPlan);
     if (!fresh) return;
     if (mustReview(shown, fresh)) show({ plan: fresh, target_id: null });
     else await applyPlan(fresh, 'confirm');
-  }, [attempt, hold, show, applyPlan]);
+  }, [attempt, refreshPlan, show, applyPlan]);
 
+  const plan = displayedPlan(snapshot, heldPlan);
   const api = React.useMemo<SyncApi>(() => ({
     plan, planFor: plan?.revision ?? null, review, checking, busy, applying: progress?.plan_id ?? null, progress, errors, error,
     check, replan, openReview, selectTarget, syncPlugin, resolvingSources, resolveAdded, resolveOne, closeReview, apply, applyAll, adopt,

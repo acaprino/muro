@@ -30,6 +30,7 @@ use tauri_plugin_dialog::DialogExt;
 /// How often the continuous watcher checks local `.mp` files, harness folders and settings,
 /// and how long the tray's state line may go unread when nothing it depends on has changed.
 const POLL: Duration = Duration::from_secs(4);
+const WATCH_RETRY: Duration = Duration::from_secs(30);
 const TRAY_REFRESH: Duration = Duration::from_secs(30);
 /// How long Quit waits for a sync in progress before it ends Muro anyway.
 const QUIT_WAIT: Duration = Duration::from_secs(60);
@@ -208,9 +209,10 @@ struct Background {
 
 impl Background {
     /// One `sync_now`. The runtime records its outcome, failures included, for the Activity page.
-    fn sync(&self, apply: bool) {
-        let _ = self.backend.request("sync_now", json!({"apply":apply}));
+    fn sync(&self, payload: Value) -> anyhow::Result<Value> {
+        let result = self.backend.request("sync_now", payload);
         self.refresh();
+        result
     }
 
     /// Sets the state line and the pause item from the registry's status as it is now. Once Muro
@@ -293,7 +295,9 @@ impl Background {
         let mut refreshed = Instant::now();
         let mut revision = Value::Null;
         let mut was_policy = (false, true, true, false);
-        let mut last_watch = watch::fingerprint(&self.backend.data);
+        let mut last_watch: Option<watch::Fingerprint> = None;
+        let mut last_deferred = Vec::new();
+        let mut retry_at = None;
         loop {
             if let Ok(status) = self.backend.client.request("status", json!({})) {
                 self.backend.remember(&status["settings"]);
@@ -308,7 +312,6 @@ impl Background {
                         || (auto_install && !was_policy.1)
                         || (auto_restore && !was_policy.2)
                         || (auto_remove && !was_policy.3));
-                was_policy = policy;
                 let interval = Duration::from_secs(
                     settings["interval_minutes"]
                         .as_u64()
@@ -317,26 +320,48 @@ impl Background {
                         .saturating_mul(60),
                 );
                 let current_watch = watch::fingerprint(&self.backend.data);
-                let local_changed = current_watch.zip(last_watch)
-                    .is_some_and(|(current, before)| current.needs_check(before, auto_sync));
-                if synced.is_none_or(|time| time.elapsed() >= interval)
-                    || local_changed
-                    || turned_on
+                let observations = current_watch.as_ref().zip(last_watch.as_ref());
+                let dirty_projects = observations
+                    .map(|(current, before)| current.changed_projects(before))
+                    .unwrap_or_default();
+                let harness_changed = auto_sync
+                    && observations.is_some_and(|(current, before)| current.harnesses != before.harnesses);
+                let deferred = muro_registry::deferred_retry_token(&self.backend.data);
+                let deferred_ready = auto_sync && !deferred.is_empty() && deferred != last_deferred;
+                let full = turned_on || synced.is_none_or(|time| time.elapsed() >= interval);
+                if (full || !dirty_projects.is_empty() || harness_changed || deferred_ready)
+                    && retry_at.is_none_or(|when| Instant::now() >= when)
                 {
-                    synced = Some(Instant::now());
-                    self.sync(auto_sync);
-                    refreshed = Instant::now();
-                    // A project may have been saved after this run read it; keep the pre-sync
-                    // project fingerprint so the next poll can see that save.
-                    last_watch = current_watch.or(last_watch).map(|mut before| {
-                        if let Some(after) = watch::fingerprint(&self.backend.data) {
-                            before.harnesses = after.harnesses;
+                    let mut payload = json!({"apply":auto_sync,"automatic":true});
+                    if !full {
+                        payload["plugin_ids"] = json!(dirty_projects);
+                    }
+                    match self.sync(payload) {
+                        Ok(result) => {
+                            if full {
+                                synced = Some(Instant::now());
+                            }
+                            was_policy = policy;
+                            last_deferred = deferred;
+                            retry_at = None;
+                            // A save during the check belongs to the next poll.
+                            if let Some(mut before_check) = current_watch {
+                                if before_check.acknowledge(last_watch.as_ref(), &result["errors"]) {
+                                    retry_at = Some(Instant::now() + WATCH_RETRY);
+                                }
+                                if let Some(after) = watch::fingerprint(&self.backend.data) {
+                                    before_check.harnesses = after.harnesses;
+                                }
+                                last_watch = Some(before_check);
+                            }
                         }
-                        before
-                    });
+                        Err(_) => retry_at = Some(Instant::now() + WATCH_RETRY),
+                    }
+                    refreshed = Instant::now();
                 } else {
-                    if current_watch.is_some() {
-                        last_watch = current_watch;
+                    if !turned_on {
+                        // Keep an enabling change pending until it gets its full check.
+                        was_policy = policy;
                     }
                     if status["revision"] != revision || refreshed.elapsed() >= TRAY_REFRESH {
                         self.show(&status);
@@ -440,7 +465,7 @@ fn setup(
             // A sync lasts as long as it lasts: never on the thread of the menu.
             "sync" => {
                 let work = for_menu.clone();
-                std::thread::spawn(move || work.sync(true));
+                std::thread::spawn(move || { let _ = work.sync(json!({"apply":true})); });
             }
             "pause" => {
                 let work = for_menu.clone();

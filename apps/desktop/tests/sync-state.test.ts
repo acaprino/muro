@@ -82,6 +82,11 @@ test('what an apply says: the changes applied, the removals left out and the blo
   assert.equal(appliedMessage(plan([op('install')], ['x']), { left_out: ['x'] }), '1 change applied. 1 left out.');
   assert.equal(appliedMessage(plan([op('install'), op('update'), op('remove')], ['x']), { skipped_removals: 1, left_out: ['x'] }), '2 changes applied. 1 removal left out. 1 left out.');
   assert.equal(appliedMessage(plan([op('install'), op('update')]), { applied: 1, left_out: ['Antigravity plugin in use'] }), '1 change applied. 1 left out.');
+  assert.equal(appliedMessage(plan([op('install'), op('update')]), {
+    applied: 1,
+    left_out: ['Antigravity plugin in use'],
+    failures: ['Antigravity plugin in use'],
+  }), '1 change applied. 1 left out. Antigravity plugin in use');
 });
 
 // ---------- the note ----------

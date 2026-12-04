@@ -26,11 +26,17 @@ export function applyRequest(plan: Plan, choice: Choice): ApplyRequest | null {
   return { payload: applyPayload(plan, choice), progress: { plan_id: plan.id, total: executed.length, names: [...new Set(executed.map(o => o.name))].join(', ') } };
 }
 
-/** What the notice says after an apply: the changes it applied, the removals it left out (`skipped_removals` of the answer) and the blockers it left out (`left_out`). */
-export function appliedMessage(plan: Plan, answer: Pick<Snapshot, 'applied' | 'skipped_removals' | 'left_out'>): string {
+/** Count verified changes, and surface the first new failure. Activity lists them all. */
+export function appliedMessage(plan: Plan, answer: Pick<Snapshot, 'applied' | 'skipped_removals' | 'left_out' | 'failures'>): string {
   const skipped = answer.skipped_removals ?? 0, left = answer.left_out?.length ?? 0;
   const applied = answer.applied ?? plan.operations.length - skipped;
-  return `${appliedNotice(applied, skipped)}${left ? ` ${left} left out.` : ''}`;
+  const [failure, ...otherFailures] = answer.failures ?? [];
+  return [
+    appliedNotice(applied, skipped),
+    left ? `${left} left out.` : '',
+    failure,
+    otherFailures.length ? 'See Activity for the other failures.' : '',
+  ].filter(Boolean).join(' ');
 }
 
 /** Why the service planned an operation, in the words of the review sheet. Its three generic reasons are its own terms (desired distribution, artifact,

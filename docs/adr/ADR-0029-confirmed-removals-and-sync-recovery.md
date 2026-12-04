@@ -420,3 +420,22 @@ verified operation count and the deferrals. Other install errors and verificatio
 failures still stop the batch. A local project save triggers a check with
 automatic installation paused too. The watcher retains the pre-check project
 fingerprint so a save during the check is visible on the next poll.
+
+## Follow-up (2026-12-04)
+
+The removal rule is saved in one registry write. Marketplace cleanup that
+uninstalls plugins follows the same target blockers and confirmation rules as
+an ordinary uninstall. A refused member removal is reported before the
+marketplace can be marked removed.
+
+Project verification compares the unpacked release with the archive. A native
+marketplace copy is verified in staging before it is put in service. Installed
+content is checked before a new verified receipt replaces the old one.
+For a Claude Code replacement that must uninstall first, the journal retains the
+previous verified receipt and records recovery separately from a new install.
+
+Each apply records verified changes and errors per target. The window and tray
+read the registry's latest sync observation. A saved local archive stays queued
+after a busy or failed check and is resolved without fetching unrelated sources.
+Antigravity deferrals expire after one minute so an unrelated session cannot
+block an update indefinitely. Sync retains at most 128 recent plan files.

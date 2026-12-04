@@ -156,6 +156,11 @@ impl std::fmt::Display for InUse {
 impl std::error::Error for InUse {}
 /// Why a plan holds `plugin` back: the sessions that had it in use at the last try are still running.
 pub fn held(plugin: &str, sessions: &[Session]) -> String {
+    if sessions.is_empty() {
+        return format!(
+            "Windows could not replace {plugin} because its folder was in use. Muro will check again shortly."
+        );
+    }
     format!(
         "Windows did not let agy replace {plugin} at the last try: its folder was in use, and {}. Close Antigravity, then apply again.",
         sessions_phrase(sessions, true)
@@ -787,6 +792,36 @@ fn market_document(h: &str, plugin_id: &str, name: &str, version: &str, digest: 
     };
     json!({"name":format!("muro-{plugin_id}"),"owner":{"name":"Muro"},"interface":{"displayName":"Muro registry"},"plugins":[entry]})
 }
+
+fn prepare_native_release(artifact: &Path, release: &Path, digest: &str) -> Result<()> {
+    if tree_hash(release).ok().as_deref() == Some(digest) {
+        return Ok(());
+    }
+    let parent = release.parent().context("Native release directory")?;
+    fs::create_dir_all(parent)?;
+    ensure!(!parent.is_symlink(), "Linked native release directory is not supported");
+    let staging = tempfile::tempdir_in(parent)?;
+    let prepared = staging.path().join("prepared");
+    copy_tree(artifact, &prepared)?;
+    ensure!(tree_hash(&prepared)? == digest, "Native marketplace copy is corrupt");
+    // Keep an invalid old directory aside until the verified replacement is in place.
+    let previous = staging.path().join("previous");
+    let had_previous = match fs::symlink_metadata(release) {
+        Ok(_) => {
+            fs::rename(release, &previous)?;
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if let Err(error) = fs::rename(&prepared, release) {
+        if had_previous {
+            let _ = fs::rename(&previous, release);
+        }
+        return Err(error).context("Cannot publish verified native marketplace copy");
+    }
+    Ok(())
+}
 /// Installs `artifact` on `target` as the plugin `name` at `version`, the identity the plan
 /// resolved for it (`distribution_identity`).
 pub fn install(
@@ -917,7 +952,17 @@ pub fn install(
         if previous.is_some() {
             args.push("--force".into());
         }
-        run(target, &args)?;
+        command(
+            str_field(target, "executable")?,
+            &args,
+            &[
+                ("HERMES_HOME", str_field(target, "root")?),
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "core.autocrlf"),
+                ("GIT_CONFIG_VALUE_0", "false"),
+            ],
+            None,
+        )?;
     } else if h == "antigravity" {
         // agy copies the folder itself and replaces a plugin of the same name without a word (agy 1.5.19): the
         // plan never asks it to over a copy that is not Muro's.
@@ -944,13 +989,7 @@ pub fn install(
         let digest = tree_hash(artifact)?;
         let market = data.join("native-markets").join(h).join(plugin_id);
         let release = market.join("releases").join(&digest);
-        if !release.exists() {
-            copy_tree(artifact, &release)?;
-        }
-        ensure!(
-            tree_hash(&release)? == digest,
-            "Native marketplace copy is corrupt"
-        );
+        prepare_native_release(artifact, &release, &digest)?;
         let file = marketplace(h).with_context(|| format!("{h} has no marketplace"))?;
         write(
             &market.join(file),
@@ -1056,8 +1095,23 @@ pub fn remove_marketplace(target: &Value, name: &str, plugins: &[&str]) -> Resul
             "Invalid native selector"
         );
     }
+    let root = Path::new(str_field(target, "root")?);
     for id in plugins {
-        let _ = run(target, &["plugin".into(), "remove".into(), (*id).into()]);
+        let (plugin, market) = id.split_once('@').context("Invalid marketplace plugin id")?;
+        ensure!(market == name && plain_component(plugin) && plain_component(market),
+            "Invalid marketplace plugin selector: {id}");
+    }
+    for id in plugins {
+        let (plugin, market) = id.split_once('@').context("Invalid marketplace plugin id")?;
+        let cached = root.join("plugins").join("cache").join(market).join(plugin);
+        if codex_config(root)?["plugins"].get(*id).is_none() && !cached.try_exists()? {
+            continue;
+        }
+        run(target, &["plugin".into(), "remove".into(), (*id).into()])
+            .with_context(|| format!("Cannot remove {id} from the broken marketplace"))?;
+        ensure!(codex_config(root)?["plugins"].get(*id).is_none()
+            && !cached.try_exists()?,
+            "Codex still has the configuration or cached files of {id}");
     }
     run(
         target,
@@ -1068,6 +1122,8 @@ pub fn remove_marketplace(target: &Value, name: &str, plugins: &[&str]) -> Resul
             name.into(),
         ],
     )?;
+    ensure!(codex_config(root)?["marketplaces"].get(name).is_none(),
+        "Codex still has the marketplace {name} configured");
     Ok(())
 }
 pub fn activate(target: &Value, native_id: &str) -> Result<()> {
@@ -1127,6 +1183,23 @@ pub fn remove(target: &Value, native_id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interrupted_native_release_is_replaced_with_the_verified_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let artifact = tmp.path().join("artifact");
+        let release = tmp.path().join("releases").join("digest");
+        fs::create_dir(&artifact).unwrap();
+        fs::create_dir_all(&release).unwrap();
+        fs::write(artifact.join("plugin.json"), b"verified").unwrap();
+        fs::write(release.join("partial"), b"interrupted").unwrap();
+        let digest = tree_hash(&artifact).unwrap();
+        prepare_native_release(&artifact, &release, &digest).unwrap();
+        assert_eq!(tree_hash(&release).unwrap(), digest);
+        assert!(!release.join("partial").exists());
+        prepare_native_release(&artifact, &release, &digest).unwrap();
+        assert_eq!(tree_hash(&release).unwrap(), digest);
+    }
 
     #[test]
     fn hermes_server_package_uses_its_own_portable_manifest() {

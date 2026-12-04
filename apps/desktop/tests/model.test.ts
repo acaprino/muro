@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { autoSyncPolicy, configuredAiAgents, harnessWarnings, listedPlugin, listing, inList, pluginState, filterPlugins, cellState, harnessState, syncSummary, syncHeadline, sameOperations, unlisted, exclusiveMode, stamp, versionOf, removals, removalLabel, applyPayload, appliedNotice, mustReview, harnessNames, harnessInitials, notBuilt } from '../src/model.ts';
+import { autoSyncPolicy, configuredAiAgents, displayedPlan, harnessWarnings, listedPlugin, listing, inList, pluginState, filterPlugins, cellState, harnessState, syncSummary, syncHeadline, sameOperations, unlisted, exclusiveMode, stamp, versionOf, removals, removalLabel, applyPayload, appliedNotice, mustReview, harnessNames, harnessInitials, notBuilt } from '../src/model.ts';
 import type { Snapshot, Plugin, Plan, Operation, Target, InstalledPlugin } from '../src/types.ts';
 
 // The rules of the window's model (src/model.ts): what a snapshot and a plan say of each plugin, harness and sync. Plan R0, Task 6 took out of this file what tested the
@@ -35,6 +35,25 @@ test('staleness on an unused harness does not invalidate the assigned target',()
 
 const op=(kind:string,from:string,to:string,plugin_id='pkg',target_id='target'):Operation=>({target_id,plugin_id,name:'Package',kind,from_version:from,to_version:to,reason:''});
 const plan=(operations:Operation[],revision=4,blockers:string[]=[]):Plan=>({id:'plan',revision,operations,blockers});
+
+test('a later observation removes stale plans and exposes same-version updates from the worker',()=>{
+ const s=snapshot(), t=s.registry.targets[0];
+ s.inventory[0].plugins[0].version='2';
+ const held={plan:plan([]),observation:'before'};
+ s.sync={...s.sync,observation:'before',plan:null};
+ assert.equal(displayedPlan(s,held),held.plan);
+ s.sync={...s.sync,observation:'scan',plan:null};
+ assert.equal(displayedPlan(s,held),null,'a new observation invalidates a local plan even when none was published');
+ const observed={...plan([op('update','2','2')]),id:'worker'};
+ s.sync={...s.sync,observation:'worker',plan:observed};
+ assert.equal(displayedPlan(s,held),observed);
+ assert.equal(cellState(plugin,t,s,displayedPlan(s,held)).kind,'update');
+ const refreshed={plan:observed,observation:'worker'};
+ s.sync={...s.sync,observation:'after',plan:null};
+ assert.equal(displayedPlan(s,refreshed),null);
+ s.sync={...s.sync,observation:'after',plan:{...observed,revision:s.registry.revision-1}};
+ assert.equal(displayedPlan(s,null),null);
+});
 const at=(y:number,mo:number,d:number,h:number,mi:number)=>String(Math.floor(new Date(y,mo,d,h,mi).getTime()/1000));
 
 test('cellState: a plan of the snapshot revision gives the operation kind and versions',()=>{

@@ -565,6 +565,13 @@ fn native_distribution(
     if let Some(digest) = project_digest {
         ensure!(!version.is_empty(), "The {harness} adapter declares no version");
         build["project_digest"] = json!(digest);
+        build["project_artifact_digest"] = json!(tree_hash(&dir)?);
+        if harness == "hermes" {
+            let companion = source.join("adapters").join(native::HERMES_MCP);
+            if companion.try_exists()? {
+                build["project_companion_digest"] = json!(tree_hash(&companion)?);
+            }
+        }
     }
     Ok(Some(build))
 }

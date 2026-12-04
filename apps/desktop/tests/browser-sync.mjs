@@ -158,6 +158,19 @@ await test('Apply all asks for a fresh plan, applies it at once when it is what 
   assert.equal(await solid(page).count(), 0, 'in sync, nothing leads');
 });
 
+await test('a background sync supersedes a window plan without changing the registry revision', 'changes', {}, async app => {
+  const { page } = app;
+  await ready(page);
+  await app.flags({ observePlans: true });
+  await check(app);
+  await titled(page, '1 change ready to apply');
+  await page.evaluate(async () => { await window.behind.sync(); window.shown(); });
+  await titled(page, 'Everything is in sync');
+  assert.equal(await cells(page, 'Package').nth(2).textContent(), '2');
+  assert.deepEqual(await barLabels(page), ['Check now']);
+  assert.equal(await count(app, 'plan'), 0, 'the window read the worker plan');
+});
+
 // ---------- the states of the note ----------
 await test('with blockers Apply all opens the review sheet, which says what is not ready; its Apply sends allow_blocked and the notice counts what was left out', 'changes', {}, async app => {
   const { page } = app;
@@ -431,6 +444,25 @@ await test('a plan made before the registry moved under the window is refused, m
   assert.deepEqual(after.map(c => c.action), ['apply', 'plan']);
   assert.equal(after[0].payload.plan_id, `plan-${first + 2}`, 'the plan made after the refusal');
   await notice(page, '1 change applied.').waitFor();
+});
+
+await test('a refused harness review refreshes the same harness and applies only that harness', 'two-harnesses', {}, async app => {
+  const { page } = app;
+  await ready(page);
+  await check(app);
+  await head(page, 'Codex isolated test').getByRole('button', { name: 'Codex isolated test', exact: true }).click();
+  await page.locator('[data-inspector-form]:not([hidden])').getByRole('button', { name: 'Sync 1 change', exact: true }).click();
+  const apply = sheetFoot(page).getByRole('button', { name: 'Apply 1 change', exact: true });
+  await page.evaluate(() => window.behind.bump());
+  await apply.click();
+  await sheet(page).getByRole('alert').filter({ hasText: 'Registry revision changed' }).waitFor();
+  assert.equal(await sheetTitle(page), 'Sync Codex isolated test');
+  assert.deepEqual((await callsOf(app, 'plan')).at(-1).payload, { target_id: 't1' });
+  await apply.click();
+  await sheet(page).waitFor({ state: 'detached' });
+  await titled(page, '1 change ready to apply');
+  const applied = await callsOf(app, 'apply');
+  assert.notEqual(applied[0].payload.plan_id, applied[1].payload.plan_id);
 });
 
 // ---------- the table ----------

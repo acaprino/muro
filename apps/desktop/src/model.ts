@@ -9,6 +9,14 @@ const installedOn=(p:Plugin,t:Target,s:Snapshot)=>s.inventory.find(i=>i.target_i
 const instructionsOf=(p:Plugin,s:Snapshot)=>s.custom_instructions?.find(i=>i.plugin_id===p.id);
 /** A plan counts only for the registry revision it was made for: another revision is as good as none. */
 export const currentPlan=(s:Snapshot,plan:Plan|null)=>plan&&plan.revision===s.registry.revision?plan:null;
+export interface HeldPlan { plan:Plan; observation:string|null }
+export const planObservation=(snapshot:Snapshot|null):string|null=>snapshot?.sync.observation??snapshot?.sync.plan?.id??null;
+/** A plan response is newer than the snapshot preceding its request, until the service publishes another observation. */
+export function displayedPlan(snapshot:Snapshot|null,held:HeldPlan|null):Plan|null {
+  if(!snapshot) return null;
+  const plan=held&&held.observation===planObservation(snapshot)?held.plan:snapshot.sync.plan??null;
+  return currentPlan(snapshot,plan);
+}
 /** What the service recorded for the last full plan, while it is of the snapshot's revision. A window that was just opened, or whose registry a background check or the tray moved, holds no plan of this revision: the record is then all it knows of the changes. */
 const recorded=(s:Snapshot)=>s.sync.revision===s.registry.revision&&s.sync.pending!==null?s.sync:null;
 export function pluginState(plugin:Plugin,snapshot:Snapshot):PluginStatus {
