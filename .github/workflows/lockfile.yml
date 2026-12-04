@@ -1,0 +1,37 @@
+name: Lockfile
+
+# Temporary workflow to regenerate the two release lockfiles on a runner.
+on:
+  push:
+    branches: [release-sync-lockfile]
+    paths: [".github/workflows/lockfile.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - name: Resolve the published npm packages
+        run: |
+          node -e "
+          const fs = require('fs');
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          for (const name of ['sigrid', 'imago']) delete lock.packages['node_modules/@acaprino/' + name];
+          fs.writeFileSync('package-lock.json', JSON.stringify(lock, null, 2) + '\n');
+          "
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Resolve the pinned Imago shell
+        run: cargo update -p imago-shell
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-lockfiles
+          path: |
+            package-lock.json
+            Cargo.lock
+          if-no-files-found: error
