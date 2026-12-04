@@ -111,9 +111,21 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/resources | Out-Null
           cargo test --locked -p muro-desktop
-      # Headless Edge through Playwright's msedge channel; the runner image ships Edge: there is no browser to cache.
+
+  # The pages in a headless Edge (Playwright's msedge channel; the runner image ships Edge: there is no browser to
+  # cache), on Vite's dev server: they need the npm packages only, so they run beside the Rust of `desktop` instead of
+  # after it, the tests in one job and the photographs in another.
+  browser:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
       - name: Browser tests
-        if: always()
         # The screenshots in Git go first, so the artifact below holds only the pixels this run drew.
         run: |
           Remove-Item apps/desktop/tests/artifacts/*.png -ErrorAction SilentlyContinue
@@ -126,9 +138,19 @@ jobs:
           path: apps/desktop/tests/artifacts/*.png
           retention-days: 7
           if-no-files-found: warn
+
+  shots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
       # Every screen in both schemes, wide and narrow: they are looked at, not compared.
       - name: Photographs of every screen
-        if: always()
         run: node apps/desktop/tests/shots.mjs
       - name: Keep the photographs
         if: ${{ !cancelled() }}
