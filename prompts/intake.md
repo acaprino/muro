@@ -202,7 +202,16 @@ entries are registered"), give that case in plain language, e.g.
 `check_conditions: {"panel_hidden": "The design has a tweak panel."}`. The host
 judges it per task and records the check `not-applicable`, with the reason, when the
 case does not hold. A check written as "not applicable when..." in `## Checks`
-needs this entry, or the runtime cannot accept that status.
+needs this entry, or the runtime cannot accept that status. So does a check whose
+sentence only states its premise ("where the file already held…", "every entry
+marked partial that was shown…", "wherever a paid placement appears"). For every
+check, also in a capability with one intent, ask whether a task the capability
+serves can lack what the check examines; when it can, that premise is the
+condition, in the source's terms. Read it against every operation the intent's
+description names: a task that only changes a setting leaves a check on the
+main work with nothing to examine. A check that says what holds without it ("or
+the report says which size could not be rendered") answers every task and takes
+none.
 
 `intents` must be a nonempty JSON array of records with exactly `id`, `description`
 and `excludes`. Keep each `description` to 1–2 concise sentences that explain
