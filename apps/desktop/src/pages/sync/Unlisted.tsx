@@ -12,8 +12,7 @@ import { useSync } from './useSync.tsx';
 
 /** "Installed, not in your list" (a section of the Sync page, under the table): what a harness Muro reads completely holds that the list does not, the one rule for all of it (*Leave alone*
  * or *Uninstall, asking first*), what the rule does to each line before anything is applied, and *Add to my list*. A plugin removed from the list shows here too (it is installed and not listed),
- * and can be added again. The rule is a Target field (`exclusive`), saved harness by harness, so the section is also where it is read as one (`exclusiveMode`). Nothing here uninstalls: a removal
- * is a plan's, and waits for the confirmation of the review sheet (ADR-0029). */
+ * and can be added again. Saving the all-harness rule commits each target's `exclusive` flag and the automatic removal setting together. */
 
 /** What an installed plugin that tells no folder can say instead of a button: the list needs a folder to point at (`listedPlugin`), and the Add plugin dialog takes the source from the person. */
 export const NO_FOLDER = 'It reports no folder, so the list has nothing to point at: add it with Add plugin, giving its source.';
@@ -74,43 +73,26 @@ export function Unlisted() {
   const immediate = snapshot.registry.settings.auto_sync && policy.removeUnlisted;
   const selectedRule = mode === 'mixed' ? '' : mode === 'keep' ? 'keep' : immediate ? 'immediate' : 'remove';
 
-  /** The one rule for plugins outside the list, for every harness (`keep`, `remove` asking first, or `immediate` realtime delete):
-   * saves each target's `exclusive` flag, then updates `auto_remove_unlisted` (and turns `auto_sync` on for `immediate`) so Settings and Sync stay in sync. */
   async function setRule(choice: 'keep' | 'remove' | 'immediate'): Promise<void> {
     const held = latest.current;
     if (working.current || !held) return;
     const wantedExclusive = choice !== 'keep';
     const wantedImmediate = choice === 'immediate';
-    const targets = held.registry.targets.filter(t => t.exclusive !== wantedExclusive);
+    const changesTarget = held.registry.targets.some(t => t.exclusive !== wantedExclusive);
     const currentSettings = held.registry.settings;
     const needsSettings = (wantedImmediate && (!currentSettings.auto_sync || !autoSyncPolicy(currentSettings).removeUnlisted))
       || (!wantedImmediate && autoSyncPolicy(currentSettings).removeUnlisted);
-    if (!targets.length && !needsSettings) return;
+    if (!changesTarget && !needsSettings) return;
     working.current = true;
     setFailure(null);
-    let revision = held.registry.revision, last: Snapshot | undefined, saved = 0;
     try {
-      for (const t of targets) {
-        try { last = await registryWrite(request, revision, 'save_target', { target: { ...t, exclusive: wantedExclusive } }); revision = last.registry.revision; saved++; }
-        catch (e) { throw new Error(`${saved ? `${plural(saved, 'harness', 'harnesses')} saved. ` : ''}${t.name} was not saved: ${message(e)}`); }
-      }
-      if (needsSettings) {
-        const baseSettings = (last ?? held).registry.settings;
-        const nextSettings = {
-          ...baseSettings,
-          auto_remove_unlisted: wantedImmediate,
-          ...(wantedImmediate ? { auto_sync: true } : {}),
-        };
-        last = await registryWrite(request, revision, 'settings', { settings: nextSettings });
-      }
-      if (last) adopt(last);
+      adopt(await registryWrite(request, held.registry.revision, 'set_removal_policy', { mode: choice }));
       notify(choice === 'immediate'
         ? 'Saved. Continuous scan will remove unlisted plugins immediately.'
         : choice === 'remove'
           ? 'Saved. Muro will ask before it uninstalls plugins outside your list.'
           : 'Saved. Plugins outside your list are left alone.');
     } catch (e) {
-      if (last) adopt(last);
       setFailure(message(e));
     } finally { working.current = false; }
   }

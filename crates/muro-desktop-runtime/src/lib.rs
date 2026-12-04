@@ -118,12 +118,21 @@ fn sync_now(data: &Path, payload: &Value) -> Result<Value> {
         Value::Null => true,
         v => v.as_bool().context("apply must be a boolean")?,
     };
-    let outcome = check_and_apply(data, apply);
+    let automatic = match &payload["automatic"] {
+        Value::Null => false,
+        v => v.as_bool().context("automatic must be a boolean")?,
+    };
+    let mut check = json!({});
+    if let Some(plugin_ids) = payload.get("plugin_ids") {
+        check["plugin_ids"] = plugin_ids.clone();
+    }
+    let outcome = check_and_apply(data, apply, automatic, check);
+    let apply = outcome.as_ref().map_or(apply, |(_, _, actual)| *actual);
     // `partial`: the run applied changes and left out what was not ready or not checked; the message
     // says both. A run that applied nothing and has problems is `failed`, as before.
     let (status, message) = match &outcome {
         Err(e) => ("failed", format!("{e:#}")),
-        Ok((result, unchecked)) => {
+        Ok((result, unchecked, _)) => {
             let blockers: Vec<&str> = result["blockers"]
                 .as_array()
                 .into_iter()
@@ -148,7 +157,7 @@ fn sync_now(data: &Path, payload: &Value) -> Result<Value> {
     };
     let action = if apply { "Automatic sync" } else { "Background check" };
     let recorded = record(data, action, status, &message);
-    let (result, _) = outcome?;
+    let (result, _, _) = outcome?;
     recorded?;
     Ok(result)
 }
@@ -186,15 +195,21 @@ fn summary(apply: bool, result: &Value) -> String {
 }
 
 /// The result of one sync, and the names of the plugins whose source could not be resolved.
-fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
+fn check_and_apply(data: &Path, apply: bool, automatic: bool, check: Value) -> Result<(Value, Vec<String>, bool)> {
     use muro_registry::service::{AutoCategory, auto_category};
 
-    let checked = request(data, "check", json!({}))?;
+    muro_registry::service::request(data, "recover_sync", json!({}))?;
+    let checked = request(data, "check", check)?;
+    let unresolved = checked["snapshot"]["sync"]["unresolved_sources"].as_array().into_iter()
+        .flatten().filter_map(Value::as_str);
     let unchecked = checked["errors"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|error| error["plugin_id"].as_str())
+        .chain(unresolved)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .map(|id| {
             checked["snapshot"]["registry"]["plugins"]
                 .as_array()
@@ -207,6 +222,8 @@ fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
         })
         .collect();
     let settings = &checked["snapshot"]["registry"]["settings"];
+    // The automatic worker may have read its previous settings before a pause took effect.
+    let apply = apply && (!automatic || settings["auto_sync"] == true);
     let auto_install_update = settings["auto_install_update"].as_bool().unwrap_or(true);
     let auto_restore = settings["auto_restore"].as_bool().unwrap_or(true);
     let auto_remove_unlisted = settings["auto_remove_unlisted"].as_bool().unwrap_or(false);
@@ -228,7 +245,7 @@ fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
             AutoCategory::Remove => auto_remove_unlisted,
         })
         .count();
-    let (applied, blockers) = if apply && eligible > 0 {
+    let (applied, pending, blockers, remaining_removals) = if apply && eligible > 0 {
         let mut payload = json!({
             "plan_id": plan["id"],
             "allow_blocked": true,
@@ -241,19 +258,23 @@ fn check_and_apply(data: &Path, apply: bool) -> Result<(Value, Vec<String>)> {
         }
         let result = muro_registry::service::request(data, "apply", payload)?;
         let applied = result["applied"].as_u64().context("Applied operation count missing")? as usize;
-        (applied, result["left_out"].clone())
+        let pending = result["sync"]["pending"].as_u64().map_or(operations.saturating_sub(applied), |n| n as usize);
+        let remaining_removals = result["sync"]["plan"]["operations"].as_array()
+            .map_or(removals, |ops| ops.iter().filter(|op| matches!(auto_category(op), AutoCategory::Remove)).count());
+        (applied, pending, result["left_out"].clone(), remaining_removals)
     } else {
-        (0, plan["blockers"].clone())
+        (0, operations, plan["blockers"].clone(), removals)
     };
     let waiting_removals = if apply && auto_remove_unlisted {
         0
     } else {
-        removals
+        remaining_removals
     };
     Ok((
-        json!({"applied":applied,"pending":operations - applied,
+        json!({"applied":applied,"pending":pending,
                "blockers":blockers,"errors":checked["errors"],"removals":waiting_removals}),
         unchecked,
+        apply,
     ))
 }
 

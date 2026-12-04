@@ -1,17 +1,38 @@
-//! The plugins a harness did not let Muro replace because one of its running sessions had their folder in
-//! use (`native::InUse`), and the sessions Muro waits for. While one of them runs, a plan holds the
-//! plugin's operation back as a blocker instead of trying it again: an automatic sync then applies the
-//! rest and says why that one waits (the owner, 2026-12-02: "deve essere muro a farmele sapere queste
-//! cose"). The record lives in `holds.json` of the data folder, by target and plugin.
+//! Retry delays for Antigravity replacements refused because the folder was in use. Process
+//! names help explain the refusal, but do not prove which process holds the folder.
 use crate::{native, storage::*};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const FILE: &str = "holds.json";
+const RETRY_DELAY_SECONDS: u64 = 60;
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+fn retry_at(hold: &Value) -> u64 {
+    hold["retry_at"].as_u64().unwrap_or_default()
+}
+
+fn waiting_until(hold: &Value, time: u64) -> bool {
+    let remaining = retry_at(hold).saturating_sub(time);
+    (1..=RETRY_DELAY_SECONDS).contains(&remaining)
+}
+
+/// A change in the expired holds signals that the watcher can retry without resolving remote sources.
+pub fn deferred_retry_token(root: &Path) -> Vec<(String, u64)> {
+    let time = now();
+    read(root).unwrap_or_default().as_object().into_iter().flatten()
+        .filter(|(_, hold)| !waiting_until(hold, time))
+        .map(|(key, hold)| (key.clone(), retry_at(hold)))
+        .collect()
+}
 
 fn key(target_id: &str, plugin_id: &str) -> String {
     format!("{target_id}/{plugin_id}")
@@ -22,12 +43,8 @@ pub fn read(root: &Path) -> Result<Value> {
     optional(&root.join(FILE))
 }
 
-/// Records that `op`'s plugin is in use on its target by the sessions `busy` names. With no session
-/// there is nothing to wait for, and nothing is recorded.
+/// Records a bounded delay, including when Windows did not identify a candidate session.
 pub fn record(root: &Path, op: &Value, busy: &native::InUse) -> Result<()> {
-    if busy.sessions.is_empty() || busy.image.is_empty() {
-        return Ok(());
-    }
     let (tid, pid) = (str_field(op, "target_id")?, str_field(op, "plugin_id")?);
     let mut holds = read(root)?;
     if !holds.is_object() {
@@ -39,7 +56,7 @@ pub fn record(root: &Path, op: &Value, busy: &native::InUse) -> Result<()> {
         .map(|s| json!({"pid":s.pid,"projects":s.projects}))
         .collect();
     holds[key(tid, pid)] = json!({"target_id":tid,"plugin_id":pid,"plugin":busy.plugin,
-        "image":busy.image,"sessions":sessions});
+        "image":busy.image,"sessions":sessions,"retry_at":now().saturating_add(RETRY_DELAY_SECONDS)});
     write(&root.join(FILE), &holds)
 }
 
@@ -59,9 +76,10 @@ pub fn release(root: &Path, op: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The plugins held on the target `target_id` now, each `(plugin_id, reason)`: those recorded with a
-/// session that is still running. Windows is asked only when the target has a hold.
+/// Holds expire even if a candidate session remains open. If all named candidates closed
+/// already, an explicit plan can retry immediately.
 pub fn live(holds: &Value, target_id: &str) -> Vec<(String, String)> {
+    let time = now();
     let mut running: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     let mut held = vec![];
     for hold in holds.as_object().into_iter().flat_map(|h| h.values()) {
@@ -70,16 +88,18 @@ pub fn live(holds: &Value, target_id: &str) -> Vec<(String, String)> {
         else {
             continue;
         };
-        if hold["target_id"] != target_id {
+        if hold["target_id"] != target_id || !waiting_until(hold, time) {
+            continue;
+        }
+        let recorded = hold["sessions"].as_array().map(Vec::as_slice).unwrap_or_default();
+        if recorded.is_empty() {
+            held.push((plugin_id.to_owned(), native::held(plugin, &[])));
             continue;
         }
         let alive = running
             .entry(image.to_owned())
             .or_insert_with(|| native::running(image));
-        let sessions: Vec<native::Session> = hold["sessions"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let sessions: Vec<native::Session> = recorded.iter()
             .filter_map(|s| {
                 let pid = u32::try_from(s["pid"].as_u64()?).ok()?;
                 let projects = s["projects"]
@@ -97,4 +117,17 @@ pub fn live(holds: &Value, target_id: &str) -> Vec<(String, String)> {
         }
     }
     held
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hold_expires_even_if_a_candidate_session_is_still_open() {
+        let hold = json!({"retry_at":100,"sessions":[{"pid":1,"projects":["another"]}]});
+        assert!(waiting_until(&hold, 99));
+        assert!(!waiting_until(&hold, 100));
+        assert!(!waiting_until(&hold, 30), "a backwards clock cannot extend the delay indefinitely");
+    }
 }

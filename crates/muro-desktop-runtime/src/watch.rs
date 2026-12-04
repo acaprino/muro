@@ -3,7 +3,7 @@
 //! dependencies or registry writer locks.
 use serde_json::Value;
 use std::{
-    collections::{BTreeSet, hash_map::DefaultHasher},
+    collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
@@ -23,36 +23,36 @@ fn harness_paths(registry: &Value) -> Vec<PathBuf> {
         .collect()
 }
 
-fn project_paths(registry: &Value) -> Vec<PathBuf> {
-    let mut paths = BTreeSet::new();
-    for project in registry["projects"].as_array().into_iter().flatten() {
-        if let Some(path) = project["path"].as_str().filter(|s| !s.is_empty()) {
-            paths.insert(PathBuf::from(path));
-        }
+fn archive_path(plugin: &Value, registry: &Value) -> Option<PathBuf> {
+    if let Some(project_id) = plugin["project"].as_str()
+        && let Some(path) = muro_registry::projects::listed_path(registry, project_id)
+    {
+        return Some(PathBuf::from(path));
     }
-    for plugin in registry["plugins"].as_array().into_iter().flatten() {
-        let resolved = &plugin["resolved_project"];
-        // A local archive's revision is its digest. For a remote archive the
-        // resolved path points into Muro's own checkout and is not a local input.
-        if resolved["digest"].is_string() && plugin["upstream_revision"] == resolved["digest"]
-            && let Some(path) = resolved["path"].as_str()
+    if let Some(source) = plugin["source"].as_str() {
+        let path = Path::new(source);
+        if (path.is_absolute() || (!source.contains("://") && !source.contains('#')))
+            && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp"))
         {
-            paths.insert(PathBuf::from(path));
-        }
-        if let Some(source) = plugin["source"].as_str() {
-            let path = Path::new(source);
-            if (path.is_absolute() || (!source.contains("://") && !source.contains('#')))
-                && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp"))
-            {
-                paths.insert(path.to_path_buf());
+            if let Some(rest) = source.strip_prefix("~/").or_else(|| source.strip_prefix("~\\")) {
+                let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+                if let Some(home) = home.filter(|home| !home.is_empty()) {
+                    return Some(PathBuf::from(home).join(rest.trim_start_matches(['/', '\\'])));
+                }
             }
+            return Some(path.to_path_buf());
         }
     }
-    paths.into_iter().collect()
+    // The local archive's revision is its digest. Remote archive paths point into Muro's checkout.
+    let resolved = &plugin["resolved_project"];
+    if resolved["digest"].is_string() && plugin["upstream_revision"] == resolved["digest"] {
+        return resolved["path"].as_str().map(PathBuf::from);
+    }
+    None
 }
 
 /// Computes a lightweight metadata fingerprint over the watched files and directories.
-fn fingerprint_paths(paths: &[PathBuf]) -> u64 {
+fn fingerprint_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> u64 {
     let mut hasher = DefaultHasher::new();
     for path in paths {
         path.hash(&mut hasher);
@@ -62,23 +62,50 @@ fn fingerprint_paths(paths: &[PathBuf]) -> u64 {
 }
 
 /// Tracks changes from the owner's projects separately from writes a sync makes to harnesses.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Fingerprint {
-    pub projects: u64,
+    projects: BTreeMap<String, u64>,
     pub harnesses: u64,
 }
 
 impl Fingerprint {
-    /// Archive changes always need a check. Harness changes trigger a check during automatic sync.
-    pub fn needs_check(self, before: Self, auto_sync: bool) -> bool {
-        self.projects != before.projects || (auto_sync && self.harnesses != before.harnesses)
+    /// Plugins whose tracked local archive needs to be resolved again.
+    pub fn changed_projects(&self, before: &Self) -> Vec<&str> {
+        self.projects.iter()
+            .filter(|(id, stamp)| before.projects.get(*id) != Some(*stamp))
+            .map(|(id, _)| id.as_str())
+            .collect()
+    }
+
+    /// Keep a failed archive dirty for the next retry. Changes during the check are
+    /// observed separately because this is the fingerprint sampled before the check.
+    pub fn acknowledge(&mut self, before: Option<&Self>, errors: &Value) -> bool {
+        let mut retry = false;
+        for id in errors.as_array().into_iter().flatten().filter_map(|e| e["plugin_id"].as_str()) {
+            if self.projects.contains_key(id) {
+                retry = true;
+                if let Some(stamp) = before.and_then(|old| old.projects.get(id)) {
+                    if self.projects.get(id) != Some(stamp) {
+                        self.projects.insert(id.to_owned(), *stamp);
+                        continue;
+                    }
+                }
+                // A failed full check should retry even if this file's metadata was unchanged.
+                self.projects.remove(id);
+            }
+        }
+        retry
     }
 
     /// Reads the metadata of the local paths selected by the registry.
     pub fn from_registry(registry: &Value) -> Self {
+        let projects = registry["plugins"].as_array().into_iter().flatten()
+            .filter_map(|plugin| Some((plugin["id"].as_str()?.to_owned(), archive_path(plugin, registry)?)))
+            .map(|(id, path)| (id, fingerprint_paths([path.as_path()])))
+            .collect();
         Self {
-            projects: fingerprint_paths(&project_paths(registry)),
-            harnesses: fingerprint_paths(&harness_paths(registry)),
+            projects,
+            harnesses: fingerprint_paths(harness_paths(registry).iter().map(PathBuf::as_path)),
         }
     }
 }
@@ -102,6 +129,9 @@ fn hash_meta(meta: &fs::Metadata, hasher: &mut DefaultHasher) {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0_u128, |d| d.as_nanos());
     nanos.hash(hasher);
+    if let Ok(created) = meta.created() {
+        created.hash(hasher);
+    }
 }
 
 fn hash_entry(path: &Path, hasher: &mut DefaultHasher, descend_subdirs: bool) {

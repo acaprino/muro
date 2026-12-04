@@ -706,6 +706,10 @@ fn sync_now_records_the_sources_it_could_not_check_as_a_failure() {
     assert_eq!(status["message"], "Sources not checked: Broken plugin", "{status}");
     assert_eq!(plugins_in(&profile), 0);
 
+    let scoped = registry.sync(json!({"apply":false,"plugin_ids":["example"]}));
+    assert_eq!(scoped["errors"], json!([]), "a local change should not resolve unrelated sources");
+    assert_eq!(registry.automation()["message"], "Sources not checked: Broken plugin");
+
     // What could be applied was: the run is partly done, not failed, and says both.
     let out = registry.sync(json!({}));
     assert_eq!(out["applied"], 1, "{out}");
@@ -1229,12 +1233,24 @@ fn continuous_watcher_fingerprint_detects_local_harness_and_project_changes_and_
     // Adding a plugin file in a watched subdirectory changes the fingerprint.
     fs::write(plugins.join("rogue.json"), b"{}").unwrap();
     let after_plugin = fingerprint();
-    assert!(after_plugin.needs_check(before, true));
-    assert!(!after_plugin.needs_check(before, false));
+    assert_ne!(after_plugin.harnesses, before.harnesses);
+    assert!(after_plugin.changed_projects(&before).is_empty());
 
     // Updating the tracked .mp file changes the fingerprint.
     fs::write(&archive, b"v2-longer").unwrap();
-    let after_mp = fingerprint();
-    assert!(after_mp.needs_check(after_plugin, false));
+    let mut after_mp = fingerprint();
+    assert_eq!(after_mp.changed_projects(&after_plugin), ["demo"]);
     assert_eq!(after_mp.harnesses, after_plugin.harnesses);
+    assert!(after_mp.acknowledge(Some(&after_plugin), &json!([{"plugin_id":"demo"}])));
+    assert_eq!(fingerprint().changed_projects(&after_mp), ["demo"]);
+}
+
+#[test]
+fn an_automatic_request_obeys_a_pause_saved_before_its_check() {
+    let registry = Registry::new();
+    let profile = registry.harness("oc", "{}");
+    registry.plugin(&["oc"]);
+    assert_eq!(registry.sync(json!({"apply":true,"automatic":true,"plugin_ids":[]}))["applied"], 0);
+    assert_eq!(plugins_in(&profile), 0);
+    assert_eq!(registry.automation()["action"], "Background check");
 }

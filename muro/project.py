@@ -69,6 +69,7 @@ _CHUNK = 1024 * 1024
 _DRIVE = re.compile(r"^[A-Za-z]:")
 _FORBIDDEN = frozenset('<>"|?*')
 _NOT_A_PROJECT = "Not a Muro project file"
+_RELEASE_INPUTS = frozenset({"sources.json", "capabilities", "release"})
 # How long `replace_file` tries again, on Windows, while another program holds one of its files (the waits, in
 # seconds): an antivirus scan, a sync client, a reader of the project list. Elsewhere a refusal is not a passing one.
 _REPLACE_DELAYS = (0.1, 0.2, 0.4, 0.8, 1.0, 1.0, 1.0) if os.name == "nt" else ()
@@ -209,7 +210,7 @@ def _plan(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     return members
 
 
-def _extract(handle, out: Path) -> Path:
+def _extract(handle, out: Path, *, expect_digest: str | None = None) -> Path:
     """Unpack into a fresh folder, all or nothing: the folder appears complete or not at all."""
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ValueError(f"{out} already exists: unpack into a new folder")
@@ -232,6 +233,8 @@ def _extract(handle, out: Path) -> Path:
                     shutil.copyfileobj(source, sink, _CHUNK)
                 mode = info.external_attr >> 16
                 target.chmod(0o755 if mode & 0o111 else 0o644)
+            if expect_digest is not None:
+                _check_open_digest(handle, expect_digest)
             if out.exists():
                 out.rmdir()
             os.replace(staging, out)
@@ -249,17 +252,120 @@ def unpack(mp: Path, out: Path) -> Path:
         return _extract(handle, Path(out))
 
 
-def cached(mp: Path, cache_root: Path) -> Path:
-    """The unpacked folder of this exact file, unpacked once: its name is the SHA-256 of the bytes."""
+def _check_open_digest(handle, expected: str) -> None:
+    handle.seek(0)
+    if _sha256(handle) != expected:
+        raise ValueError("The project file changed while it was being read. Check for updates again.")
+
+
+def _plain_kind(metadata: os.stat_result, kind: int) -> bool:
+    # On Windows a junction can otherwise appear to be an ordinary directory.
+    return (stat.S_IFMT(metadata.st_mode) == kind
+            and not getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _release_members(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo | None]:
+    members: dict[str, zipfile.ZipInfo | None] = {}
+    for info in _plan(archive):
+        relative = info.filename.rstrip("/")
+        if relative.partition("/")[0] not in _RELEASE_INPUTS:
+            continue
+        members[relative] = None if info.is_dir() else info
+        parent = relative.rpartition("/")[0]
+        while parent:
+            members.setdefault(parent, None)
+            parent = parent.rpartition("/")[0]
+    return members
+
+
+def _same_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, path: Path, metadata: os.stat_result) -> bool:
+    if not _plain_kind(metadata, stat.S_IFREG) or metadata.st_size != info.file_size:
+        return False
+    if os.name != "nt" and bool(metadata.st_mode & 0o111) != bool((info.external_attr >> 16) & 0o111):
+        return False
+    with archive.open(info) as original, path.open("rb") as cached_file:
+        for chunk in iter(lambda: original.read(_CHUNK), b""):
+            if cached_file.read(len(chunk)) != chunk:
+                return False
+        return not cached_file.read(1)
+
+
+def _release_cache_matches(handle, folder: Path) -> bool:
+    """Compare install inputs with the original Zip members, including added or missing paths."""
+    try:
+        if not _plain_kind(folder.lstat(), stat.S_IFDIR):
+            return False
+        with _open(handle) as archive:
+            unseen = _release_members(archive)
+            directories = [(folder, "")]
+            while directories:
+                directory, prefix = directories.pop()
+                with os.scandir(directory) as scan:
+                    for entry in scan:
+                        if not prefix and entry.name not in _RELEASE_INPUTS:
+                            continue
+                        relative = prefix + entry.name
+                        if relative not in unseen:
+                            return False
+                        info = unseen.pop(relative)
+                        metadata = entry.stat(follow_symlinks=False)
+                        path = Path(entry.path)
+                        if info is not None:
+                            if not _same_member(archive, info, path, metadata):
+                                return False
+                        elif not _plain_kind(metadata, stat.S_IFDIR):
+                            return False
+                        else:
+                            directories.append((path, relative + "/"))
+            return not unseen
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (zipfile.BadZipFile, zlib.error) as exc:
+        raise ValueError(f"{_NOT_A_PROJECT}: {exc}") from exc
+
+
+def _repair_release_cache(handle, folder: Path) -> None:
+    staging = _fresh_dir(folder.parent, ".muro-unpack-")
+    try:
+        replacement = staging / "replacement"
+        _extract(handle, replacement, expect_digest=folder.name)
+        if _release_cache_matches(handle, folder):
+            return  # another reader repaired it while we unpacked
+        try:
+            if not _plain_kind(folder.lstat(), stat.S_IFDIR):
+                raise ValueError(f"The project cache entry is not a plain directory: {folder}")
+            replace_file(folder, staging / "previous")
+        except FileNotFoundError:
+            pass  # another reader has already moved the corrupt entry out of the way
+        try:
+            replace_file(replacement, folder)
+        except OSError:
+            if not _release_cache_matches(handle, folder):
+                raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def cached(mp: Path, cache_root: Path, *, verify_release: bool = False, expect_digest: str | None = None) -> Path:
+    """Reuse a content-addressed unpack. Install and export recheck the release on a cache hit."""
     with open(mp, "rb") as handle:
-        folder = Path(cache_root) / _sha256(handle)
+        archive_digest = _sha256(handle)
+        if expect_digest is not None and expect_digest != archive_digest:
+            raise ValueError("The project file changed. Check for updates in Sync before exporting it.")
+        folder = Path(cache_root) / archive_digest
         if not folder.is_dir():
-            handle.seek(0)        # the folder is made from the very bytes the name was taken from
             try:
-                _extract(handle, folder)
+                _extract(handle, folder, expect_digest=archive_digest if verify_release else None)
             except (OSError, ValueError):
                 if not folder.is_dir():      # another process may have finished the same folder first
                     raise
+            else:
+                return folder
+        if verify_release:
+            matches = _release_cache_matches(handle, folder)
+            _check_open_digest(handle, archive_digest)
+            if not matches:
+                _repair_release_cache(handle, folder)
     return folder
 
 
@@ -535,12 +641,12 @@ def _verified_release(folder: Path) -> tuple[Path, dict]:
 
 def verify(mp: Path, cache_root: Path) -> None:
     """Check an embedded release against its package. A project without a release also passes."""
-    _verified_release(cached(mp, cache_root))
+    _verified_release(cached(mp, cache_root, verify_release=True))
 
 
 def verified_build(mp: Path, cache_root: Path) -> dict:
-    """Identify the exact archive and built plugin that Sync can use, in one read of the archive."""
-    folder = cached(mp, cache_root)
+    """Identify the exact archive and checked build that Sync can use."""
+    folder = cached(mp, cache_root, verify_release=True)
     built, plugin = _verified_release(folder)
     if not built.is_dir():
         raise ValueError("This project has no built plugin yet: it is built when the project is harmonized")
@@ -562,9 +668,7 @@ def extract(mp: Path, harness: str, out: Path, cache_root: Path, *, expect_diges
     Nothing is built. Hermes also gets `out/hermes-mcp/` when the build has it: its INSTALL.md reaches it as
     `../hermes-mcp`. `out` may hold other things; a folder this writes must not be there yet.
     """
-    folder = cached(mp, cache_root)
-    if expect_digest is not None and expect_digest != folder.name:
-        raise ValueError("The project file changed. Check for updates in Sync before exporting it.")
+    folder = cached(mp, cache_root, verify_release=True, expect_digest=expect_digest)
     built, _ = _verified_release(folder)
     adapters = built / "adapters"
     offered = _export_harnesses(adapters)

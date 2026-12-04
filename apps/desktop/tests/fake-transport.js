@@ -237,7 +237,7 @@ export function createTransport(scenario = 'default') {
   const unscanned = new Set(scenario === 'cold-codex' ? ['t1'] : []);
   const installed = data.installed, plans = new Map(), sync = data.sync, activity = data.activity, jobs = data.jobs;
   const projects = structuredClone(data.projects || []);
-  let autostart = false, seeded = false, planNumber = 0, activityNumber = 0;
+  let autostart = false, seeded = false, planNumber = 0, activityNumber = 0, observation = 0;
   const STALE = 'Registry revision changed; refresh before saving';   // the service's own words
   const log = (action, status, message) => activity.push({ id: 'a' + ++activityNumber + 'x', time: ago(0), action, status, message });
   const inventory = t => {
@@ -313,7 +313,10 @@ export function createTransport(scenario = 'default') {
     if (pluginId) return structuredClone(plan);
     const checked = reg.targets.filter(t => t.enabled && (!only || t.id === only)).map(t => t.id), time = ago(0);
     for (const id of checked) sync.targets[id] = { ...sync.targets[id], checked: time, synced: sync.targets[id]?.synced ?? null };
-    if (!only) Object.assign(sync, { last_check: time, revision: reg.revision, pending: operations.length, blockers: blockers.length });
+    if (!only) {
+      Object.assign(sync, { last_check: time, revision: reg.revision, pending: operations.length, blockers: blockers.length });
+      if (flags.observePlans) Object.assign(sync, { plan, observation: String(++observation) });
+    }
     return structuredClone(plan);
   }
   const projectOf = id => { const p = projects.find(x => x.id === id); if (!p) throw new Error('Project not found: ' + id); return p; };
@@ -766,7 +769,9 @@ export function createTransport(scenario = 'default') {
       sync.pending = Math.max(0, (sync.pending ?? 0) - executed.length);
     }
     if (touched.length) log('sync', 'complete', `${executed.length} operations applied`);
+    if (touched.length && flags.observePlans) Object.assign(sync, { plan: null, observation: String(++observation) });
     const result = snapshot();
+    result.applied = executed.length;
     if (payload.allow_blocked) result.left_out = plan.blockers;
     result.skipped_removals = skip ? removals : 0;
     return result;
@@ -889,6 +894,15 @@ export function createTransport(scenario = 'default') {
         reg.targets = reg.targets.filter(t => t.id !== payload.id);
         return bump();
       }
+      case 'set_removal_policy': {
+        mutate(payload);
+        const { mode } = payload;
+        if (!['keep', 'remove', 'immediate'].includes(mode)) throw new Error('Invalid removal policy');
+        for (const target of reg.targets) target.exclusive = mode !== 'keep';
+        reg.settings.auto_remove_unlisted = mode === 'immediate';
+        if (mode === 'immediate') reg.settings.auto_sync = true;
+        return bump();
+      }
       case 'settings': {
         if (payload.revision !== reg.revision || flags.staleSettings > 0) { flags.staleSettings = Math.max(0, flags.staleSettings - 1); throw new Error(STALE); }
         if (flags.rejectSettings) throw new Error('Version conflict: settings not saved');
@@ -934,6 +948,7 @@ export function createTransport(scenario = 'default') {
     finishResolution() { finishResolution?.(); finishResolution = null; },
     settings(patch) { Object.assign(reg.settings, patch); reg.revision++; },
     check(message = 'Everything is in sync') { makePlan(); log('Background check', 'complete', message); },
+    async sync() { const plan = makePlan(); await apply({ plan_id: plan.id, skip_removals: true }); makePlan(); },
     bump() { reg.revision++; },
     /** The AI runs that go end, as the runtime ends them (completed, failed, cancelled or interrupted): a project made is listed, a change gives the file a new digest. The message defaults to the runtime's own. */
     finish(status = 'completed', message) { for (const job of jobs.filter(j => j.status === 'running')) settle(job, status, message); },

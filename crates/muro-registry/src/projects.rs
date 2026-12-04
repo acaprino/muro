@@ -103,7 +103,8 @@ pub fn validate_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn listed_path<'a>(registry: &'a Value, id: &str) -> Option<&'a str> {
+/// The configured archive path for a project, if it is still listed.
+pub fn listed_path<'a>(registry: &'a Value, id: &str) -> Option<&'a str> {
     registry["projects"].as_array()?.iter()
         .find(|project| project["id"] == id)?["path"].as_str()
 }

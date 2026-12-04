@@ -2,12 +2,36 @@
 //! brought a target in line: `<data>/sync-status.json`, read into every snapshot as `sync`.
 //! The overall fields describe the last full plan; a plan for one target moves only that
 //! target's `checked`. `errors` counts the sources the last full check could not resolve.
-use crate::storage::{event, read, write};
+use crate::storage::{event, id, read, write};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::path::Path;
 
 const FILE: &str = "sync-status.json";
+
+fn invalidate(state: &mut Value) {
+    state["plan_id"] = Value::Null;
+    state["observation"] = json!(uuid::Uuid::new_v4().to_string());
+}
+
+/// A full plan stays applicable until its inputs or observation change.
+pub fn current_plan(root: &Path, state: &Value, revision: &Value) -> Option<Value> {
+    let plan_id = state["plan_id"].as_str()?;
+    id(plan_id).ok()?;
+    let plan = read(&root.join("plans").join(format!("{plan_id}.json"))).ok()?;
+    (plan["id"] == plan_id && plan["revision"] == *revision).then_some(plan)
+}
+
+/// A scan or a writer can supersede an observation even with no published plan.
+pub fn invalidate_plan(root: &Path, counts: bool) -> Result<()> {
+    let mut state = load(root)?;
+    invalidate(&mut state);
+    if counts {
+        state["pending"] = Value::Null;
+        state["blockers"] = Value::Null;
+    }
+    write(&root.join(FILE), &state)
+}
 
 /// The state before any check, and what a record that cannot be read stands for.
 fn unrecorded() -> Value {
@@ -40,7 +64,7 @@ pub fn record_check(
     plan: &Value,
     checked: &[&str],
     full: bool,
-    errors: Option<usize>,
+    sources: Option<(Option<&std::collections::BTreeSet<String>>, &[String])>,
 ) -> Result<()> {
     let mut state = load(root)?;
     let time = plan["created"].clone();
@@ -51,13 +75,23 @@ pub fn record_check(
         }
         state["last_check"] = time.clone();
         state["revision"] = plan["revision"].clone();
+        state["plan_id"] = plan["id"].clone();
+        state["observation"] = plan["id"].clone();
         state["pending"] = json!(plan["operations"].as_array().context("operations")?.len());
         state["blockers"] = json!(plan["blockers"].as_array().context("blockers")?.len());
         state["warnings"] = plan.get("warnings").cloned().unwrap_or_else(|| json!([]));
         state["overlaps"] = plan.get("overlaps").cloned().unwrap_or_else(|| json!([]));
         state["surface_warnings"] = plan.get("surface_warnings").cloned().unwrap_or_else(|| json!([]));
-        if let Some(errors) = errors {
-            state["errors"] = json!(errors);
+        if let Some((selected, failed)) = sources {
+            let mut unresolved: std::collections::BTreeSet<String> = match selected {
+                Some(selected) => state["unresolved_sources"].as_array().into_iter().flatten()
+                    .filter_map(Value::as_str).filter(|name| !selected.contains(*name))
+                    .map(str::to_owned).collect(),
+                None => std::collections::BTreeSet::new(),
+            };
+            unresolved.extend(failed.iter().cloned());
+            state["errors"] = json!(unresolved.len());
+            state["unresolved_sources"] = json!(unresolved);
         }
     }
     for id in checked {
@@ -76,6 +110,7 @@ pub fn carry_revision(root: &Path, from: u64, to: u64) -> Result<()> {
         return Ok(());
     }
     state["revision"] = json!(to);
+    invalidate(&mut state);
     write(&root.join(FILE), &state)
 }
 
@@ -98,6 +133,7 @@ pub fn invalidate_counts(root: &Path) -> Result<()> {
     let mut state = load(root)?;
     if state["revision"].is_null() { return Ok(()); }
     for field in ["revision", "pending", "blockers"] { state[field] = Value::Null; }
+    invalidate(&mut state);
     if let Some(entry) = state.as_object_mut() {
         for field in ["warnings", "overlaps", "surface_warnings"] {
             entry.remove(field);
@@ -112,6 +148,7 @@ pub fn invalidate_counts(root: &Path) -> Result<()> {
 /// blockers out did not resolve them.
 pub fn record_sync(root: &Path, synced: &[&str], applied: usize) -> Result<()> {
     let mut state = load(root)?;
+    invalidate(&mut state);
     let time = event("sync", "complete", "")["time"].clone();
     state["last_sync"] = time.clone();
     if let Some(pending) = state["pending"].as_u64() {

@@ -30,9 +30,21 @@ fn main() {
                 assert_eq!(rest, &["--force"]);
                 plugins.retain(|p| p["name"] != record["name"]);
             }
+            let installed = home.join("plugins").join(record["name"].as_str().unwrap());
+            if installed.exists() { fs::remove_dir_all(&installed).unwrap(); }
+            fs::create_dir_all(installed.parent().unwrap()).unwrap();
+            assert!(Command::new("git").args(["clone", "--no-checkout"]).arg(&repo)
+                .arg(&installed).output().unwrap().status.success());
+            assert!(Command::new("git").arg("-C").arg(&installed)
+                .args(["-c", "core.autocrlf=false", "checkout", "--detach", revision])
+                .output().unwrap().status.success());
             plugins.push(json!({"name":record["name"],"version":record["version"],"status":"enabled"}));
         }
-        ["plugins", "remove", name] => plugins.retain(|p| p["name"].as_str() != Some(*name)),
+        ["plugins", "remove", name] => {
+            let installed = home.join("plugins").join(name);
+            if installed.exists() { fs::remove_dir_all(installed).unwrap(); }
+            plugins.retain(|p| p["name"].as_str() != Some(*name));
+        }
         _ => panic!("unexpected Hermes call: {args:?}"),
     }
     fs::write(state, serde_json::to_vec(&plugins).unwrap()).unwrap();

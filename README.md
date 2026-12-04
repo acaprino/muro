@@ -53,7 +53,7 @@ Your list says which plugin goes on which harness. The strip at the top of **Syn
 
 - Nothing changes until you press **Apply all N changes**. Muro first checks that your list, the inventories and the prepared builds are still the ones it compared; if they are not, or if something is not ready, it opens **Review** instead.
 - A plugin that is not ready (no build for one of its harnesses, or a harness that cannot be read) does not stop the rest: **Review** lists it under **Not ready yet** and applies what is ready. On a harness with such a problem nothing is uninstalled.
-- If an Antigravity session holds a plugin folder during an update, Sync applies the other ready installs and updates. Activity names the deferred update and any removals held on that harness. Codex plugins marked as installed by default stay installed.
+- If an Antigravity session holds a plugin folder, Sync applies the other ready installs and updates, then retries the deferred update. Activity names changes that failed or were deferred. Codex plugins marked as installed by default stay installed.
 - A check right after a sync finds nothing to do.
 
 <img src="docs/assets/screenshots/sync-in-sync.png" alt="Sync page after a sync: Everything is in sync, with the last check and last sync times, and every plugin's installed version in each harness column." width="880">
@@ -65,7 +65,7 @@ Your list says which plugin goes on which harness. The strip at the top of **Syn
 Muro can stay in the notification area and keep your harnesses in line without a window.
 
 - **Start Muro when Windows starts** (Settings → Background) starts it in the notification area, with no window. Closing the window leaves Muro there unless you turn off **Keep running when the window is closed**; **Quit Muro** in the tray menu ends it, after the sync in progress.
-- At start and then at every interval (every hour by default) Muro resolves your plugins' sources, reads every harness and records the result, so the tray icon and the Sync page say how things stand. With **Automatic sync** on it also applies what is ready, except removals: it never uninstalls, and says how many removals wait for your confirmation; with it off it only checks, and the tray says how many changes are waiting.
+- At start and at every interval (one hour by default), Muro resolves your sources and checks every managed harness. Between those checks it resolves changed local projects. **Automatic sync** applies the enabled categories. Removals on harnesses set for removal wait for your confirmation by default. **Remove unlisted plugins immediately** opts into automatic removal. With **Automatic sync** paused, Muro keeps checking.
 - The tray menu has **Open Muro**, **Sync now**, **Pause automatic sync** and **Quit Muro**.
 - **Activity** lists what Muro did, newest first, with the AI run that is running, and filters for Sync, AI runs and Problems.
 
@@ -152,7 +152,7 @@ Adaptation runs the coding agent chosen under **Settings → AI** (today it need
 
 ### Remove what you did not choose
 
-Under **Installed, not in your list**, or in **Settings → Sync**, choose **Uninstall, asking first**: Muro plans the removal of what is installed on a harness but is not in your list. A harness can differ in its own sheet. The next check lists the removals, each marked *Removal waits for your confirmation*; nothing is uninstalled until you confirm in the review sheet, whose button says how many plugins it uninstalls (**Apply without uninstalling** applies the rest), and automatic sync never uninstalls. To keep one of those plugins, press **Add to my list** beside it.
+Under **Installed, not in your list**, choose **Uninstall, asking first** to review removals before they run. The review button names how many plugins it uninstalls. **Apply without uninstalling** applies the other changes. **Remove immediately in realtime** enables automatic removal on harnesses set for removal. A harness can use its own rule. To keep an installed plugin, press **Add to my list** beside it.
 
 ### Your own instructions for a plugin
 

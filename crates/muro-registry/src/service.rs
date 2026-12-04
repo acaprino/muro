@@ -76,7 +76,10 @@ pub fn request_with_progress(
     match action {
         "registry" => Ok(registry),
         "snapshot" => snapshot(data_dir, &registry, &receipts, false),
-        "scan" => snapshot(data_dir, &registry, &receipts, true),
+        "scan" => {
+            sync_status::invalidate_plan(data_dir, true)?;
+            snapshot(data_dir, &registry, &receipts, true)
+        }
         "inspect_plugin_source" => {
             // Only the source and its revision policy determine what the source offers.
             // A manual build or a target in the unfinished form is not a variant of the source.
@@ -111,7 +114,7 @@ pub fn request_with_progress(
             log(data_dir, action, "complete", "Installed copy taken over")?;
             snapshot(data_dir, &registry, &receipts, false)
         }
-        "save_plugin" | "select_plugin_target" | "remove_plugin" | "save_target" | "remove_target" | "settings"
+        "save_plugin" | "select_plugin_target" | "remove_plugin" | "save_target" | "remove_target" | "settings" | "set_removal_policy"
         | "save_projects" | "remove_project" => {
             revision(&registry, &payload)?;
             // The receipt written for an adopted installation, until the registry is saved.
@@ -257,6 +260,21 @@ pub fn request_with_progress(
                     ai::apply(&mut s, &registry["settings"])?;
                     registry["settings"] = s;
                 }
+                "set_removal_policy" => {
+                    let (exclusive, immediate) = match str_field(&payload, "mode")? {
+                        "keep" => (false, false),
+                        "remove" => (true, false),
+                        "immediate" => (true, true),
+                        _ => bail!("Unknown removal policy"),
+                    };
+                    for target in registry["targets"].as_array_mut().context("targets")? {
+                        target["exclusive"] = json!(exclusive);
+                    }
+                    registry["settings"]["auto_remove_unlisted"] = json!(immediate);
+                    if immediate {
+                        registry["settings"]["auto_sync"] = json!(true);
+                    }
+                }
                 "save_projects" => {
                     registry["projects"] = projects::validate_list(&payload["projects"])?;
                 }
@@ -308,15 +326,21 @@ pub fn request_with_progress(
             let only = only_target(&payload)?;
             // Refuse an unknown or disabled target before resolving anything.
             planned_targets(&registry, only)?;
+            let selected = checked_plugin_ids(&registry, &payload)?;
             let before = registry["plugins"].clone();
             let mut errors = vec![];
-            let total = registry["plugins"].as_array().context("plugins")?.len();
-            for index in 0..total {
-                let plugin = registry["plugins"][index].clone();
+            let plugins: Vec<_> = before.as_array().context("plugins")?.iter().enumerate()
+                .filter(|(_, plugin)| only.is_none_or(|target| plugin["targets"].as_array()
+                    .is_some_and(|targets| targets.iter().any(|id| id == target)))
+                    && selected.as_ref().is_none_or(|ids| plugin["id"].as_str()
+                        .is_some_and(|id| ids.contains(id))))
+                .collect();
+            let total = plugins.len();
+            for (position, (index, plugin)) in plugins.into_iter().enumerate() {
                 if let Some(report) = progress {
-                    report(json!({"phase":"source","index":index + 1,"total":total,"name":plugin["name"]}));
+                    report(json!({"phase":"source","index":position + 1,"total":total,"name":plugin["name"]}));
                 }
-                match resolve_plugin(data_dir, &registry, &plugin, reader) {
+                match resolve_plugin(data_dir, &registry, plugin, reader) {
                     Ok(resolved) => registry["plugins"][index] = resolved,
                     Err(e) => {
                         remember_archive_error(&mut registry["plugins"][index], &e);
@@ -336,12 +360,13 @@ pub fn request_with_progress(
             }
             // A project file that needs attention is the plugin's `project_source_error`, which the page
             // counts on its own: the recorded count is of the sources that did not answer.
-            let unanswered = errors.iter().filter(|e| {
+            let unanswered: Vec<_> = errors.iter().filter(|e| {
                 registry["plugins"].as_array().into_iter().flatten()
                     .find(|p| p["id"] == e["plugin_id"])
                     .is_none_or(|p| !p["project_source_error"].is_string())
-            }).count();
-            let plan = check_plan(data_dir, &registry, &receipts, None, only, None, Some(unanswered))?;
+            }).filter_map(|error| error["plugin_id"].as_str().map(str::to_owned)).collect();
+            let plan = check_plan(data_dir, &registry, &receipts, None, only, None,
+                Some((selected.as_ref(), &unanswered)))?;
             if errors.is_empty() {
                 log(
                     data_dir,
@@ -376,6 +401,7 @@ pub fn request_with_progress(
             )
         }
         "apply" => apply(data_dir, &registry, &mut receipts, &payload),
+        "recover_sync" => recover_sync(data_dir, &registry, &mut receipts),
         "resolve" => {
             let key = str_field(&payload, "id")?;
             id(key)?;
@@ -578,6 +604,19 @@ fn load_registry(root: &Path) -> Result<Value> {
     }
     Ok(v)
 }
+fn checked_plugin_ids(registry: &Value, payload: &Value) -> Result<Option<BTreeSet<String>>> {
+    let Some(value) = payload.get("plugin_ids") else { return Ok(None) };
+    let plugins = registry["plugins"].as_array().context("plugins")?;
+    let mut selected = BTreeSet::new();
+    for wanted in value.as_array().context("plugin_ids must be an array")? {
+        let wanted = wanted.as_str().context("A plugin id must be a string")?;
+        id(wanted)?;
+        ensure!(plugins.iter().any(|plugin| plugin["id"] == wanted), "Plugin not found: {wanted}");
+        selected.insert(wanted.to_owned());
+    }
+    Ok(Some(selected))
+}
+
 fn revision(reg: &Value, payload: &Value) -> Result<()> {
     ensure!(
         payload["revision"].as_u64() == reg["revision"].as_u64(),
@@ -947,25 +986,42 @@ fn scan_inventories(root: &Path, targets: &[&Value], receipts: &Value) -> Result
             Ok(())
         })?;
     }
-    let path = root.join("inventory.json");
-    let mut cache = optional(&path)?;
+    cache_inventories(root, targets.iter().copied().zip(&inventories))?;
+    Ok(Value::Array(inventories))
+}
+
+fn cache_inventories<'a>(
+    root: &Path,
+    inventories: impl IntoIterator<Item = (&'a Value, &'a Value)>,
+) -> Result<()> {
+    let mut inventories = inventories.into_iter().peekable();
+    if inventories.peek().is_none() {
+        return Ok(());
+    }
+    let mut cache = inventory_cache(root);
     let entries = cache.as_object_mut().context("inventory cache")?;
-    for (&target, inventory) in targets.iter().zip(&inventories) {
+    for (target, inventory) in inventories {
         let mut entry = inventory.clone();
         entry["target_hash"] = json!(hash(target));
         entries.insert(str_field(target, "id")?.to_owned(), entry);
     }
-    if !targets.is_empty() {
-        write(&path, &cache)?;
-    }
-    Ok(Value::Array(inventories))
+    write(&root.join("inventory.json"), &cache)
+}
+
+// Observations are rebuildable. A damaged cache is an unscanned inventory, not a corrupt
+// harness configuration. The next fresh scan rewrites it under the registry writer lock.
+fn inventory_cache(root: &Path) -> Value {
+    optional(&root.join("inventory.json"))
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
 }
 
 /// Until an apply is verified, a snapshot must not claim that the pre-apply state
 /// still exists. The registry writer lock serializes every inventory cache update.
 fn forget_inventories<'a>(root: &Path, ids: impl IntoIterator<Item = &'a str>) -> Result<()> {
     let path = root.join("inventory.json");
-    let mut cache = optional(&path)?;
+    let mut cache = inventory_cache(root);
     let entries = cache.as_object_mut().context("inventory cache")?;
     let before = entries.len();
     for id in ids {
@@ -982,7 +1038,7 @@ fn inventories(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Resul
     if fresh {
         return scan_inventories(root, &targets.iter().collect::<Vec<_>>(), receipts);
     }
-    let cache = optional(&root.join("inventory.json"))?;
+    let cache = inventory_cache(root);
     let mut results = Vec::with_capacity(targets.len());
     for target in targets {
         let tid = str_field(target, "id")?;
@@ -1012,10 +1068,37 @@ fn snapshot(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Result<V
     } else {
         json!([])
     };
-    Ok(
-        json!({"registry":reg,"inventory":inventories(root,reg,receipts,fresh)?,"activity":activity,
-               "custom_instructions":instructions::states(root,reg),"sync":sync_status::load(root)?}),
-    )
+    let inventory = inventories(root, reg, receipts, fresh)?;
+    let mut sync = sync_status::load(root)?;
+    let published = sync_status::current_plan(root, &sync, &reg["revision"]);
+    let plan = if let Some(plan) = published {
+        let inventory_hash = hash(&enabled_observations(reg, &inventory)?);
+        if plan["inventory_hash"] == inventory_hash {
+            plan
+        } else {
+            sync["observation"] = json!(format!("{}:{inventory_hash}", text(&sync["observation"])));
+            sync["pending"] = Value::Null;
+            sync["blockers"] = Value::Null;
+            Value::Null
+        }
+    } else {
+        Value::Null
+    };
+    sync["plan"] = plan;
+    Ok(json!({"registry":reg,"inventory":inventory,"activity":activity,
+               "custom_instructions":instructions::states(root,reg),"sync":sync}))
+}
+
+fn enabled_observations(reg: &Value, inventory: &Value) -> Result<Value> {
+    let enabled = planned_targets(reg, None)?;
+    let observed: Vec<Value> = inventory.as_array().context("inventory")?.iter()
+        .filter(|entry| enabled.iter().any(|target| target["id"] == entry["target_id"]))
+        .map(|entry| {
+            let mut entry = entry.clone();
+            if let Some(fields) = entry.as_object_mut() { fields.remove("target_hash"); }
+            entry
+        }).collect();
+    Ok(json!(observed))
 }
 /// The revision, the settings and the sync state: what the tray and the worker need to know, and
 /// nothing a full `snapshot` scans for.
@@ -1083,11 +1166,16 @@ fn prepare(root: &Path, plugin: &Value, h: &str) -> Result<Value> {
             "AI adaptation is stale; regenerate for the current source revision"
         );
     }
-    cache_artifact(root, source, h, str_field(plugin, "id")?, &name, &version, &custom_digest)
+    let expected = d["project_digest"].as_str().map(|_| {
+        d["project_artifact_digest"].as_str().context("Check for updates to verify the project adapter again")
+    }).transpose()?;
+    cache_artifact(root, source, h, str_field(plugin, "id")?, &name, &version, &custom_digest, expected)
 }
 
-fn cache_artifact(root: &Path, source: &Path, h: &str, plugin_id: &str, name: &str, version: &str, custom_digest: &str) -> Result<Value> {
+fn cache_artifact(root: &Path, source: &Path, h: &str, plugin_id: &str, name: &str, version: &str, custom_digest: &str, expected: Option<&str>) -> Result<Value> {
     let digest = tree_hash(source)?;
+    ensure!(expected.is_none_or(|expected| expected == digest),
+        "Project adapter differs from its verified archive. Check for updates before applying");
     let artifact = root.join("artifacts").join(&digest).join("plugin");
     if artifact.exists() {
         ensure!(
@@ -1117,7 +1205,9 @@ fn cache_artifact(root: &Path, source: &Path, h: &str, plugin_id: &str, name: &s
 /// either, and retain separate artifacts so a repair restores the exact packages installed.
 fn install_artifacts(root: &Path, plugin: &Value, h: &str, receipts: &Value, tid: &str, reinstall: bool) -> Result<Vec<Value>> {
     let pid = str_field(plugin, "id")?;
-    if let Some(main) = receipt_for(receipts, tid, pid, None).filter(|r| reinstall && r["adopted"] != true) {
+    if let Some(main) = receipt_for(receipts, tid, pid, None)
+        .filter(|r| reinstall && r["adopted"] != true && r["unverified"] != true)
+    {
         let server = receipt_for(receipts, tid, pid, Some(native::HERMES_MCP));
         return std::iter::once(main).chain(server).map(|record| {
             instructions::ensure_distribution(root, plugin, record)?;
@@ -1130,28 +1220,30 @@ fn install_artifacts(root: &Path, plugin: &Value, h: &str, receipts: &Value, tid
     }
     let main = prepare(root, plugin, h)?;
     let mut artifacts = vec![main];
-    if h == "hermes" && plugin["distributions"].as_array().into_iter().flatten().any(|d| d["harness"] == h && d["project_digest"].is_string()) {
+    if h == "hermes" && let Some(distribution) = plugin["distributions"].as_array().into_iter().flatten()
+        .find(|d| d["harness"] == h && d["project_digest"].is_string())
+    {
         let main = &artifacts[0];
         let source = Path::new(str_field(main, "source")?).parent().context("Hermes adapter parent")?.join(native::HERMES_MCP);
-        if source.try_exists()? {
+        let expected = distribution["project_companion_digest"].as_str();
+        ensure!(source.try_exists()? == expected.is_some(),
+            "Hermes MCP adapter differs from its verified archive. Check for updates before applying");
+        if expected.is_some() {
             let version = str_field(main, "version")?;
             let record = json!({"component":native::HERMES_MCP,"version":version});
             let (name, _) = native::distribution_identity(h, &source, &record)?;
             ensure!(name == format!("{}-mcp", str_field(main, "name")?), "The Hermes MCP package belongs to another plugin");
-            let mut server = cache_artifact(root, &source, h, pid, &name, version, str_field(main, "custom_instructions_digest")?)?;
+            let mut server = cache_artifact(root, &source, h, pid, &name, version, str_field(main, "custom_instructions_digest")?, expected)?;
             server["component"] = json!(native::HERMES_MCP);
             artifacts.push(server);
         }
     }
     Ok(artifacts)
 }
-/// A repair must restore the files, not only the version. An entry with no folder cannot be
-/// compared, and Hermes installs a Git clone whose `.git` is not part of the artifact, so it is not.
-fn reinstalled_files_match(harness: &str, entry: &Value, op: &Value) -> bool {
-    match entry["path"].as_str().filter(|p| !p.is_empty() && harness != "hermes") {
-        Some(path) => tree_hash(Path::new(path)).ok().as_deref() == op["artifact"]["digest"].as_str(),
-        None => true,
-    }
+/// The installation must contain the planned bytes. The tree hash excludes Git's bookkeeping.
+fn installed_files_match(entry: &Value, artifact: &Value) -> bool {
+    let Some(path) = entry["path"].as_str().filter(|p| !p.is_empty()) else { return false };
+    tree_hash(Path::new(path)).is_ok_and(|digest| artifact["digest"] == digest)
 }
 fn retained_artifact(root: &Path, receipt: &Value, harness: &str) -> Result<Value> {
     let path = Path::new(str_field(receipt, "path")?);
@@ -1169,7 +1261,7 @@ fn retained_artifact(root: &Path, receipt: &Value, harness: &str) -> Result<Valu
     let (name, version) = native::distribution_identity(harness, path, receipt)
         .context("Recorded artifact version changed")?;
     Ok(
-        json!({"source":path,"path":path,"digest":digest,"name":name,"version":version,"native_id":str_field(receipt,"native_id")?,
+        json!({"source":path,"path":path,"digest":digest,"name":name,"version":version,"native_id":str_field(receipt,"native_id")?,"retained":true,
                "custom_instructions_digest":receipt["custom_instructions_digest"]}),
     )
 }
@@ -1201,7 +1293,7 @@ fn check_plan(
     reinstall: Option<&str>,
     only: Option<&str>,
     plugin_id: Option<&str>,
-    errors: Option<usize>,
+    sources: Option<(Option<&BTreeSet<String>>, &[String])>,
 ) -> Result<Value> {
     if let Some(pid) = plugin_id {
         // A reinstall of one plugin may name no harness: it covers every harness the plugin is on.
@@ -1220,25 +1312,65 @@ fn check_plan(
     }
     // Compare all desired native identities on this harness before narrowing the saved operations.
     // Otherwise two plugins that claim the same installation could both pass the scoped check.
-    let mut plan = plan(root, reg, receipts, reinstall, only, plugin_id)?;
+    let mut plan = plan(root, reg, receipts, reinstall, only, plugin_id, None)?;
     if let Some(pid) = plugin_id {
         plan["operations"].as_array_mut().context("operations")?.retain(|op|
             op["plugin_id"] == pid && matches!(op["kind"].as_str(), Some("install" | "activate" | "update" | "reinstall")));
         plan["plugin_id"] = json!(pid);
     }
+    persist_plan(root, reg, &plan, (only, plugin_id, reinstall), sources)?;
+    Ok(plan)
+}
+
+fn persist_plan(
+    root: &Path, reg: &Value, plan: &Value,
+    (only, plugin_id, reinstall): (Option<&str>, Option<&str>, Option<&str>),
+    sources: Option<(Option<&BTreeSet<String>>, &[String])>,
+) -> Result<()> {
     write(
         &root
             .join("plans")
             .join(format!("{}.json", str_field(&plan, "id")?)),
         &plan,
     )?;
-    if plugin_id.is_some() { return Ok(plan); }
-    let checked = planned_targets(reg, only)?
-        .into_iter()
-        .map(|t| str_field(t, "id"))
-        .collect::<Result<Vec<_>>>()?;
-    sync_status::record_check(root, &plan, &checked, only.is_none(), errors)?;
-    Ok(plan)
+    if plugin_id.is_none() {
+        let checked = planned_targets(reg, only)?
+            .into_iter()
+            .map(|t| str_field(t, "id"))
+            .collect::<Result<Vec<_>>>()?;
+        sync_status::record_check(root, &plan, &checked, only.is_none() && reinstall.is_none(), sources)?;
+    }
+    prune_saved_plans(root, str_field(&plan, "id")?);
+    Ok(())
+}
+
+const PLAN_HISTORY_LIMIT: usize = 128;
+
+fn prune_saved_plans(root: &Path, newest: &str) {
+    let current = sync_status::load(root).unwrap_or_default();
+    let published = current["plan_id"].as_str().unwrap_or("");
+    let Ok(entries) = fs::read_dir(root.join("plans")) else { return };
+    let mut prior = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else { continue };
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json")
+            || uuid::Uuid::parse_str(stem).is_err() || !entry.file_type().is_ok_and(|ty| ty.is_file())
+            || stem == newest || stem == published
+        {
+            continue;
+        }
+        let modified = entry.metadata().and_then(|meta| meta.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        prior.push((modified, path));
+    }
+    let protected = if newest == published || published.is_empty() { 1 } else { 2 };
+    let excess = prior.len().saturating_sub(PLAN_HISTORY_LIMIT - protected);
+    if excess == 0 { return; }
+    prior.sort_unstable();
+    for (_, path) in prior.into_iter().take(excess) {
+        let _ = fs::remove_file(path);
+    }
 }
 /// A value as a person reads it in a message: a string without its JSON quotes.
 fn text(value: &Value) -> String {
@@ -1495,10 +1627,14 @@ fn plan(
     reinstall: Option<&str>,
     only_target: Option<&str>,
     selected_plugin: Option<&str>,
+    observed: Option<Value>,
 ) -> Result<Value> {
     let targets = planned_targets(reg, only_target)?;
     let instruction_bindings = instructions::bindings(root, reg)?;
-    let invs = scan_inventories(root, &targets, receipts)?;
+    let invs = match observed {
+        Some(observed) => observed,
+        None => scan_inventories(root, &targets, receipts)?,
+    };
     // A record that cannot be read holds nothing back: the plan tries again.
     let held = holds::read(root).unwrap_or_default();
     let currency = projects::Currency::new(reg);
@@ -1552,7 +1688,9 @@ fn plan(
                 continue;
             }
             let repairing = reinstall == Some(pid);
-            let prepared = currency.check(plugin, h)
+            let retained = repairing && receipt_for(receipts, tid, pid, None)
+                .is_some_and(|receipt| receipt["adopted"] != true && receipt["unverified"] != true);
+            let prepared = (if retained { Ok(()) } else { currency.check(plugin, h) })
                 .and_then(|()| install_artifacts(root, plugin, h, receipts, tid, repairing));
             let artifacts = match prepared {
                 Ok(artifacts) => artifacts,
@@ -1663,7 +1801,7 @@ fn plan(
                             .as_array()
                             .is_some_and(|a| a.contains(&json!(tid)))
                 });
-            if listed {
+            if listed || (!plugins.is_empty() && blockers.len() != blocked_before) {
                 continue;
             }
             with_market.extend(plugins);
@@ -1707,9 +1845,10 @@ fn plan(
     ops.sort_by_key(uninstalls);
     ensure!(instructions::bindings(root, reg)? == instruction_bindings,
             "custom-instructions changed while preparing the plan; calculate a new plan");
-    Ok(
-        json!({"id":uuid::Uuid::new_v4().to_string(),"revision":reg["revision"],"operations":ops,"blockers":blockers,"blocked":blocked,"warnings":warnings,"overlaps":overlaps,"surface_warnings":surface_warnings,"inventory_scope":only_target,"inventory_hash":hash(&invs),"custom_instructions_hash":hash(&instruction_bindings),"created":event("plan","ready","")["time"]}),
-    )
+    let inventory_hashes: BTreeMap<_, _> = invs.as_array().context("inventories")?.iter()
+        .map(|inv| Ok((str_field(inv, "target_id")?, hash(inv))))
+        .collect::<Result<_>>()?;
+    Ok(json!({"id":uuid::Uuid::new_v4().to_string(),"revision":reg["revision"],"operations":ops,"blockers":blockers,"blocked":blocked,"warnings":warnings,"overlaps":overlaps,"surface_warnings":surface_warnings,"inventory_scope":only_target,"inventory_hash":hash(&invs),"inventory_hashes":inventory_hashes,"custom_instructions_hash":hash(&instruction_bindings),"created":event("plan","ready","")["time"]}))
 }
 /// One native package is one operation, including the optional Hermes MCP package.
 fn install_operation(target: &Value, plugin: &Value, inv: &Value, artifact: &Value, previous: Option<&Value>, receipt: &Value, reinstall: bool) -> Option<Value> {
@@ -1736,7 +1875,7 @@ fn install_operation(target: &Value, plugin: &Value, inv: &Value, artifact: &Val
         Some("install")
     } else if reinstall {
         Some("reinstall")
-    } else if receipt["digest"] != artifact["digest"]
+    } else if receipt["unverified"] == true || receipt["digest"] != artifact["digest"]
         || previous.unwrap()["version"] != artifact["version"]
     {
         Some("update")
@@ -1790,16 +1929,13 @@ fn observed_complete(observed: &Value) -> Result<()> {
 /// the version the operation set out to leave, switched on.
 fn installed_as_planned(observed: &Value, op: &Value) -> Result<()> {
     observed_complete(observed)?;
-    ensure!(
-        observed["plugins"]
-            .as_array()
-            .context("plugins")?
-            .iter()
-            .any(|p| p["registry_id"] == op["plugin_id"] && p["component"] == op["artifact"]["component"]
-                && p["version"] == op["to_version"]
-                && (p["enabled"] != false || op["keeps_off"] == true)),
-        "Replacement version/activation did not match; removals stopped"
-    );
+    let entry = observed["plugins"].as_array().context("plugins")?.iter()
+        .find(|p| p["registry_id"] == op["plugin_id"] && p["component"] == op["artifact"]["component"]
+            && p["version"] == op["to_version"]
+            && (p["enabled"] != false || op["keeps_off"] == true))
+        .context("Replacement version or activation did not match")?;
+    ensure!(op["kind"] == "activate" || installed_files_match(entry, &op["artifact"]),
+        "Installed plugin files could not be verified against the prepared artifact");
     Ok(())
 }
 /// What `apply` answers: the snapshot, the verified count, and any changes left out.
@@ -1858,6 +1994,292 @@ pub fn uninstalls(op: &Value) -> bool {
         || (op["kind"] == "remove-marketplace"
             && op["plugins"].as_array().is_some_and(|plugins| !plugins.is_empty()))
 }
+
+fn lock_target(target: &Value) -> Result<fs::File> {
+    let lock_path = Path::new(str_field(target, "root")?).join(".muro-plugin-writer.lock");
+    ensure!(!lock_path.is_symlink(), "Linked target lock is not allowed");
+    let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(lock_path).with_context(|| format!("Cannot lock target {}", target["name"]))?;
+    lock.try_lock_exclusive().context("Another Muro instance is updating this target")?;
+    Ok(lock)
+}
+
+fn rollback_path(root: &Path, target: &Value) -> Result<std::path::PathBuf> {
+    let target_id = str_field(target, "id")?;
+    id(target_id)?;
+    Ok(root.join("recovery").join(format!("rollback-{target_id}.json")))
+}
+
+fn target_identity(target: &Value) -> String {
+    hash(&json!([target["id"], target["harness"], target["root"], target["executable"]]))
+}
+
+/// Claude uninstalls a same-ID copy before replacing it. Keep the verified old receipt in
+/// a separate durable record before that step so a crash cannot lose the rollback.
+fn set_replacement_rollback(root: &Path, target: &Value, receipts: &Value, op: &Value) -> Result<bool> {
+    if target["harness"] != "claude-code"
+        || !matches!(op["kind"].as_str(), Some("update" | "reinstall"))
+        || op["previous_id"] != op["artifact"]["native_id"] || !op["previous_id"].is_string()
+    {
+        return Ok(false);
+    }
+    let target_id = str_field(target, "id")?;
+    let plugin_id = str_field(op, "plugin_id")?;
+    let receipt = receipt_for(receipts, target_id, plugin_id, None)
+        .filter(|receipt| receipt["adopted"] != true)
+        .context("The existing Claude plugin has no verified rollback copy")?;
+    // A failed first install has no previous verified copy to protect. Reattempting the
+    // same Muro-owned identity must still work when its next command is healthy.
+    if receipt["unverified"] == true { return Ok(false); }
+    retained_artifact(root, receipt, "claude-code").context("Cannot protect the existing Claude plugin")?;
+    write(&rollback_path(root, target)?, &json!({
+        "target_hash": target_identity(target), "receipt": receipt, "next_digest": op["artifact"]["digest"]
+    }))?;
+    Ok(true)
+}
+
+fn recover_replacement(root: &Path, target: &Value, receipts: &Value) -> Result<()> {
+    let path = rollback_path(root, target)?;
+    let saved = read(&path)?;
+    ensure!(saved["target_hash"] == target_identity(target), "The target changed since the interrupted update");
+    let old = &saved["receipt"];
+    let plugin_id = str_field(old, "plugin_id")?;
+    let target_id = str_field(target, "id")?;
+    let native_id = str_field(old, "native_id")?;
+    let observed = native::inventory(target, receipts);
+    observed_complete(&observed)?;
+    let installed = observed["plugins"].as_array().context("plugins")?.iter()
+        .find(|plugin| plugin["id"] == native_id && plugin["present"] != false);
+    // The receipt is written only after verification. A crash between that write and deleting
+    // the rollback file must not undo the committed version.
+    let current = receipt_for(receipts, target_id, plugin_id, None);
+    if installed.is_some_and(|entry| {
+        current.is_some_and(|receipt| receipt["digest"] == saved["next_digest"]
+            && entry["version"] == receipt["version"] && installed_files_match(entry, receipt))
+            || (entry["version"] == old["version"] && installed_files_match(entry, old))
+    }) {
+        cache_inventories(root, [(target, &observed)])?;
+        fs::remove_file(path)?;
+        return Ok(());
+    }
+    let artifact = retained_artifact(root, old, "claude-code")?;
+    ensure!(current == Some(old), "Installed plugin ownership changed since the interrupted update");
+    let changed = native::install(target, plugin_id, Path::new(str_field(&artifact, "path")?),
+        (str_field(&artifact, "name")?, str_field(&artifact, "version")?),
+        installed.map(|_| native_id), "reinstall")?;
+    ensure!(changed == native_id, "Restored Claude plugin identity changed");
+    let observed = native::inventory(target, receipts);
+    installed_as_planned(&observed, &json!({
+        "kind":"reinstall", "plugin_id":plugin_id, "to_version":old["version"], "artifact":artifact
+    }))?;
+    cache_inventories(root, [(target, &observed)])?;
+    fs::remove_file(path)?;
+    Ok(())
+}
+
+fn recover_sync(root: &Path, reg: &Value, receipts: &mut Value) -> Result<Value> {
+    let mut recovered = vec![];
+    let mut errors = vec![];
+    for target in reg["targets"].as_array().context("targets")? {
+        if !rollback_path(root, target)?.try_exists()? { continue; }
+        let result = lock_target(target).and_then(|_lock| recover_replacement(root, target, receipts));
+        match result {
+            Ok(()) => recovered.push(text(&target["name"])),
+            Err(error) => errors.push(format!("{}: {error:#}", text(&target["name"]))),
+        }
+    }
+    let path = root.join("journal.json");
+    if path.exists() {
+        let mut journal = read(&path)?;
+        if journal["status"] == "running" {
+            // Incomplete commands are never replayed. A fresh inventory supplies the next plan.
+            if let Some(in_flight) = journal.get("in_flight") {
+                match reconcile_interrupted_install(root, reg, receipts, in_flight) {
+                    Ok(Some(target)) => recovered.push(target),
+                    Ok(None) => {}
+                    Err(error) => errors.push(format!("{error:#}")),
+                }
+            }
+            sync_status::invalidate_plan(root, true)?;
+            forget_inventories(root, reg["targets"].as_array().context("targets")?.iter()
+                .filter_map(|target| target["id"].as_str()))?;
+            journal["status"] = json!("interrupted");
+            write(&path, &journal)?;
+            log(root, "sync", "interrupted", "Muro stopped during sync. Check the current harness state before retrying.")?;
+        }
+    }
+    if !recovered.is_empty() || !errors.is_empty() {
+        sync_status::invalidate_plan(root, true)?;
+        let message = if errors.is_empty() {
+            format!("Verified the previous plugin installation on {}", recovered.join(", "))
+        } else {
+            format!("Plugin recovery still needed on {}", errors.join(". "))
+        };
+        log(root, "sync recovery", if errors.is_empty() { "complete" } else { "failed" }, &message)?;
+    }
+    Ok(json!({"recovered":recovered,"errors":errors}))
+}
+
+fn reconcile_interrupted_install(
+    root: &Path, reg: &Value, receipts: &mut Value, in_flight: &Value,
+) -> Result<Option<String>> {
+    let op = &in_flight["operation"];
+    if !matches!(op["kind"].as_str(), Some("install" | "update" | "reinstall"))
+        || in_flight["registry_revision"] != reg["revision"]
+    {
+        return Ok(None);
+    }
+    let target_id = str_field(op, "target_id")?;
+    let target = reg["targets"].as_array().context("targets")?.iter()
+        .find(|target| target["id"] == target_id).context("Interrupted target was removed")?;
+    if in_flight["target_hash"] != target_identity(target) || rollback_path(root, target)?.try_exists()? {
+        return Ok(None);
+    }
+    let artifact = &op["artifact"];
+    let native_id = str_field(artifact, "native_id")?;
+    let _lock = lock_target(target)?;
+    let observed = native::inventory(target, receipts);
+    observed_complete(&observed)?;
+    let entries = observed["plugins"].as_array().context("plugins")?;
+    // If a rename was interrupted before the old copy went away, let a normal plan see
+    // both copies. Do not mark the replacement as complete and orphan the old receipt.
+    if op["previous_id"].as_str().is_some_and(|previous|
+        previous != native_id && entries.iter().any(|entry| entry["id"] == previous))
+        || !entries.iter().any(|entry| entry["id"] == native_id
+            && entry["version"] == op["to_version"]
+            && (entry["enabled"] != false || op["keeps_off"] == true)
+            && installed_files_match(entry, artifact))
+    {
+        return Ok(None);
+    }
+    let name = match artifact["name"].as_str() {
+        Some(name) => name.to_owned(),
+        None => native::identity(str_field(target, "harness")?, Path::new(str_field(artifact, "path")?))?.0,
+    };
+    let mut next = receipts.clone();
+    put_install_receipt(&mut next, op, native_id, &name)?;
+    write(&root.join("receipts.json"), &next)?;
+    *receipts = next;
+    Ok(Some(text(&target["name"])))
+}
+
+fn verify_operation_inputs(
+    root: &Path, reg: &Value, currency: &projects::Currency<'_>, target: &Value, op: &Value,
+) -> Result<()> {
+    if matches!(op["kind"].as_str(), Some("remove" | "remove-marketplace")) {
+        return Ok(());
+    }
+    let a = &op["artifact"];
+    let plugin = reg["plugins"].as_array().context("plugins")?.iter()
+        .find(|plugin| plugin["id"] == op["plugin_id"]).context("Plugin disappeared")?;
+    let harness = str_field(target, "harness")?;
+    if a["retained"] != true {
+        currency.check(plugin, harness)?;
+        if let Some(distribution) = plugin["distributions"].as_array().into_iter().flatten()
+            .find(|d| d["harness"] == harness && d["project_digest"].is_string())
+        {
+            let key = if a["component"] == native::HERMES_MCP {
+                "project_companion_digest"
+            } else {
+                "project_artifact_digest"
+            };
+            ensure!(distribution[key].is_string() && distribution[key] == a["digest"],
+                "Project adapter differs from its verified archive. Check for updates before applying");
+        }
+    }
+    instructions::ensure_distribution(root, plugin, a)?;
+    ensure!(tree_hash(Path::new(str_field(a, "source")?))? == a["digest"]
+        && tree_hash(Path::new(str_field(a, "path")?))? == a["digest"],
+        "Artifact changed since plan; prepare again");
+    Ok(())
+}
+
+fn execute_operation(root: &Path, target: &Value, receipts: &mut Value, op: &Value) -> Result<()> {
+    let mut next = receipts.clone();
+    let mut install = None;
+    match str_field(op, "kind")? {
+        "remove" => {
+            native::remove(target, str_field(op, "native_id")?)?;
+            next.as_object_mut().context("receipts")?.retain(|_, receipt|
+                receipt["target_id"] != op["target_id"] || receipt["native_id"] != op["native_id"]);
+        }
+        "remove-marketplace" => {
+            let plugins: Vec<_> = op["plugins"].as_array().into_iter().flatten()
+                .filter_map(Value::as_str).collect();
+            native::remove_marketplace(target, str_field(op, "name")?, &plugins)?;
+            next.as_object_mut().context("receipts")?.retain(|_, receipt|
+                receipt["target_id"] != op["target_id"]
+                || !receipt["native_id"].as_str().is_some_and(|id| plugins.contains(&id)));
+        }
+        "activate" => native::activate(target, str_field(op, "previous_id")?)?,
+        kind @ ("install" | "update" | "reinstall") => {
+            let artifact = &op["artifact"];
+            let path = Path::new(str_field(artifact, "path")?);
+            let name = match artifact["name"].as_str() {
+                Some(name) => name.to_owned(),
+                None => native::identity(str_field(target, "harness")?, path)?.0,
+            };
+            let target_id = str_field(op, "target_id")?;
+            let plugin_id = str_field(op, "plugin_id")?;
+            let native_id = native::install(target, plugin_id, path,
+                (&name, str_field(artifact, "version")?), op["previous_id"].as_str(), kind)?;
+            let component = artifact["component"].as_str();
+            let key = put_install_receipt(&mut next, op, &native_id, &name)?;
+            if receipt_for(receipts, target_id, plugin_id, component).is_none() {
+                install = Some(key);
+            }
+        }
+        kind => bail!("Unknown planned operation: {kind}"),
+    }
+    let observed = native::inventory(target, &next);
+    let verification = match op["kind"].as_str() {
+        Some("remove") => observed_complete(&observed).and_then(|()| {
+            ensure!(!observed["plugins"].as_array().context("plugins")?.iter()
+                .any(|entry| entry["id"] == op["native_id"]), "Uninstall did not remove {}", op["name"]);
+            Ok(())
+        }),
+        Some("remove-marketplace") => observed_complete(&observed).and_then(|()| {
+            ensure!(!broken_markets(&observed).any(|market| market["name"] == op["name"]),
+                "The marketplace {} is still configured", op["name"]);
+            Ok(())
+        }),
+        _ => installed_as_planned(&observed, op),
+    };
+    if let Err(error) = verification {
+        if let Some(key) = install {
+            // Keep ownership discoverable after a first install, but keep the work pending
+            // until the host proves the bytes and state actually installed.
+            next[&key]["unverified"] = json!(true);
+            write(&root.join("receipts.json"), &next)?;
+            *receipts = next;
+        }
+        return Err(error);
+    }
+    write(&root.join("receipts.json"), &next)?;
+    *receipts = next;
+    cache_inventories(root, [(target, &observed)])
+}
+
+fn put_install_receipt(receipts: &mut Value, op: &Value, native_id: &str, name: &str) -> Result<String> {
+    let target_id = str_field(op, "target_id")?;
+    let plugin_id = str_field(op, "plugin_id")?;
+    let artifact = &op["artifact"];
+    let component = artifact["component"].as_str();
+    let key = if let Some(part) = component {
+        serde_json::to_string(&[target_id, plugin_id, part])?
+    } else {
+        receipt_key(target_id, plugin_id)
+    };
+    receipts.as_object_mut().context("receipts")?.retain(|_, receipt|
+        receipt["target_id"] != target_id || receipt["plugin_id"] != plugin_id
+        || receipt["component"].as_str() != component);
+    receipts[&key] = json!({"target_id":target_id,"plugin_id":plugin_id,"native_id":native_id,
+        "name":name,"version":op["to_version"],"digest":artifact["digest"],"path":artifact["path"],
+        "custom_instructions_digest":artifact["custom_instructions_digest"]});
+    if let Some(part) = component { receipts[&key]["component"] = json!(part); }
+    Ok(key)
+}
+
 fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Result<Value> {
     let pid = str_field(payload, "plan_id")?;
     id(pid)?;
@@ -1881,7 +2303,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         v => v.as_bool().context("skip_restore must be a boolean")?,
     };
     let path = root.join("plans").join(format!("{pid}.json"));
-    let plan = read(&path)?;
+    let plan = read(&path).context("The saved plan is unavailable. Check again before applying.")?;
     ensure!(
         plan["revision"] == reg["revision"],
         "Registry revision changed; calculate a new plan"
@@ -1927,285 +2349,158 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             0,
         );
     }
-    // Only the harnesses this plan changes are locked, and only their configuration is
-    // preserved: a harness whose folder was deleted is a blocker of the plan, never a stop
-    // for the others.
-    let changed: Vec<&Value> = reg["targets"]
-        .as_array()
-        .context("targets")?
-        .iter()
-        .filter(|t| executed.iter().any(|o| o["target_id"] == t["id"]))
-        .collect();
-    let mut target_locks = vec![];
-    for target in &changed {
-        let lock_path = Path::new(str_field(target, "root")?).join(".muro-plugin-writer.lock");
-        ensure!(!lock_path.is_symlink(), "Linked target lock is not allowed");
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_path)
-            .with_context(|| format!("Cannot lock target {}", target["name"]))?;
-        lock.try_lock_exclusive()
-            .context("Another Muro instance is updating this target")?;
-        target_locks.push(lock);
-    }
     ensure!(plan["custom_instructions_hash"] == hash(&instructions::bindings(root, reg)?),
-            "custom-instructions changed since plan; calculate a new plan");
-    // Older persisted plans fingerprinted every configured target, including disabled ones.
-    let invs = if let Some(scope) = plan.get("inventory_scope") {
+        "custom-instructions changed since plan; calculate a new plan");
+    let changed: Vec<&Value> = reg["targets"].as_array().context("targets")?.iter()
+        .filter(|target| executed.iter().any(|op| op["target_id"] == target["id"]))
+        .collect();
+    let mut locks = BTreeMap::new();
+    let mut blocked_targets = BTreeMap::new();
+    for target in &changed {
+        let target_id = str_field(target, "id")?;
+        match lock_target(target) {
+            Ok(lock) => { locks.insert(target_id, lock); }
+            Err(error) => { blocked_targets.insert(target_id, format!("{error:#}")); }
+        }
+    }
+
+    let invs = if plan["inventory_hashes"].is_object() {
+        let locked: Vec<_> = changed.iter().copied().filter(|target|
+            target["id"].as_str().is_some_and(|id| locks.contains_key(id))).collect();
+        scan_inventories(root, &locked, receipts)?
+    } else if let Some(scope) = plan.get("inventory_scope") {
         let targets = planned_targets(reg, scope.as_str())?;
         scan_inventories(root, &targets, receipts)?
     } else {
         inventories(root, reg, receipts, true)?
     };
-    ensure!(
-        hash(&invs) == str_field(&plan, "inventory_hash")?,
-        "Installed inventory changed; calculate a new plan"
-    );
+    if !plan["inventory_hashes"].is_object() {
+        ensure!(hash(&invs) == str_field(&plan, "inventory_hash")?,
+            "Installed inventory changed; calculate a new plan");
+    }
     let currency = projects::Currency::new(reg);
-    // An exclusive target got removals only because no wanted plugin was blocked when planned.
-    // Recheck that assumption for archives even when all their copies were already installed.
     for target in &changed {
-        if executed.iter().any(|op| op["kind"] == "remove" && op["target_id"] == target["id"]) {
-            for plugin in reg["plugins"].as_array().context("plugins")?.iter().filter(|p| {
-                p["targets"].as_array().is_some_and(|ids| ids.contains(&target["id"]))
-            }) {
-                currency.check(plugin, str_field(target, "harness")?)?;
+        let target_id = str_field(target, "id")?;
+        if blocked_targets.contains_key(target_id) { continue; }
+        let operations: Vec<_> = executed.iter().copied().filter(|op| op["target_id"] == target_id).collect();
+        let checked = (|| -> Result<()> {
+            let Some(inventory) = invs.as_array().context("inventory")?.iter()
+                .find(|inventory| inventory["target_id"] == target_id)
+            else { bail!("Target inventory missing; calculate a new plan") };
+            if let Some(expected) = plan["inventory_hashes"][target_id].as_str() {
+                ensure!(hash(inventory) == expected, "Installed inventory changed; calculate a new plan");
             }
+            ensure!(!rollback_path(root, target)?.try_exists()?,
+                "An interrupted update on this target still needs recovery");
+            if operations.iter().any(|op| uninstalls(op)) {
+                ensure!(!plan["blocked"].as_array().into_iter().flatten().any(|entry| entry["target_id"] == target_id),
+                    "A wanted plugin is blocked; calculate a new plan before uninstalling");
+                for plugin in reg["plugins"].as_array().context("plugins")?.iter().filter(|plugin|
+                    plugin["targets"].as_array().is_some_and(|ids| ids.contains(&target["id"])))
+                {
+                    currency.check(plugin, str_field(target, "harness")?)?;
+                }
+            }
+            for op in operations {
+                verify_operation_inputs(root, reg, &currency, target, op)?;
+            }
+            if let Ok(config) = native::config(target)
+                && config.exists()
+            {
+                write(&root.join("recovery").join(pid).join(format!("{target_id}.json")),
+                    &json!({"path":config,"contents":read(&config)?}))?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = checked {
+            blocked_targets.insert(target_id, format!("{error:#}"));
         }
     }
-    for op in executed
-        .iter()
-        .copied()
-        .filter(|o| o["kind"] != "remove" && o["kind"] != "remove-marketplace")
-    {
-        let a = &op["artifact"];
-        let plugin = reg["plugins"].as_array().context("plugins")?.iter()
-            .find(|plugin| plugin["id"] == op["plugin_id"]).context("Plugin disappeared")?;
-        let target = changed.iter().find(|target| target["id"] == op["target_id"]).context("Target disappeared")?;
-        currency.check(plugin, str_field(target, "harness")?)?;
-        instructions::ensure_distribution(root, plugin, a)?;
-        ensure!(
-            tree_hash(Path::new(str_field(a, "source")?))? == a["digest"]
-                && tree_hash(Path::new(str_field(a, "path")?))? == a["digest"],
-            "Artifact changed since plan; prepare again"
-        );
+
+    sync_status::invalidate_plan(root, false)?;
+    if changed.iter().all(|target| target["id"].as_str().is_some_and(|id| blocked_targets.contains_key(id))) {
+        let reasons = changed.iter().filter_map(|target| {
+            let reason = blocked_targets.get(target["id"].as_str()?)?;
+            Some(format!("{}: {reason}", text(&target["name"])))
+        }).collect::<Vec<_>>().join(". ");
+        bail!("{reasons}");
     }
-    // Preserve only affected configuration files, never credentials or session stores.
-    for target in &changed {
-        if let Ok(config) = native::config(target) {
-            if config.exists() {
-                write(
-                    &root
-                        .join("recovery")
-                        .join(pid)
-                        .join(format!("{}.json", str_field(target, "id")?)),
-                    &json!({"path":config,"contents":read(&config)?}),
-                )?;
-            }
-        }
-    }
-    let journal = root.join("journal.json");
-    let changed_ids = changed.iter()
-        .map(|target| str_field(target, "id"))
-        .collect::<Result<Vec<_>>>()?;
+    let changed_ids: Vec<_> = changed.iter().filter_map(|target| target["id"].as_str())
+        .filter(|id| !blocked_targets.contains_key(*id)).collect();
     let plugin_install = plan["plugin_id"].is_string();
     if plugin_install {
-        // A native command can write and then fail. Invalidate the old full-plan counts
-        // before touching the harness, including when only one of a Hermes pair succeeds.
         sync_status::invalidate_counts(root)?;
     }
     forget_inventories(root, changed_ids)?;
-    write(
-        &journal,
-        &json!({"plan_id":pid,"status":"running","completed":[]}),
-    )?;
+    let journal = root.join("journal.json");
     let mut done = vec![];
     let mut deferred = vec![];
     let mut busy_targets = BTreeSet::new();
+    let mut refresh = BTreeSet::new();
     for &op in &executed {
         let target_id = str_field(op, "target_id")?;
-        let target = reg["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|t| t["id"] == target_id)
+        let target = changed.iter().copied().find(|target| target["id"] == target_id)
             .context("Target disappeared")?;
-        if uninstalls(op) && busy_targets.contains(target_id) {
-            deferred.push(json!(format!(
-                "{} / {}: removal waits until the blocked update can run",
-                text(&target["name"]),
-                text(&op["name"])
-            )));
+        let subject = format!("{} / {}", text(&target["name"]), text(&op["name"]));
+        if let Some(reason) = blocked_targets.get(target_id) {
+            deferred.push(json!(format!("{subject}: {reason}")));
             continue;
         }
-        let result = (|| -> Result<()> {
-            // Whether this install is the first record of the plugin on the target.
-            let mut first_install = false;
-            if op["kind"] == "remove" {
-                native::remove(target, str_field(op, "native_id")?)?;
-                let keys: Vec<String> = receipts
-                    .as_object()
-                    .context("receipts")?
-                    .iter()
-                    .filter(|(_, r)| {
-                        r["target_id"] == op["target_id"] && r["native_id"] == op["native_id"]
-                    })
-                    .map(|(k, _)| k.clone())
-                    .collect();
-                for k in keys {
-                    receipts.as_object_mut().unwrap().remove(&k);
+        if uninstalls(op) && busy_targets.contains(target_id) {
+            deferred.push(json!(format!("{subject}: removal waits until the blocked update can run")));
+            continue;
+        }
+        write(&journal, &json!({"plan_id":pid,"status":"running","completed":done,"blockers":left_out,
+            "in_flight":{"operation":op,"target_hash":target_identity(target),"registry_revision":reg["revision"]}}))?;
+        let rollback = set_replacement_rollback(root, target, receipts, op);
+        let result = rollback.and_then(|rollback| {
+            match execute_operation(root, target, receipts, op) {
+                Ok(()) => {
+                    if rollback { fs::remove_file(rollback_path(root, target)?)?; }
+                    Ok(())
                 }
-            } else if op["kind"] == "remove-marketplace" {
-                let plugins: Vec<&str> = op["plugins"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect();
-                native::remove_marketplace(target, str_field(op, "name")?, &plugins)?;
-                // A copy Muro had put there from that marketplace is no longer on the harness.
-                receipts
-                    .as_object_mut()
-                    .context("receipts")?
-                    .retain(|_, r| {
-                        r["target_id"] != op["target_id"]
-                            || !plugins.iter().any(|id| r["native_id"] == *id)
-                    });
-            } else if op["kind"] == "activate" {
-                native::activate(target, str_field(op, "previous_id")?)?;
-            } else {
-                let artifact = &op["artifact"];
-                let path = Path::new(str_field(artifact, "path")?);
-                let name = match artifact["name"].as_str() {
-                    Some(name) => name.to_owned(),
-                    // A plan made before artifacts carried the name: its plugin's manifest names it.
-                    None => native::identity(str_field(target, "harness")?, path)?.0,
-                };
-                let native_id = native::install(
-                    target,
-                    str_field(op, "plugin_id")?,
-                    path,
-                    (&name, str_field(artifact, "version")?),
-                    op["previous_id"].as_str(),
-                    str_field(op, "kind")?,
-                )?;
-                let target_id = str_field(op, "target_id")?;
-                let plugin_id = str_field(op, "plugin_id")?;
-                let component = artifact["component"].as_str();
-                let key = match component {
-                    Some(part) => serde_json::to_string(&[target_id, plugin_id, part])?,
-                    None => receipt_key(target_id, plugin_id),
-                };
-                first_install = receipt_for(receipts, target_id, plugin_id, component).is_none();
-                // Each successful native install has a receipt, even when its sibling fails.
-                receipts
-                    .as_object_mut()
-                    .context("receipts")?
-                    .retain(|_, r| r["target_id"] != target_id || r["plugin_id"] != plugin_id || r["component"].as_str() != component);
-                receipts[&key] = json!({"target_id":op["target_id"],"plugin_id":op["plugin_id"],"native_id":native_id,"name":name,"version":op["to_version"],"digest":artifact["digest"],"path":artifact["path"],"custom_instructions_digest":artifact["custom_instructions_digest"]});
-                if let Some(part) = component { receipts[&key]["component"] = json!(part); }
+                Err(error) if rollback => match recover_replacement(root, target, receipts) {
+                    Ok(()) => Err(error.context("The previous Claude plugin was restored")),
+                    Err(recovery) => Err(error.context(format!("Automatic rollback needs recovery: {recovery:#}"))),
+                },
+                Err(error) => Err(error),
             }
-            if op["kind"] != "remove" && op["kind"] != "remove-marketplace" {
-                let observed = native::inventory(target, receipts);
-                if let Err(e) = installed_as_planned(&observed, op) {
-                    // A first install that fails its check is on the machine all the same: with
-                    // no receipt nothing would know it is Muro's. An update keeps the receipt of
-                    // the version it replaced, the file as it is, so a reinstall can restore it.
-                    if first_install {
-                        let _ = write(&root.join("receipts.json"), receipts);
-                    }
-                    return Err(e);
-                }
-            }
-            write(&root.join("receipts.json"), receipts)?;
-            Ok(())
-        })();
-        if let Err(e) = result {
-            if let Some(busy) = e.downcast_ref::<native::InUse>() {
-                // agy failed before replacing the old copy. Continue independent changes and
-                // leave removals on this harness for a plan that can complete its updates.
+        });
+        if let Err(error) = result {
+            refresh.insert(target_id);
+            let reason = format!("{error:#}");
+            deferred.push(json!(format!("{subject}: {reason}")));
+            if let Some(busy) = error.downcast_ref::<native::InUse>() {
                 let _ = holds::record(root, op, busy);
-                if executed.len() > 1 || allow_blocked {
-                    busy_targets.insert(target_id);
-                    deferred.push(json!(format!("{} / {}: {busy}", text(&target["name"]), text(&op["name"]))));
-                    continue;
-                }
+                busy_targets.insert(target_id);
+            } else {
+                blocked_targets.insert(target_id, format!("An earlier change on this target failed. {reason}"));
             }
-            write(
-                &journal,
-                &json!({"plan_id":pid,"status":"failed","completed":done,"left_out":deferred,"error":format!("{e:#}")}),
-            )?;
-            log(root, "sync", "failed", &format!("{e:#}"))?;
-            return Err(e);
+            write(&journal, &json!({"plan_id":pid,"status":"running","completed":done,"blockers":left_out,"left_out":deferred}))?;
+            continue;
         }
         done.push(op.clone());
-        // A hold left behind only waits for sessions that end; it never fails an operation that went through.
         let _ = holds::release(root, op);
-        write(
-            &journal,
-            &json!({"plan_id":pid,"status":"running","completed":done}),
-        )?;
+        write(&journal, &json!({"plan_id":pid,"status":"running","completed":done,"blockers":left_out,"left_out":deferred}))?;
     }
-    let post = scan_inventories(root, &changed, receipts)?;
-    for op in &done {
-        let inv = post
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|i| i["target_id"] == op["target_id"])
-            .context("Missing post-inventory")?;
-        ensure!(
-            inv["complete"] == true,
-            "Post-install inventory failed; inspect activity and rescan"
-        );
-        let entries = inv["plugins"].as_array().unwrap();
-        if op["kind"] == "remove" {
-            ensure!(
-                !entries.iter().any(|p| p["id"] == op["native_id"]),
-                "Uninstall did not remove {}",
-                op["name"]
-            );
-        } else if op["kind"] == "remove-marketplace" {
-            ensure!(
-                !broken_markets(inv).any(|b| b["name"] == op["name"]),
-                "The marketplace {} is still configured",
-                op["name"]
-            );
-        } else {
-            let entry = entries
-                .iter()
-                .find(|p| p["registry_id"] == op["plugin_id"] && p["component"] == op["artifact"]["component"]
-                    && p["version"] == op["to_version"])
-                .with_context(|| format!("Installed version did not match {}", op["name"]))?;
-            ensure!(
-                op["kind"] != "reinstall"
-                    || reinstalled_files_match(
-                        reg["targets"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .find(|t| t["id"] == op["target_id"])
-                            .and_then(|t| t["harness"].as_str())
-                            .unwrap_or(""),
-                        entry,
-                        op
-                    ),
-                "Reinstalled files of {} do not match the verified artifact",
-                op["name"]
-            );
-        }
+    let refresh: Vec<_> = changed.iter().copied().filter(|target|
+        target["id"].as_str().is_some_and(|id| refresh.contains(id))).collect();
+    if !refresh.is_empty() && let Err(error) = scan_inventories(root, &refresh, receipts) {
+        deferred.push(json!(format!("Could not refresh the affected harnesses: {error:#}")));
     }
-    let status = if deferred.is_empty() { "complete" } else if done.is_empty() { "failed" } else { "partial" };
-    write(
-        &journal,
-        &json!({"plan_id":pid,"status":status,"completed":done,"left_out":deferred}),
-    )?;
+    let status = if deferred.is_empty() && left_out.is_empty() {
+        "complete"
+    } else if done.is_empty() {
+        "failed"
+    } else {
+        "partial"
+    };
+    let all_left_out: Vec<_> = left_out.iter().chain(&deferred).cloned().collect();
+    write(&journal, &json!({"plan_id":pid,"status":status,"completed":done,"left_out":all_left_out}))?;
+
     let mut message = format!("{} operations verified", done.len());
-    if !deferred.is_empty() {
-        let reasons = deferred.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
+    if !deferred.is_empty() || !left_out.is_empty() {
+        let reasons = left_out.iter().chain(&deferred).filter_map(Value::as_str).collect::<Vec<_>>().join(". ");
         message.push_str(&format!(". Left out: {reasons}"));
     }
     log(root, "sync", status, &message)?;
@@ -2215,16 +2510,26 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         synced.dedup();
         sync_status::record_sync(root, &synced, done.len())?;
     }
-    let mut all_left_out = left_out.clone();
-    all_left_out.extend(deferred);
-    applied_snapshot(
-        root,
-        reg,
-        receipts,
-        (allow_blocked || !all_left_out.is_empty()).then_some(all_left_out.as_slice()),
-        skipped,
-        done.len(),
-    )
+    if !plugin_install && plan["inventory_scope"].is_null() {
+        // The per-operation checks already observed the changed targets; the others were
+        // read during preflight. Reuse those observations when publishing remaining work.
+        let publish = (|| {
+            let observed = enabled_observations(reg, &inventories(root, reg, receipts, false)?)?;
+            let remaining = self::plan(root, reg, receipts, None, None, None, Some(observed))?;
+            persist_plan(root, reg, &remaining, (None, None, None), None)
+        })();
+        if let Err(error) = publish {
+            log(root, "plan", "failed", &format!("Refresh after sync: {error:#}"))?;
+        }
+    }
+    if done.is_empty() && !allow_blocked {
+        bail!("{message}");
+    }
+    let mut result = applied_snapshot(root, reg, receipts,
+        (allow_blocked || !all_left_out.is_empty()).then_some(all_left_out.as_slice()), skipped, done.len())?;
+    result["status"] = json!(status);
+    result["failures"] = json!(deferred);
+    Ok(result)
 }
 fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<Value> {
     let kind = str_field(p, "kind")?;
@@ -2298,6 +2603,34 @@ fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_recognizes_an_interrupted_install_only_from_verified_installed_bytes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("registry");
+        let profile = temporary.path().join("profile");
+        let source = temporary.path().join("source");
+        fs::create_dir(&profile).unwrap();
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("package.json"), r#"{"name":"demo","version":"1.0.0","type":"module","main":"index.js"}"#).unwrap();
+        fs::write(source.join("index.js"), "export default async () => ({})").unwrap();
+        let target = json!({"id":"oc","name":"OpenCode","harness":"opencode","root":profile,
+            "executable":"","enabled":true,"exclusive":false});
+        let saved = request(&root, "save_target", json!({"revision":0,"target":target})).unwrap();
+        let saved = request(&root, "save_plugin", json!({"revision":saved["registry"]["revision"],
+            "plugin":{"id":"demo","name":"Demo","source":source,"policy":"head","pinned_version":"",
+                "targets":["oc"],"distributions":[{"harness":"opencode","path":source,"version":"1.0.0"}]}})).unwrap();
+        let plan = request(&root, "plan", json!({})).unwrap();
+        let op = &plan["operations"][0];
+        write(&profile.join("opencode.json"), &json!({"plugins":[op["artifact"]["native_id"]]})).unwrap();
+        let journal = root.join("journal.json");
+        write(&journal, &json!({"status":"running","plan_id":plan["id"],"completed":[],
+            "in_flight":{"operation":op,"target_hash":target_identity(&target),
+                "registry_revision":saved["registry"]["revision"]}})).unwrap();
+
+        assert_eq!(request(&root, "recover_sync", json!({})).unwrap()["recovered"], json!(["OpenCode"]));
+        assert_eq!(read(&journal).unwrap()["status"], "interrupted");
+        assert_eq!(request(&root, "plan", json!({})).unwrap()["operations"], json!([]));
+    }
     #[test]
     fn snapshots_read_cli_observations_without_running_the_host_and_use_current_ownership() {
         let data = tempfile::tempdir().unwrap();
@@ -2446,17 +2779,16 @@ mod tests {
         assert_eq!(error.to_string(), "Sample must list Claude Code to take over the copy there");
     }
     #[test]
-    fn reinstall_check_compares_installed_files_with_the_artifact() {
+    fn verification_compares_installed_files_with_the_artifact_and_requires_a_path() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join("SKILL.md"), "ORIGINAL").unwrap();
         let op = json!({"artifact":{"digest":tree_hash(tmp.path()).unwrap()}});
         let entry = json!({"path":tmp.path()});
-        assert!(reinstalled_files_match("claude-code", &entry, &op));
+        assert!(installed_files_match(&entry, &op["artifact"]));
         fs::write(tmp.path().join("SKILL.md"), "BROKEN").unwrap();
-        assert!(!reinstalled_files_match("claude-code", &entry, &op));
-        assert!(!reinstalled_files_match("claude-code", &json!({"path":tmp.path().join("missing")}), &op));
-        assert!(reinstalled_files_match("codex", &json!({"path":""}), &op));
-        assert!(reinstalled_files_match("hermes", &entry, &op));
+        assert!(!installed_files_match(&entry, &op["artifact"]));
+        assert!(!installed_files_match(&json!({"path":tmp.path().join("missing")}), &op["artifact"]));
+        assert!(!installed_files_match(&json!({"path":""}), &op["artifact"]));
     }
     #[test]
     fn a_claude_code_plugin_without_a_manifest_is_prepared_under_its_resolved_name_and_version() {
