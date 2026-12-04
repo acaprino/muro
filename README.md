@@ -56,7 +56,7 @@ Your list says which plugin goes on which harness. The strip at the top of **Syn
 - If an Antigravity session holds a plugin folder, Sync applies the other ready installs and updates, then retries the deferred update. Activity names changes that failed or were deferred. Codex plugins marked as installed by default stay installed.
 - A check right after a sync finds nothing to do.
 
-<img src="docs/assets/screenshots/sync-in-sync.png" alt="Sync page after a sync: Everything is in sync, with the last check and last sync times, and every plugin's installed version in each harness column." width="880">
+<img src="docs/assets/screenshots/sync-in-sync.png" alt="Sync page after a sync: the status row says In sync beside the last check and last sync times, each harness column says In sync, and every plugin's installed version is ticked in its harness column." width="880">
 
 <img src="docs/assets/screenshots/review.png" alt="The Review changes sheet: one plugin is updated on Claude Code, old-snippets is removed from it, test-runner is installed on OpenCode, and docs-writer is listed under Not ready yet because OpenCode has no version of it." width="880">
 
