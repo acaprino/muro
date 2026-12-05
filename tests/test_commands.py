@@ -200,7 +200,6 @@ def test_validate_refuses_a_command_name_without_the_plugin_prefix(tmp_path, cap
     ("entries.json", "null", "entries.json must be an object"),
     ("entries.json", "{", "entries.json is not valid JSON"),
     ("entries.json", r'{"entries":[{"name":"\ud800"}]}', "entries.json contains an invalid Unicode escape"),
-    ("entries.json", '{"entries":' + '[' * 3000 + '0' + ']' * 3000 + '}', "entries.json is nested too deeply"),
     ("sources.json", '{"plugin": null}', "plugin must be an object"),
 ])
 def test_validate_fails_cleanly_on_malformed_catalog_files(tmp_path, capsys, filename, value, message):
@@ -208,6 +207,22 @@ def test_validate_fails_cleanly_on_malformed_catalog_files(tmp_path, capsys, fil
     (package / filename).write_text(value, encoding="utf-8")
     assert main(["--manifest", str(package / "sources.json"), "--validate"]) == 1
     assert message in capsys.readouterr().err
+
+
+def test_validate_reports_a_decoder_nesting_failure(tmp_path, capsys, monkeypatch):
+    package = copy_fixture(tmp_path / "package")
+    nested = '{"entries":[[0]]}'
+    (package / "entries.json").write_text(nested, encoding="utf-8")
+    decode = json.loads
+
+    def decode_with_nesting_failure(text, *args, **kwargs):
+        if text == nested:
+            raise RecursionError("decoder nesting limit")
+        return decode(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", decode_with_nesting_failure)
+    assert main(["--manifest", str(package / "sources.json"), "--validate"]) == 1
+    assert "entries.json is nested too deeply" in capsys.readouterr().err
 
 
 def test_guide_and_coordinator_validate_command_names_and_entries(tmp_path):

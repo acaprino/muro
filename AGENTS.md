@@ -355,8 +355,8 @@ installation, publication or replacement of existing dist output without request
 - `delivery.json` (optional) and `prompts/delivery.md`: what each part of each
   source becomes in this package, decided by the host AI at intake and reviewed
   at harmonization. Every decision has `{source, content, form, targets, reason}`.
-  The `command` form also names its shortcut in `command`. Forms are `capability`,
-  `always-on`, `hook`, `mcp-server`, `package-tool`, `command` and `dropped`. The `always_on`
+  The `command` form also names its shortcut in `command`. A decision has form `capability`,
+  `always-on`, `hook`, `mcp-server`, `package-tool`, `command` or `dropped`. The `always_on`
   session text (the contributing sources' own words plus marked coexistence
   lines; at most 6000 characters for each source with an `always-on` decision,
   owner rule of 2026-11-12: the limit is proportional to the intakes that go
