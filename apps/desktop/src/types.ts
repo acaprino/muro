@@ -66,7 +66,7 @@ export type ActivityFilter = 'all'|'sync'|'ai'|'problems';
 export interface ProjectMeta { schema:number; name:string; slug:string; version:string; author:string; created:string; changed:string; repository:{url:string;branch:string;tag_prefix:string}|null; builtin:boolean }
 /** What the action `projects` returns for each listed project: its id and file, then what `muro project info` knows in short (a count the runtime does not send is absent), or `error` when the file is missing or invalid. */
 export interface ProjectSummary extends ProjectFile { project?:ProjectMeta; plugin?:{name:string;slug:string;version:string}; inputs?:number; capabilities?:number; entries?:number; examples?:number; records?:number; runs?:number; digest?:string; built_with_muro?:string|null; muro_version?:string|null; export_harnesses?:string[]; error?:string }
-export type DecisionForm = 'capability'|'always-on'|'hook'|'mcp-server'|'package-tool'|'dropped';
+export type DecisionForm = 'capability'|'always-on'|'hook'|'mcp-server'|'package-tool'|'command'|'dropped';
 export interface ProjectInput { id:string; url:string|null; pin:string; release:string|null; commit:string|null; license:string|null; paths:string[]; became:Record<DecisionForm,number> }
 export interface ProjectDecision { source:string; content:string; form:DecisionForm; targets:string[]; reason:string }
 export interface ProjectRecord { id:string; date:string; subjects:string[]; text:string; author:'muro'|'you'; binding:boolean }

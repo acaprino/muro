@@ -14,6 +14,16 @@
       "reason": "Breadth: each procedure applies only when its own outcome is asked. Timing: on demand. Fit: five roles; the selected files define no hook and no text for every session."
     },
     {
+      "source": "editorial-desk",
+      "content": "commands/check.md (/check: check the facts of the open draft)",
+      "form": "command",
+      "command": "pressroom-check",
+      "targets": [
+        "fact-check"
+      ],
+      "reason": "Its users type /check on every draft before it goes out; the work is the fact-check capability's story.fact-check intent, and the command only starts it."
+    },
+    {
       "source": "scroll-stories",
       "content": "skills/scroll-stories/SKILL.md (pacing limits, the GSAP and the CSS-only build)",
       "form": "capability",
@@ -41,5 +51,17 @@
     "intake_only_paths": [
       "custom-instructions/plain-words.md"
     ]
-  }
+  },
+  "commands": [
+    {
+      "name": "pressroom-check",
+      "description": "Check the factual claims of the current draft against its sources.",
+      "task": "Check the factual claims of my current draft against the sources it cites, and report each claim as supported, unsupported or not checked.",
+      "capabilities": [
+        "fact-check"
+      ],
+      "reason": "Carries editorial-desk's /check, which its users run on every draft.",
+      "argument_hint": "[draft file or section]"
+    }
+  ]
 }

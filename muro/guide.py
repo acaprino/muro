@@ -9,10 +9,12 @@ from .custom_instructions import provenance_ids
 from pathlib import Path
 import re
 
-from .core import parse_router, validate_capabilities_and_router
+from .core import (catalog_source_ids, parse_router, read_json_object, validate_capabilities_and_router,
+                   validate_plugin_identity)
 from .credentials import USED_BY, declared_credentials, in_order
-from .delivery import allows_empty_catalog, load_delivery, session_text, unregistered_active_hooks, validate_delivery
-from .entries import load_entries, validate_entries
+from .delivery import (allows_empty_catalog, discovery_errors, load_delivery, session_text, unregistered_active_hooks,
+                       validate_delivery)
+from .entries import load_entries
 from .factory import prompts_dir
 from .routing import (catalog_digest, catalog_entries, resolve_selection, selection_step_id, step_capability,
                       validate_classification, validate_stack)
@@ -89,6 +91,9 @@ _I18N: dict[str, dict[str, str]] = {
         "form_hook": "active hook",
         "form_mcp-server": "MCP server registered by the plugin",
         "form_package-tool": "tool of the package's MCP server",
+        "form_command": "command the user types",
+        "commands_h3": "Commands the user types",
+        "commands_note": "The model is not offered them. Each INSTALL.md says how its host types them, or why it carries none.",
         "form_dropped": "not carried",
         "always_on_h3": "Text added to every session",
         "always_on_note": "characters, paid by every session on hosts that register it.",
@@ -216,6 +221,9 @@ _I18N: dict[str, dict[str, str]] = {
         "form_hook": "hook attivo",
         "form_mcp-server": "server MCP registrato dal plugin",
         "form_package-tool": "strumento del server MCP del pacchetto",
+        "form_command": "comando digitato dall'utente",
+        "commands_h3": "Comandi digitati dall'utente",
+        "commands_note": "Il modello non li riceve tra le sue scelte. Ogni INSTALL.md dice come li digita il suo host, o perché non ne porta nessuno.",
         "form_dropped": "non incluso",
         "always_on_h3": "Testo aggiunto a ogni sessione",
         "always_on_note": "caratteri, pagati da ogni sessione sugli host che lo registrano.",
@@ -514,6 +522,15 @@ def _sources_html(sources: list[dict], delivery: dict | None = None, tr: dict | 
             parts.append(f'<p><strong>{_text(wiring["host"])} · {_text(wiring["event"] + matcher)}</strong> → '
                          f'{_text(wiring["capability"])}<br><code>{_text(" ".join(wiring["run"]))}</code></p>')
         parts.append('</article>')
+    if delivery.get('commands'):
+        parts.extend(['<article class="source-entry">', f'<h3>{_text(tr["commands_h3"])}</h3>',
+                      f'<p>{_text(tr["commands_note"])}</p>'])
+        for command in delivery['commands']:
+            hint = f' {command["argument_hint"]}' if command.get('argument_hint') else ''
+            parts.append(f'<p><strong><code>{_text(command["name"] + hint)}</code></strong> → '
+                         f'{_text(", ".join(command["capabilities"]))}<br>{_text(command["description"])}<br>'
+                         f'{_text(command["task"])}</p>')
+        parts.append('</article>')
     parts.append('</div>')
     return '\n'.join(parts)
 
@@ -664,14 +681,21 @@ def guide_data(dist: Path, plugin: dict, sources: list[dict], *, packaged: bool 
     checked against (None without one). The time a page was generated is the page's, not part of this.
     Validates as the build does and raises ValueError on an invalid catalog.
     """
+    errors = validate_plugin_identity(plugin)
+    if errors:
+        raise ValueError('Invalid guide plugin: ' + '; '.join(errors))
     capabilities = parse_capabilities(dist / 'capabilities')
     rows = parse_router(dist / 'ROUTER.md')
-    source_ids = {source['id'] for source in sources}
+    source_ids = catalog_source_ids(sources)
     delivery = load_delivery(dist, packaged=packaged)
     errors = (unregistered_active_hooks(capabilities) if delivery is None
               else validate_delivery(delivery, capabilities, source_ids))
     if errors:
         raise ValueError('Invalid guide delivery: ' + '; '.join(errors))
+    entries_doc = load_entries(dist)
+    errors = discovery_errors(delivery, entries_doc, capabilities, plugin)
+    if errors:
+        raise ValueError('; '.join(errors))
     errors = validate_capabilities_and_router(
         capabilities, rows, provenance_ids(source_ids, delivery), plugin_slug=plugin.get('slug'),
         allow_empty=allows_empty_catalog(delivery, capabilities, source_ids),
@@ -685,7 +709,7 @@ def guide_data(dist: Path, plugin: dict, sources: list[dict], *, packaged: bool 
     manifest_file = dist / 'sources.json'
     stack_conflicts = None
     if manifest_file.is_file():
-        m_doc = json.loads(manifest_file.read_text(encoding='utf-8'))
+        m_doc = read_json_object(manifest_file)
         if isinstance(m_doc.get('stack'), dict):
             stack_conflicts = m_doc['stack'].get('conflicts')
     examples = _examples(dist, rows, by_id, digest, stack_conflicts=stack_conflicts)
@@ -696,11 +720,6 @@ def guide_data(dist: Path, plugin: dict, sources: list[dict], *, packaged: bool 
         entry['checks'] = list(cap.checks)
         entry['intent_checks'] = {key: list(names) for key, names in cap.intent_checks.items()}
         entry['check_conditions'] = dict(cap.check_conditions)
-    entries_doc = load_entries(dist)
-    if entries_doc is not None:
-        errors = validate_entries(entries_doc, capabilities, plugin)
-        if errors:
-            raise ValueError('Invalid discovery entries: ' + '; '.join(errors))
     system_prompt = injected_text(session_text(delivery), plugin, capabilities,
                                   entries_doc['entries'] if entries_doc else None)
     return {
@@ -716,12 +735,12 @@ def guide_data(dist: Path, plugin: dict, sources: list[dict], *, packaged: bool 
 
 def write_release_guide(dist: Path, plugin: dict, sources: list[dict]) -> Path:
     """Read the actual packaged artifacts, then generate the mandatory GUIDE.html."""
+    shown = guide_data(dist, plugin, sources)
     lang = plugin.get('language', 'en')
     if lang not in _I18N:
         raise ValueError(f"Unsupported guide language: {lang}")
     tr = _I18N[lang]
     graph_library, graph_script = _graph_library()
-    shown = guide_data(dist, plugin, sources)
     delivery, catalog, examples = shown['delivery'], shown['capabilities'], shown['examples']
     credentials = declared_credentials(delivery)
     public_sources = shown['sources']

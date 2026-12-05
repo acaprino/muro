@@ -15,7 +15,7 @@ keyword checker, scoring script or fixed checklist to perform it for you.
   change must be listed with the collision that required it ("Changes for
   coexistence"); a rewrite without a recorded collision is a finding.
 - **Delivery decisions.** Every source has a decision; every decided form
-  (capability, always-on, hook, mcp-server, package-tool, dropped) still has something real behind it,
+  (capability, always-on, hook, mcp-server, package-tool, command, dropped) still has something real behind it,
   and the reason recorded still matches what the source says.
 - **Server judgments.** Where `delivery.json` has a `server_review`, re-read it
   against the pinned code, where the code wins over a description: each `effect`
@@ -31,6 +31,11 @@ keyword checker, scoring script or fixed checklist to perform it for you.
 - **Harmonization records.** Merges, alternatives, handoffs and conflicts still
   describe the capabilities as they stand; a graph edge whose reason is gone is
   a finding. Role labels and manifest order still confer no authority.
+- **Commands the user types.** Each declared command still starts the
+  capabilities that do its work, its task asks what they do, and each command a
+  source ships has a decision. For form `command`, check the named shortcut
+  against the source's request and all the decision's targets. Flag lost targets,
+  reserved names and tasks that carry rules belonging in a capability.
 - **Merged capabilities and explicit steps.** Every merged capability routes
   differing sub-cases or source methods through explicit `when <condition> →
   <source/section>` branches rather than flattened or averaged prose, preserves

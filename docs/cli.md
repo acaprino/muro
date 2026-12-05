@@ -49,9 +49,9 @@ install cannot find them (ADR-0021 §5). Without installing anything,
 
 ### `muro validate [--manifest PATH]`
 
-Validates capabilities, `ROUTER.md`, `entries.json`, `delivery.json` and
-intake-only path references. Prints `OK: capabilities and ROUTER.md valid` or
-one error per line.
+Validates package identity, capabilities, `ROUTER.md`, discovery entries,
+delivery declarations (including command names and references), and intake-only
+path references. Prints `OK: capabilities and ROUTER.md valid` or one error per line.
 
 ```sh
 muro validate --manifest tests/fixtures/package/sources.json
@@ -79,8 +79,8 @@ muro check-sources --manifest <package>/sources.json
 
 Validates everything, then builds a release into `dist/<slug>/` beside the
 manifest (or under `--out`). Refuses an output that already exists. Each
-`--host-root` is an installed-plugins directory checked for identity
-collisions.
+`--host-root` is a supplied host directory checked for collisions with
+installed plugin identities, skills, and typed commands.
 
 ```sh
 muro build --manifest <package>/sources.json --out /tmp/stage
@@ -521,7 +521,7 @@ shows:
 | --- | --- |
 | `project` | `project.json` as it is |
 | `plugin` | `{name, slug, version, description}` of `sources.json` |
-| `inputs` | per source `{id, url, pin, release, commit, license, paths, became}`: `url` is its public https address and `release` its published release, `null` when it has none (a local checkout path never shows); `paths` are its `selected_paths`; `became` counts its `delivery.json` decisions by form, `{capability, always-on, hook, mcp-server, package-tool, dropped}` |
+| `inputs` | per source `{id, url, pin, release, commit, license, paths, became}`: `url` is its public https address and `release` its published release, `null` when it has none (a local checkout path never shows); `paths` are its `selected_paths`; `became` counts its `delivery.json` decisions by form, `{capability, always-on, hook, mcp-server, package-tool, command, dropped}` |
 | `decisions` | the decisions of `delivery.json` as they are (empty without one) |
 | `records`, `history`, `changelog` | `records.json`'s records, `history.json`'s runs, `CHANGELOG.md` as text |
 | `prompts` | `[{file, text}]`: `intake.md`, `harmonizer.md`, `delivery.md` and `classify.md`, the package's own folder or else the factory's (`prompts_dir`, as the build resolves them) |

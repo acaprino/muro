@@ -63,7 +63,7 @@ def test_compact_plan_fits_inline_and_keeps_what_the_ai_needs(tmp_path):
     assert data["mode"] == "classification-required"
     assert data["context"]["task"] == task
     assert len(data["context"]["catalog_digest"]) == 64
-    assert len(data["instructions"]) < 800 and "SKILL.md" in data["instructions"]  # a pointer, not the rules
+    assert len(data["instructions"]) < 800 and "prompts/classify.md" in data["instructions"]
     assert not Path(data["state_dir"]).is_relative_to(consumer)
     entries = {e["id"]: e for e in json.loads(full)["catalog"]}
     assert len(entries) == 8
@@ -146,20 +146,22 @@ def test_first_write_keeps_state_outside_project(tmp_path):
     assert not (consumer / ".pressroom").exists()
 
 
-def test_skill_embeds_rules_uses_one_line_calls_and_preapproves_them_on_claude_code(portable_project, tmp_path):
+def test_skill_shares_rules_uses_one_line_calls_and_preapproves_them_on_claude_code(portable_project, tmp_path):
     release = build_release(portable_project / "sources.json", portable_project, tmp_path / "out")
     classify = (release / "prompts" / "classify.md").read_text(encoding="utf-8")
     for host in ("claude-code", "codex", "pi", "opencode", "hermes"):
         text = (release / "adapters" / host / "skills" / "muro" / "SKILL.md").read_text(encoding="utf-8")
         front, body = text.split("---", 2)[1], text.split("---", 2)[2]
-        assert "## Classification rules" in body
-        assert "semantic decision" in body and "catalog_digest" in body
+        assert "`prompts/classify.md`" in body and "catalog_digest" in body
+        assert "Copied from `prompts/classify.md`" not in body
+        assert (release / "adapters" / host / "skills" / "muro" / "prompts" / "classify.md").is_file()
         assert "plan --compact --brief" in body          # the umbrella starts from the index
         assert "--focus <ids>" in body and "marked `brief`" in body
-        assert "the plan covers the whole request" in " ".join(body.split())
+        assert "The plan covers the whole request" in " ".join(body.split())
         assert ".muro/classification.json" not in body
         assert "coordinate" in body and "--classification-json" in body
-        assert len(text.splitlines()) < 500 and len(text) < 20000
+        # The compact skill plus the tool calls and next-call arguments of the live host fixes (2026-12-03).
+        assert len(text.splitlines()) <= 100
         if host == "claude-code":
             line = next(ln for ln in front.splitlines() if ln.startswith("allowed-tools:"))
             assert "Bash(python ${CLAUDE_PLUGIN_ROOT}/skills/muro/muro.py *)" in line

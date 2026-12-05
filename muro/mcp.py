@@ -9,13 +9,10 @@ stdin/stdout, one message per line.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__
-from .jsonrpc import (METHOD_NOT_FOUND, PARSE_ERROR, PROTOCOL_VERSION, error, read_messages,
-                      result, tool_result, write_message)
+from .jsonrpc import capture_command as _captured, serve_tools
 
 _PREPARED = ("Read PROMPT.md and the evidence it names in the returned directory, do the "
              "judgment yourself, write the resulting files into the package directory with "
@@ -112,7 +109,6 @@ def call_tool(name: str, arguments: dict[str, Any], default_manifest: Path,
 
     if allowed is not None and name not in allowed:
         return 1, f"This server does not serve the tool {name}"
-    _captured = cli._captured  # the one capture helper, exception net included
     manifest_arg = Path(arguments.get("manifest") or default_manifest)
 
     def with_manifest(run: Callable[[dict, Path, Path], int]) -> tuple[int, str]:
@@ -184,41 +180,3 @@ def serve(default_manifest: Path, tools: frozenset[str] | None = None) -> int:
     """Serve MCP on stdio until stdin closes: every tool, or only `tools` (listed and callable alike)."""
     return serve_tools("muro", tool_definitions(tools),
                        lambda name, arguments: call_tool(name, arguments, default_manifest, tools))
-
-
-def serve_tools(server_name: str, definitions: list[dict], dispatch: Callable) -> int:
-    for message in read_messages(sys.stdin):
-        if message is None:
-            write_message(error(None, PARSE_ERROR, "Parse error"))
-            continue
-        method = message.get("method")
-        msg_id = message.get("id")
-        if method and method.startswith("notifications/"):
-            continue
-        if method == "initialize":
-            params = message.get("params") or {}
-            write_message(result(msg_id, {
-                "protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": server_name, "version": __version__},
-            }))
-            continue
-        if method == "ping":
-            write_message(result(msg_id, {}))
-            continue
-        if method == "tools/list":
-            write_message(result(msg_id, {"tools": definitions}))
-            continue
-        if method == "tools/call":
-            params = message.get("params") or {}
-            name = params.get("name", "")
-            arguments = params.get("arguments") or {}
-            try:
-                code, text = dispatch(name, arguments)
-            except Exception as exc:  # a tool bug must not kill the server
-                code, text = 1, f"{type(exc).__name__}: {exc}"
-            write_message(result(msg_id, tool_result(text or f"exit {code}", code != 0)))
-            continue
-        if msg_id is not None:
-            write_message(error(msg_id, METHOD_NOT_FOUND, f"Method not found: {method}"))
-    return 0

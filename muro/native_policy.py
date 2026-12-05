@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .commands import ARGUMENTS
+
 
 def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -75,10 +77,17 @@ function activeAnchor(slug, name) {
 
 
 def write_pi_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[dict] = (), *,
-                     reminder: str = "") -> None:
-    """Expose the skills and, when declared, one structured Pi system-prompt section, turn reminder and MCP servers."""
+                     reminder: str = "", prompts: dict[str, str] | None = None) -> None:
+    """Expose the skills and, when declared, one structured Pi system-prompt section, turn reminder, MCP servers and
+    the commands the user types as prompt templates (`prompts`: file stem to Markdown; ADR-0044)."""
     manifest = {"name": plugin["slug"], "version": plugin["version"], "type": "module",
                 "pi": {"skills": ["./skills"], "extensions": []}}
+    if prompts:
+        # With a `pi` manifest Pi loads only the resource types it lists, so the templates are listed.
+        manifest["pi"]["prompts"] = ["./prompts"]
+        (root / "prompts").mkdir()
+        for name, text in prompts.items():
+            (root / "prompts" / f"{name}.md").write_text(text, encoding="utf-8", newline="\n")
     if reminder:
         (root / "reminder.md").write_text(reminder, encoding="utf-8", newline="")
     if has_policy or reminder:
@@ -146,8 +155,9 @@ def _packaged_skills(root: Path) -> list[dict]:
 
 
 def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[dict] = (), *,
-                           reminder: str = "") -> None:
-    """A dependency-free OpenCode V2 plugin: skills, optional outgoing system text, turn reminder and MCP servers."""
+                           reminder: str = "", commands: list[dict] = ()) -> None:
+    """A dependency-free OpenCode V2 plugin: skills, optional outgoing system text, turn reminder, MCP servers and
+    the commands the user types (`commands`: name, description and the text sent, with `$ARGUMENTS`; ADR-0044)."""
     _write_json(root / "package.json", {"name": plugin["slug"], "version": plugin["version"],
                                        "type": "module", "exports": {".": "./index.js"}})
     _write_json(root / "skills.json", _packaged_skills(root))
@@ -189,6 +199,40 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
       }
     });
 ''' if servers else ""
+    command_setup = ""
+    if commands:
+        _write_json(root / "commands.json", list(commands))
+        label = json.dumps(plugin["name"])
+        command_setup = f'''    try {{
+      if (typeof ctx.command?.transform !== "function" || typeof ctx.session?.prompt !== "function") {{
+        console.warn({label} + ": this OpenCode offers no command API or prompt handoff, so its commands are not registered");
+        return;
+      }}
+      const commands = JSON.parse(readFileSync(new URL("./commands.json", import.meta.url), "utf8"));
+      const marker = {json.dumps(ARGUMENTS)};
+      await ctx.command.transform((editor) => {{
+        for (const {{name, description, text}} of commands) {{
+          editor.add({{name, description, execute: async ({{sessionID, prompt, delivery}}) => {{
+            const words = typeof prompt?.text === "string" ? prompt.text : "";
+            const offset = text.indexOf(marker);
+            const request = {{...prompt, sessionID, delivery, text: text.replace(marker, () => words)}};
+            // Prompt attachments carry spans into the user's original text.
+            for (const kind of ["files", "agents", "skills"]) {{
+              if (!request[kind]) continue;
+              request[kind] = request[kind].map((attachment) => {{
+                const mention = attachment.mention;
+                if (!mention) return attachment;
+                return {{...attachment, mention: {{...mention, start: mention.start + offset, end: mention.end + offset}}}};
+              }});
+            }}
+            await ctx.session.prompt(request);
+          }}}});
+        }}
+      }});
+    }} catch (error) {{
+      console.warn({label} + ": its commands are not registered:", error);
+    }}
+'''
     path_import = 'import path from "node:path";\n' if reminder else ''
     (root / "index.js").write_text(
         'import { readFileSync } from "node:fs";\n'
@@ -203,4 +247,5 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
         '        editor.add({...skill, path: fileURLToPath(new URL(skill.path, import.meta.url))});\n'
         '      }\n'
         '    });\n'
-        + policy_hooks + reminder_hooks + server_setup + '  },\n};\n', encoding="utf-8", newline="\n")
+        + policy_hooks + reminder_hooks + server_setup + command_setup + '  },\n};\n', encoding="utf-8",
+        newline="\n")

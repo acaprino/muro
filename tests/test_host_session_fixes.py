@@ -107,7 +107,7 @@ def test_a_wrong_call_says_what_to_pass(tmp_path):
     assert "absolute path" in refused(launcher, action="plan", project="consumer", task="Check the claims")
     unknown = refused(launcher, action="plan", project=str(project), classification={})
     assert "Unknown argument classification" in unknown and "payload" in unknown    # the names it does take
-    assert "plan, resume, step" in refused(launcher, action="start", project=str(project))
+    assert "plan, resume, inputs, step" in refused(launcher, action="start", project=str(project))
     assert "takes no payload" in refused(launcher, action="resume", project=str(project), payload={})
     assert "as an object and not as text" in refused(launcher, action="plan", project=str(project), task="x",
                                                       payload="the decision")
@@ -253,18 +253,20 @@ def test_every_host_skill_gives_the_tool_calls_and_says_the_method_is_in_the_ste
     entries = json.loads((FIXTURE / "entries.json").read_text(encoding="utf-8"))["entries"]
     plugin = {"slug": "pressroom", "name": "Pressroom", "command": "pressroom", "version": "0.1.0"}
     for host in ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot"):
-        for entry in (None, entries[2]):
-            text = _skill(plugin, host, capabilities=capabilities, classify_prompt="# Rules", entry=entry, entries=entries)
-            flat = " ".join(text.split())
-            assert "This file holds no method" in flat and "size is no reason to skip the calls" in flat, host
-            assert '{"action": "plan", "project": "<project>", "task": "<user task>", "focus": [' in flat, host
-            assert '"action": "step", "project": "<project>", "map_id": "<map_id>", "capability": "<step_id>"' in flat
-            assert '"action": "record", "project": "<project>", "direct": true' in flat, host
-            assert "`payload` is the JSON object itself, never its text, and every output value is text" in flat
-            for field in ("submit_arguments", "submit_check_arguments", "submit_complete_arguments", "needs_to_judge"):
-                assert f"`{field}`" in flat, (host, field)
-            assert "lists its tools by name" in flat, host
-    assert '"focus": ["pressroom-desk", "<another pressroom- skill>"]' in flat
-    # A package without entries reads the index first and names capabilities.
-    alone = " ".join(_skill(plugin, "codex", capabilities=capabilities, classify_prompt="# Rules").split())
+        # An entry links to the main skill's coordinated work, which gives the calls once (ADR-0037, 2026-12-05).
+        narrow = _skill(plugin, host, capabilities=capabilities, entry=entries[2], entries=entries)
+        assert "(../pressroom/SKILL.md#coordinated-work)" in narrow, host
+        flat = " ".join(_skill(plugin, host, capabilities=capabilities, entries=entries).split())
+        assert "This file holds no method" in flat and "size is no reason to skip the calls" in flat, host
+        assert '{"action": "plan", "project": "<project>", "task": "<user task>", "focus": [' in flat, host
+        assert '"action": "step", "project": "<project>", "map_id": "<map_id>", "capability": "<step_id>"' in flat
+        assert '"action": "record", "project": "<project>", "direct": true' in flat, host
+        assert "`payload` is the JSON object itself, never its text, and every output value is text" in flat
+        for field in ("submit_arguments", "submit_check_arguments", "submit_complete_arguments", "needs_to_judge"):
+            assert f"`{field}`" in flat, (host, field)
+        assert "lists its tools by name" in flat, host
+    assert '"focus": ["<pressroom- skill>", "<another pressroom- skill>"]' in flat
+    # A package without entries reads the index first, names capabilities and links its independent procedures.
+    alone = " ".join(_skill(plugin, "codex", capabilities=capabilities).split())
     assert '"task": "<user task>"}`, with `"focus": ["<capability id>"]` to read capabilities in full' in alone
+    assert "Beyond the procedures linked above, this file holds no method" in alone

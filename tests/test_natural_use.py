@@ -43,9 +43,11 @@ def _skills():
     entry = {"name": "pressroom-stories", "description": "Use when writing a story.",
              "capabilities": [caps[0].id]}
     for host in ("claude-code", "codex", "pi", "opencode", "hermes"):
-        yield host, _flat(_skill(PLUGIN, host, capabilities=caps, classify_prompt="# Rules", entries=[entry]))
-        yield host, _flat(_skill(PLUGIN, host, capabilities=caps, classify_prompt="# Rules", entry=entry,
-                                 entries=[entry]))
+        umbrella = _skill(PLUGIN, host, capabilities=caps, entries=[entry])
+        yield host, _flat(umbrella)
+        narrow = _skill(PLUGIN, host, capabilities=caps, entry=entry, entries=[entry])
+        assert "(../pressroom/SKILL.md#coordinated-work)" in narrow
+        yield host, _flat(narrow + umbrella)
 
 
 def test_every_skill_comes_back_for_later_work_and_speaks_of_the_work():
@@ -54,9 +56,9 @@ def test_every_skill_comes_back_for_later_work_and_speaks_of_the_work():
         assert "a part of a larger task you are doing" in text and "invoke this skill again" in text, host
         # Live run of 2026-11-27: a follow-up that ran the launcher without invoking the skill again was
         # denied, because a skill pre-approves its calls only in the turn that invokes it.
-        assert "the invocation is what lets the host run its launcher calls" in text, host
+        assert "The invocation is what lets the host run its launcher calls" in text, host
         assert "Speak to the user about the work" in text, host
-        assert "run them without announcing or recapping them" in text, host
+        assert "without announcing or recapping them" in text, host
 
 
 def test_work_the_user_asked_for_is_confirmed_in_the_classification_call():
@@ -83,14 +85,13 @@ def test_the_first_call_names_every_area_the_result_needs():
     caps = parse_capabilities(FIXTURE / "capabilities")
     entries = json.loads((FIXTURE / "entries.json").read_text(encoding="utf-8"))["entries"]
     for host in ("claude-code", "codex", "pi", "opencode", "hermes"):
-        entry = _flat(_skill(PLUGIN, host, capabilities=caps, classify_prompt="# R", entry=entries[0], entries=entries))
-        assert "Decide which areas of Pressroom the result needs" in entry, host
-        assert "this one included" in entry and "--focus pressroom-stories[,<another pressroom- skill>…]" in entry
-        umbrella = _flat(_skill(PLUGIN, host, capabilities=caps, classify_prompt="# R", entries=entries))
+        entry = _flat(_skill(PLUGIN, host, capabilities=caps, entry=entries[0], entries=entries))
+        assert "Include `pressroom-stories` and every other area the result needs in `--focus`" in entry, host
+        umbrella = _flat(_skill(PLUGIN, host, capabilities=caps, entries=entries))
         assert "--focus <pressroom- skill>[,<another pressroom- skill>…]" in umbrella, host
         assert "When none of them fits, run it with `--brief`" in umbrella, host
         # a package without entries keeps the index
-        alone = _flat(_skill(PLUGIN, host, capabilities=caps, classify_prompt="# R"))
+        alone = _flat(_skill(PLUGIN, host, capabilities=caps))
         assert "plan --compact --brief --task" in alone and "Decide which areas" not in alone, host
 
 
@@ -107,6 +108,22 @@ def test_an_entry_name_in_focus_stands_for_its_capabilities():
     assert focused_catalog(catalog, {"pkg-ab", "pkg-cd"}, entries) == focused_catalog(catalog, set("abcd"), entries)
     with pytest.raises(ValueError, match="unknown capability or entry: pkg-zz"):
         focused_catalog(catalog, {"pkg-zz"}, entries)
+
+
+def test_native_entry_links_only_independent_capabilities_and_shares_the_workflow():
+    caps = parse_capabilities(FIXTURE / "capabilities")
+    entries = json.loads((FIXTURE / "entries.json").read_text(encoding="utf-8"))["entries"]
+    text = _skill(PLUGIN, "codex", caps, entry=entries[0], entries=entries)
+    assert "(../pressroom/capabilities/series-concept.md)" in text
+    assert "(../pressroom/capabilities/story-brief.md)" not in text  # resumable
+    assert "(../pressroom/capabilities/newsletter-edition.md)" not in text  # conditional prerequisite
+    assert "(../pressroom/SKILL.md" in text
+    assert "--classification-json" not in text
+    alone = _skill(PLUGIN, "codex", caps)
+    assert "(capabilities/fact-check.md)" in alone
+    assert "(capabilities/scroll-build-css.md)" not in alone  # stack constraint
+    next(c for c in caps if c.id == "series-concept").after = ["fact-check"]
+    assert "(capabilities/series-concept.md)" not in _skill(PLUGIN, "codex", caps)
 
 
 def test_brief_groups_surface_cross_entry_producers_and_consumers_from_fixture():
@@ -169,7 +186,7 @@ def test_claude_code_skills_preapprove_powershell_alongside_bash():
     caps = parse_capabilities(FIXTURE / "capabilities")
     entries = json.loads((FIXTURE / "entries.json").read_text(encoding="utf-8"))["entries"]
     for entry in (None, entries[0]):
-        front = _skill(PLUGIN, "claude-code", capabilities=caps, classify_prompt="# R", entry=entry,
+        front = _skill(PLUGIN, "claude-code", capabilities=caps, entry=entry,
                        entries=entries).split("---", 2)[1]
         line = next(ln for ln in front.splitlines() if ln.startswith("allowed-tools:"))
         assert "Bash(python ${CLAUDE_PLUGIN_ROOT}/skills/pressroom/muro.py *)" in line

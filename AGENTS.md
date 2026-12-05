@@ -179,6 +179,13 @@ entries: its size rules (the smallest change) are not rules for how much of a
 capability's work a result gets (`prompts/classify.md`, `prompts/delivery.md`,
 `prompts/review.md`, the generated `SKILL.md`, ADR-0037).
 
+Owner accepted the native path for an independent operation on 2026-12-05.
+The host can select it from the generated skill, read its packaged capability,
+apply the intent's checks and deliver its outputs. Saved inputs and required
+handoffs still use the runtime. Prerequisites, stack constraints, active maps,
+resumption and compound work go through the coordinated workflow above. A
+custom runtime or classification prompt keeps its own workflow (ADR-0037 amendment).
+
 Owner, the same evening: "ogni skill, ogni comando, plugin nuovo che viene generato
 da questa armonizzazione deve avere una parte nel contesto in modo che sia
 chiamabile", and "ogni plugin o muro comunque dovrebbero iniettare automaticamente
@@ -354,8 +361,9 @@ installation, publication or replacement of existing dist output without request
   as session policy has no entry (ADR-0019).
 - `delivery.json` (optional) and `prompts/delivery.md`: what each part of each
   source becomes in this package, decided by the host AI at intake and reviewed
-  at harmonization: `decisions` of `{source, content, form, targets, reason}`
-  with form `capability`, `always-on`, `hook`, `mcp-server`, `package-tool` or `dropped`, the `always_on`
+  at harmonization. Every decision has `{source, content, form, targets, reason}`.
+  The `command` form also names its shortcut in `command`. A decision has form `capability`,
+  `always-on`, `hook`, `mcp-server`, `package-tool`, `command` or `dropped`. The `always_on`
   session text (the contributing sources' own words plus marked coexistence
   lines; at most 6000 characters for each source with an `always-on` decision,
   owner rule of 2026-11-12: the limit is proportional to the intakes that go
@@ -409,6 +417,21 @@ installation, publication or replacement of existing dist output without request
   `package-server.json`), and Python never chooses a tool, a child or the
   number of servers. Only Claude Code registers it for now: every other host
   registers the absorbed servers as before until it is run live (ADR-0033).
+  Owner, 2026-12-05 ("oggi muro non sa generare comandi, ma dovrebbe"): a
+  package may ship commands the user types. The harmonizing AI declares them
+  in `commands` (`{name, description, task, capabilities, reason}`, optional
+  `argument_hint`), starting from the commands a source ships, and a decision
+  with form `command` names the shortcut in `command` and records what the source
+  command became. A name starts with the plugin's command and a hyphen, has at most
+  64 characters, and cannot be an entry name or a known host built-in. A command is
+  a shortcut: the build writes its body, which hands its task and the words
+  typed after it to the umbrella skill with its capabilities in `--focus`. It
+  is written where a host has a form the model is not offered (Claude Code,
+  Codex, VS Code Copilot, Pi, OpenCode); Hermes and Antigravity carry none, and
+  each `INSTALL.md` says what is typed or why there is nothing. Only Claude
+  Code ran one live (2026-12-05); the other four forms were read, not run.
+  Python checks shape and names (`muro/commands.py`), never which commands a
+  package has (ADR-0044).
 - `eval-cases.json` (optional): AI-authored requests with expected status and
   ordered capabilities. Use `expect.selections` to test the actual operation
   when a capability serves several intents or depends on a conditional prerequisite.
@@ -555,7 +578,7 @@ project's validation, its source check, its build and its repository's own tests
 store workflow of that repository, on the pushed file unpacked, with Muro at the commit its
 caller pins (ADR-0034). The release of Muro
 (`release.yml`) runs no package test or check and bundles no package (owner decision of
-2026-11-25, below): `build-release.bat` runs `scripts/desktop_resources.py`, which stages
+2026-11-25, below): its build (`.github/release.json`) runs `scripts/desktop_resources.py`, which stages
 the private Python and the factory and nothing else. Muro ships no project and reserves no
 id: a project that an earlier Muro copied into its data folder stays listed as an ordinary
 project (`docs/desktop-cli.md`).
@@ -694,7 +717,7 @@ repository (owner request of 2026-11-19, ADR-0011 amendment). This repository re
   ADR-0023); `imago-shell` is the window's library, not a tool, and stays a crate.
 - The factory and its desktop app, `muro-v<version>` (version in `muro/__init__.py`, `__version__`, and in the desktop's files `.github/release.json` lists): released
   at every merge of `develop` into `main` by `.github/workflows/release.yml` (see "Git"). The GitHub Release
-  carries `Muro-<version>-windows-x64.zip`, the portable folder `build-release.bat` makes. `__version__` is raised
+  carries `Muro-<version>-windows-x64.zip`, the portable folder the release build makes. `__version__` is raised
   only with `release.mjs bump` on `develop`; do not create `muro-v*` tags by hand.
 - A project, `<tag_prefix><version>` (the version in its `sources.json`, `plugin.version`; the prefix in its
   `project.json`), is released by pushing its file to its repository, with `muro project release FILE.mp` or
@@ -741,8 +764,8 @@ program, otherwise nowhere.
   no push, no squash, no rebase (the ruleset on `main`).
 - A push to `develop` builds no program. Started by hand on `develop` (`gh workflow run release.yml --ref develop`, or
   "Run workflow" on GitHub), `.github/workflows/release.yml` (with `release-plan.yml`, `release-desktop.yml` and
-  `release-publish.yml` beside it) builds it with the release build (`build-release.bat` on Windows: the installer
-  of `release\installer\` and one portable zip with all of `release\` in a folder, no program loose), the version
+  `release-publish.yml` beside it) builds it with the release build of the suite (`.github/scripts/build.mjs`, from what
+  `.github/release.json` says, on Windows: the installer of `release\installer\` and one portable zip with all of `release\` in a folder, no program loose), the version
   the files hold and a quick profile (`lto = false`, `codegen-units = 16`: only Muro's own crates are compiled and
   linked), and publishes it as the pre-release `dev-<commit>`; the ten newest are kept. It is a program to try, not
   the optimized one.

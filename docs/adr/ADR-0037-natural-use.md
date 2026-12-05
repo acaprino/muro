@@ -173,3 +173,27 @@ after, with their sample size and cost.
 - Whether one pass that applies several capabilities' material at once would read
   more naturally than one step per capability (ADR-0001) is an open question for
   the owner; it is not changed here.
+
+## Amendment of 2026-12-05
+
+The owner asked for the generated plugin to feel like an ordinary skill and
+called out the repeated copies of the coordinator. A generated skill now
+points to the classification rules beside its launcher. The direct path
+applies one capability and records its outputs. Instructions for confirmation,
+resumption and passing evidence between steps follow the direct path.
+
+The factory bundles the modules imported by its runtime in a deterministic
+Python archive. Each standalone adapter carries that archive so it runs after
+the host copies its directory. The release launcher uses the archive already
+in the Claude Code adapter. Project-supplied runtime overrides retain their
+existing layout.
+
+Following review, an entry links directly to the packaged capability file for
+an independent operation. The host selects the intent and checks its exclusions,
+tools and applicable checks. A declared read uses the read-only `inputs` action,
+which returns only the named inputs and flags an active map. A required handoff
+still records its outputs. Coordination instructions live once in the main skill.
+The host uses them for dependencies, stack constraints, multi-operation tasks,
+resumption and ambiguous selections. Custom runtimes and custom classification
+rules keep their existing selection flow. Compact plans locate the rules by
+absolute path. The Hermes MCP companion uses the native adapter's offline guide.

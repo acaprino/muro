@@ -52,7 +52,8 @@ def system_section(plugin: dict[str, Any], capabilities: list, entries: list | N
         "and that needs none of a skill's method, craft or coordination."
     ]
     if entries:
-        rules.append("In the skill's first call, name every one of these skills the result needs.")
+        rules.append("When the result needs coordination, name every one of these skills the result needs "
+                     "in the first call. For an independent request, follow the selected skill's own procedure.")
     rules.append("Tell the user about the work and its choices, not about skills, plans or steps.")
     if any(isinstance(item, str) and item.strip() for item in plugin.get("replaces", [])):
         rules.append(f"Do not invoke a skill or plugin that {name} absorbs: the skills above stand in for it.")

@@ -6,10 +6,13 @@ these helpers, so a reply has one shape and one byte layout wherever it is made.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import sys
 import threading
-from typing import Any, Iterator, TextIO
+from typing import Any, Callable, Iterator, TextIO
+
+from . import __version__
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -53,3 +56,54 @@ def error(msg_id: Any, code: int, message: str) -> dict[str, Any]:
 
 def tool_result(text: str, is_error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
+
+
+def capture_command(run: Callable[[], int]) -> tuple[int, str]:
+    """Capture a command's report and turn input errors into text the host can use."""
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
+        try:
+            code = run()
+        except (OSError, ValueError) as exc:
+            print(exc, file=sys.stderr)
+            code = 1
+    return code, buffer.getvalue().strip()
+
+
+def serve_tools(server_name: str, definitions: list[dict],
+                dispatch: Callable[[str, dict], tuple[int, str]]) -> int:
+    for message in read_messages(sys.stdin):
+        if message is None:
+            write_message(error(None, PARSE_ERROR, "Parse error"))
+            continue
+        method = message.get("method")
+        msg_id = message.get("id")
+        if method and method.startswith("notifications/"):
+            continue
+        if method == "initialize":
+            params = message.get("params") or {}
+            write_message(result(msg_id, {
+                "protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": server_name, "version": __version__},
+            }))
+            continue
+        if method == "ping":
+            write_message(result(msg_id, {}))
+            continue
+        if method == "tools/list":
+            write_message(result(msg_id, {"tools": definitions}))
+            continue
+        if method == "tools/call":
+            params = message.get("params") or {}
+            name = params.get("name", "")
+            arguments = params.get("arguments") or {}
+            try:
+                code, text = dispatch(name, arguments)
+            except Exception as exc:  # a tool bug must not kill the server
+                code, text = 1, f"{type(exc).__name__}: {exc}"
+            write_message(result(msg_id, tool_result(text or f"exit {code}", code != 0)))
+            continue
+        if msg_id is not None:
+            write_message(error(msg_id, METHOD_NOT_FOUND, f"Method not found: {method}"))
+    return 0

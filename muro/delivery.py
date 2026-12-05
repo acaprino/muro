@@ -9,12 +9,15 @@ from typing import Any
 
 from .antigravity_adapter import RULES_LIMIT
 from .argv_template import literal_parts, template_errors
+from .commands import name_errors as command_name_errors, shape_errors as command_errors
+from .core import read_json_object
 from .credentials import ENV_NAME as _ENV_NAME, credential_errors, declared_credentials, in_order
 from .custom_instructions import metadata_errors, reference_errors, validate_binding
+from .entries import validate_entries
 from .server_review import release_errors, server_review_errors
 
 DELIVERY_FILE = "delivery.json"
-FORMS = ("capability", "always-on", "hook", "mcp-server", "package-tool", "dropped")
+FORMS = ("capability", "always-on", "hook", "mcp-server", "package-tool", "command", "dropped")
 # Text every receiving prompt pays for, so it is bounded. The budget grows with the sources the AI gave a
 # permanent place: one allowance for each source with an always-on decision (owner, 2026-11-12).
 # The allowance is sized so a real always-on source fits in its own words: content is never shortened to fit
@@ -50,7 +53,7 @@ _RESERVED_ENV = ("PLUGIN_ROOT", "PLUGIN_DATA")   # an Agent Plugins host drops a
 MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 # One server for the whole package, its tools declared as data; the owner's answer that precedes it is recorded.
 _DOCUMENT_KEYS = {"decisions", "always_on", "hooks", "mcp_servers", "package_server", "server_choice",
-                  "server_review", "credentials", "custom_instructions"}
+                  "server_review", "credentials", "custom_instructions", "commands"}
 _PACKAGE_SERVER_KEYS = {"name", "children", "tools"}
 _TOOL_KEYS = {"name", "source", "description", "input_schema"}
 _TOOL_OPTIONAL = {"annotations", "timeout", "env"}
@@ -68,7 +71,7 @@ _COMMIT = re.compile(r"[0-9a-fA-F]{7,}")
 def load_delivery(package_dir: Path, *, packaged: bool = False) -> dict[str, Any] | None:
     """The package's delivery document, or None: then everything is an on-demand capability and nothing registers."""
     path = package_dir / DELIVERY_FILE
-    document = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    document = read_json_object(path) if path.exists() else None
     validate_binding(package_dir, document, packaged=packaged)
     return document
 
@@ -412,7 +415,7 @@ def validate_delivery(document: Any, capabilities: list, source_ids: set[str]) -
     """Check shape, references and that every declared form has something behind it. Forms stay the AI's decision."""
     if not isinstance(document, dict) or "decisions" not in document or set(document) - _DOCUMENT_KEYS:
         return ["delivery.json must be an object with decisions and only decisions, always_on, hooks, mcp_servers, "
-                "package_server, server_choice, server_review, credentials and custom_instructions"]
+                "package_server, server_choice, server_review, credentials, custom_instructions and commands"]
     custom = document.get("custom_instructions")
     if "custom_instructions" in document:
         errors = metadata_errors(custom)
@@ -431,9 +434,12 @@ def validate_delivery(document: Any, capabilities: list, source_ids: set[str]) -
     hook_targets: set[str] = set()
     server_sources: set[str] = set()
     tool_sources: set[str] = set()
+    command_decisions: list[dict[str, Any]] = []
     for item in decisions:
-        if not isinstance(item, dict) or set(item) != _DECISION_KEYS:
-            errors.append("each decision requires exactly source, content, form, targets and reason")
+        if not isinstance(item, dict) or (set(item) != _DECISION_KEYS and not (
+                item.get("form") == "command" and set(item) == _DECISION_KEYS | {"command"})):
+            errors.append("each decision requires exactly source, content, form, targets and reason, with a "
+                          "command name only for form command")
             continue
         source, form, targets = item["source"], item["form"], item["targets"]
         if not isinstance(source, str) or source not in source_ids:
@@ -452,7 +458,7 @@ def validate_delivery(document: Any, capabilities: list, source_ids: set[str]) -
         for target in targets:
             if target not in known:
                 errors.append(f"decision for {source}: unknown capability {target}")
-        if form in ("capability", "hook", "mcp-server", "package-tool") and not targets:
+        if form in ("capability", "hook", "mcp-server", "package-tool", "command") and not targets:
             errors.append(f"decision for {source}: form {form} needs at least one target capability")
         if form in ("dropped", "always-on") and targets:
             errors.append(f"decision for {source}: form {form} takes no targets")
@@ -462,6 +468,12 @@ def validate_delivery(document: Any, capabilities: list, source_ids: set[str]) -
             server_sources.add(source)
         if form == "package-tool" and isinstance(source, str):
             tool_sources.add(source)
+        if form == "command" and targets:
+            name = item.get("command")
+            if "command" in item and not _text(name):
+                errors.append(f"command decision of {source}: command must name the declared shortcut")
+            else:
+                command_decisions.append(item)
     for missing in sorted(source_ids - decided_sources):
         errors.append(f"source {missing} has no delivery decision: every intake records what it became and why")
 
@@ -522,6 +534,7 @@ def validate_delivery(document: Any, capabilities: list, source_ids: set[str]) -
     for cap in capabilities:
         if cap.id not in hook_targets and any(h.get("policy") == "active" for h in cap.hooks):
             errors.append(f"capability {cap.id} declares an active hook but no hook decision targets it")
+    errors += command_errors(document, set(known), command_decisions)
     errors += _server_errors(document.get("mcp_servers", []), source_ids, server_sources)
     errors += server_section_errors(server_sections(document))
     errors += _tool_reference_errors(document, source_ids, tool_sources)
@@ -534,6 +547,16 @@ def unregistered_active_hooks(capabilities: list) -> list[str]:
     """Without a delivery document nothing registers, so the catalog cannot call a hook active."""
     return [f"capability {cap.id} declares an active hook but the package has no {DELIVERY_FILE}"
             for cap in capabilities if any(h.get("policy") == "active" for h in cap.hooks)]
+
+
+def discovery_errors(document: dict | None, entries: dict | None, capabilities: list, plugin: dict | None) -> list[str]:
+    """Validate skill discovery and command names against the same package identity on every entry point."""
+    errors = []
+    if entries is not None:
+        errors.extend(f"Invalid discovery entries: {error}"
+                      for error in validate_entries(entries, capabilities, plugin))
+    errors.extend(f"Invalid commands: {error}" for error in command_name_errors(document, plugin, entries))
+    return errors
 
 
 def allows_empty_catalog(document: Any, capabilities: list, source_ids: set[str]) -> bool:

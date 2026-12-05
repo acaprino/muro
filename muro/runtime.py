@@ -15,8 +15,10 @@ import time
 from typing import Any
 import uuid
 
-from .core import CHECK_STATUSES, Capability, parse_capability, parse_router, validate_capabilities_and_router
-from .delivery import (PACKAGE_SERVER_ACTION, allows_empty_catalog, load_delivery, validate_delivery,
+from .commands import declared as declared_commands
+from .core import (CHECK_STATUSES, Capability, catalog_source_ids, parse_capability, parse_router, read_json_object,
+                   validate_capabilities_and_router, validate_plugin_identity)
+from .delivery import (PACKAGE_SERVER_ACTION, allows_empty_catalog, discovery_errors, load_delivery, validate_delivery,
                        unregistered_active_hooks)
 from .entries import load_entries
 from .state_location import state_directory, import_legacy_state, legacy_directory
@@ -182,8 +184,13 @@ class Coordinator:
             for c in (parse_capability(p) for p in sorted((self.package_root / "capabilities").glob("*.md")))
         }
         manifest_path = self.package_root / "sources.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
-        plugin_meta = manifest.get("plugin", {}) if isinstance(manifest.get("plugin"), dict) else {}
+        manifest = read_json_object(manifest_path) if manifest_path.exists() else {}
+        delivery = load_delivery(self.package_root, packaged=True)
+        plugin_meta = manifest.get("plugin", {})
+        if "plugin" in manifest or declared_commands(delivery):
+            errors = validate_plugin_identity(plugin_meta)
+            if errors:
+                raise ValueError("Invalid plugin: " + "; ".join(errors))
         slug = plugin_meta.get("slug", "muro")
         self.plugin_slug = slug
         self.plugin_name = plugin_meta.get("name", "Muro")
@@ -191,12 +198,15 @@ class Coordinator:
         self.stack_rules: list[dict[str, Any]] | None = stack_cfg.get("detectors") if stack_cfg is not None else None
         self.stack_conflicts: list[list[str]] | None = stack_cfg.get("conflicts") if stack_cfg is not None else None
         capabilities = list(self.capabilities.values())
-        delivery = load_delivery(self.package_root, packaged=True)
-        source_ids = {source.get("id") for source in manifest.get("sources", [])}
+        source_ids = catalog_source_ids(manifest.get("sources", []))
         delivery_errors = (unregistered_active_hooks(capabilities) if delivery is None
                            else validate_delivery(delivery, capabilities, source_ids))
         if delivery_errors:
             raise ValueError("Invalid delivery: " + "; ".join(delivery_errors))
+        entries_doc = load_entries(self.package_root)
+        errors = discovery_errors(delivery, entries_doc, capabilities, plugin_meta or None)
+        if errors:
+            raise ValueError("; ".join(errors))
         errors = validate_capabilities_and_router(
             list(self.capabilities.values()),
             self.rows,
@@ -210,7 +220,7 @@ class Coordinator:
             raise ValueError("Missing AI classification prompt")
         self.catalog = catalog_entries(self.rows, self.capabilities)
         # Discovery entries, when the package has them, index the capabilities outside a focused view.
-        self.entries = (load_entries(self.package_root) or {}).get("entries", [])
+        self.entries = (entries_doc or {}).get("entries", [])
         self.conflicts = {key: cap.conflicts for key, cap in self.capabilities.items()}
         self.digest = catalog_digest(self.catalog, self.capabilities, self.routing_prompt, delivery)
         self.state_dir = state_directory(self.project_root, slug)
@@ -640,12 +650,14 @@ class Coordinator:
                                             "reason": "<why its outcome is required>"}],
                             "reason": "<overall justification>", "questions": []}
                 again = {"stack": context["stack_tokens"]} if context["stack_tokens"] else {}
-                # The rules are embedded in SKILL.md, loaded once per session; only data travels here.
+                # The generated skill points to the package's one copy of the classification rules.
                 return {
                     "mode": "classification-required",
                     "context": context,
-                    "instructions": ("Classify with the rules under 'Classification rules' in this skill's SKILL.md "
-                                     "(prompts/classify.md). Pass the decision directly to "
+                    "classification_rules": str(self.package_root / "prompts" / "classify.md"),
+                    "active_map": self._has_active_map(),
+                    "instructions": ("Read prompts/classify.md at the returned classification_rules path. "
+                                     "Pass the decision directly to "
                                      "plan as its payload (CLI: --classification-json)."
                                      + ("" if focus is None else
                                         " Entries marked brief index the capabilities outside the focus; they belong "
@@ -971,6 +983,16 @@ class Coordinator:
                 return res
             return self._step(remaining, candidate)
 
+    def native_inputs(self, capability: str) -> dict[str, Any]:
+        """Return the saved inputs declared by the host's chosen capability, without starting work."""
+        if not isinstance(capability, str) or capability not in self.capabilities:
+            raise ValueError(f"Unknown capability: {capability}")
+        if self._has_active_map():
+            return {"mode": "active-map", "instructions": "Resume the active work or classify a new or amended task."}
+        saved = self._direct_outputs()
+        return {"mode": "inputs", "state_dir": str(self.state_dir), "package_root": str(self.package_root),
+                "recorded_outputs": {key: saved[key] for key in self.capabilities[capability].reads if key in saved}}
+
     def record_direct(self, outputs: dict[str, str], capability: str) -> dict[str, Any]:
         if not isinstance(outputs, dict):
             raise ValueError("Outputs must be a JSON object")
@@ -978,6 +1000,8 @@ class Coordinator:
             raise ValueError(f"Unknown capability for direct output handoff: {capability}")
         outputs = self._output_texts(self.capabilities[capability], outputs)
         with self._transaction():
+            if self._has_active_map():
+                raise ValueError("An active map owns the handoff. Resume it or classify the separate task.")
             current = self._direct_outputs()
             current.update(outputs)
             tmp = self.context_outputs_path.with_suffix(".json.tmp")
@@ -1129,14 +1153,14 @@ def runtime_main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    parser.add_argument("action", choices=("plan", "resume", "record", "check", "complete", "step", "unlock",
+    parser.add_argument("action", choices=("plan", "resume", "inputs", "record", "check", "complete", "step", "unlock",
                                            "session-context", "turn-reminder", "coordinator-server", PACKAGE_SERVER_ACTION))
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=None)
     parser.add_argument("--task", default="")
     parser.add_argument("--confirm", action="store_true")
     parser.add_argument("--compact", action="store_true",
-                        help="plan without a decision: return context and a compact catalog only (rules live in SKILL.md)")
+                        help="plan without a decision: return context and a compact catalog (see prompts/classify.md)")
     parser.add_argument("--focus", metavar="IDS",
                         help="with --compact: comma-separated capabilities, or discovery entries standing for theirs, returned in full; the others as a brief index")
     parser.add_argument("--brief", action="store_true",
@@ -1252,6 +1276,8 @@ def runtime_main(argv: list[str] | None = None) -> int:
                     )
         elif args.action == "resume":
             result = coordinator.resume()
+        elif args.action == "inputs":
+            result = coordinator.native_inputs(args.capability)
         elif args.action == "record":
             payload = _load_cli_json(args.outputs, args.outputs_json, "outputs", stdin_text)
             if payload is None:

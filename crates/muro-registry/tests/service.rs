@@ -2997,10 +2997,18 @@ fn plan_warns_without_blocking_when_harness_exceeds_skill_surface_budget() {
     assert_eq!(at_limit["surface_warnings"], json!([]), "{at_limit}");
     assert_eq!(at_limit["warnings"], json!([]), "{at_limit}");
 
-    // Crossing threshold (8 + 8 = 16 > 15): non-blocking surface warning with per-plugin breakdown.
-    let extra = suite_b.join("skills").join("beta-7");
-    fs::create_dir_all(&extra).unwrap();
-    fs::write(extra.join("SKILL.md"), "---\nname: s\n---\n").unwrap();
+    // Antigravity's documented frontmatter flag excludes the skill, including with a YAML comment and CRLF.
+    let command = suite_b.join("skills").join("beta-command");
+    fs::create_dir_all(&command).unwrap();
+    fs::write(command.join("SKILL.md"), "---\r\nname: beta-command\r\ndisable-model-invocation: true # manual\r\n---\r\n").unwrap();
+    let with_commands = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(with_commands["surface_warnings"], json!([]), "{with_commands}");
+
+    // Codex-only metadata cannot hide an extra Antigravity skill (8 + 8 = 16 > 15).
+    let explicit = suite_b.join("skills").join("beta-7");
+    fs::create_dir_all(explicit.join("agents")).unwrap();
+    fs::write(explicit.join("SKILL.md"), "---\nname: beta-7\n---\n").unwrap();
+    fs::write(explicit.join("agents").join("openai.yaml"), "policy:\n  allow_implicit_invocation: false\n").unwrap();
 
     let over = request(&root, "plan", json!({})).unwrap();
     assert_eq!(over["blockers"], json!([]), "{over}");

@@ -740,7 +740,7 @@ def test_the_intake_prompt_records_command_line_programs_as_evidence():
 def test_the_review_prompt_reexamines_the_server_judgments_and_names_every_form():
     text = " ".join((PROMPTS / "review.md").read_text(encoding="utf-8").split())
     assert "Server judgments" in text and "anchored on the record" in text
-    assert "(capability, always-on, hook, mcp-server, package-tool, dropped)" in text
+    assert "(capability, always-on, hook, mcp-server, package-tool, command, dropped)" in text
 
 
 def test_the_contract_is_recorded():
@@ -753,9 +753,9 @@ def test_the_contract_is_recorded():
 
 def test_the_documents_name_the_form_and_record_what_was_not_run():
     root = PROMPTS.parent
-    assert "mcp-server, package-tool, dropped}" in (root / "docs/cli.md").read_text(encoding="utf-8")
+    assert "mcp-server, package-tool, command, dropped}" in (root / "docs/cli.md").read_text(encoding="utf-8")
     agents = " ".join((root / "AGENTS.md").read_text(encoding="utf-8").split())
-    assert "`mcp-server`, `package-tool` or `dropped`" in agents
+    assert "`mcp-server`, `package-tool`, `command` or `dropped`" in agents
     assert "does not cover a source" in agents    # the gate's refusal for a source the answer never named
     adr = (root / "docs/adr/ADR-0033-package-mcp-server.md").read_text(encoding="utf-8")
     assert "## Amendment: implementation (2026-11-23)" in adr

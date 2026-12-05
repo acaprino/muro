@@ -8,6 +8,7 @@ checks structure, coverage and naming, and emits the skill files.
 import copy
 import json
 from pathlib import Path
+import shutil
 
 import pytest
 
@@ -70,16 +71,18 @@ def test_release_emits_one_hidden_entry_skill_per_area_that_drives_the_same_runt
         front, body = text.split("---", 2)[1], text.split("---", 2)[2]
         assert "name: muro-testing" in front
         assert "description: Use when verifying the requested test artifact." in front
-        assert "Classify against the whole returned catalog" in body
-        assert "## Classification rules" in body and "plan --compact" in body
+        assert "(../muro/SKILL.md#coordinated-work)" in body
+        assert "(../muro/prompts/classify.md)" in body
+        assert "Include `muro-testing` and every other area" in body
+        assert "capabilities/x.md" not in body  # this project supplies its own runtime
         if host == "claude-code":
             assert "user-invocable: false" in front
             assert "Bash(python ${CLAUDE_PLUGIN_ROOT}/skills/muro/muro.py *)" in front
             # The first call names the areas the result needs; an entry starts from its own (ADR-0037).
-            assert "${CLAUDE_PLUGIN_ROOT}/skills/muro/muro.py plan --compact --focus muro-testing[,<another muro- skill>…] --task" in body
+            assert "${CLAUDE_PLUGIN_ROOT}/skills/muro/muro.py" in body
         else:
             assert "user-invocable" not in front
-            assert "<skill-directory>/../muro/muro.py plan --compact --focus muro-testing[,<another muro- skill>…] --task" in body
+            assert "<skill-directory>/../muro/muro.py" in body
             assert (entry.parent / "muro" / "muro.py").is_file()
         install = (release / "adapters" / host / "INSTALL.md").read_text(encoding="utf-8")
         assert "muro-testing" in install
@@ -93,6 +96,28 @@ def test_invalid_entries_block_the_release_without_partial_output(portable_proje
     with pytest.raises(ValueError, match="ghost"):
         build_release(portable_project / "sources.json", portable_project, out)
     assert not (out / "muro").exists() and not (out / ".muro.muro-build").exists()
+
+
+@pytest.mark.parametrize("custom_rules", [False, True])
+def test_standalone_entry_resolves_its_procedure_and_respects_package_rules(portable_project, tmp_path, custom_rules):
+    source = tmp_path / "source-package"
+    shutil.copytree(portable_project, source, ignore=shutil.ignore_patterns("muro"))
+    (source / "entries.json").write_text(json.dumps(doc()), encoding="utf-8")
+    if custom_rules:
+        with (source / "prompts" / "classify.md").open("a", encoding="utf-8") as rules:
+            rules.write("\nAsk for the edition before selecting a capability.\n")
+    built = build_release(source / "sources.json", source, tmp_path / "out")
+    installed = tmp_path / "installed"
+    shutil.copytree(built / "adapters" / "codex" / "skills", installed)
+    entry = installed / "muro-testing"
+    text = (entry / "SKILL.md").read_text(encoding="utf-8")
+    target = "../muro/capabilities/x.md"
+    assert (f"({target})" in text) == (not custom_rules)
+    assert (entry / target).read_bytes() == (source / "capabilities" / "x.md").read_bytes()
+    assert (entry / "../muro/SKILL.md").is_file()
+    assert "(../muro/SKILL.md#coordinated-work)" in text
+    if custom_rules:
+        assert "Start every request in the coordinated workflow" in text
 
 
 def test_a_description_with_yaml_syntax_is_quoted_so_hosts_can_load_the_skill(portable_project, tmp_path):

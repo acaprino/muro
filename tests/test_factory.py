@@ -109,7 +109,7 @@ def test_generated_adapter_launcher_runs(portable_project, tmp_path):
         assert "semantic decision" in data["instructions"]
         assert (launcher.parent / "prompts" / "classify.md").is_file()
         skill = (launcher.parent / "SKILL.md").read_text(encoding="utf-8")
-        assert "YOU are the" in skill and "--classification" in skill
+        assert "`prompts/classify.md`" in skill and "--classification-json" in skill
         classification = consumer / f"{host}-classification.json"
         classification.write_text(json.dumps(response(data, ["ui"])), encoding="utf-8")
         run = subprocess.run([sys.executable, str(launcher), "plan", "--task", "Design a page",
@@ -171,7 +171,7 @@ def test_packaged_launchers_bind_evidence_to_map_and_step(portable_project, tmp_
     for host in ("claude-code", "codex", "pi", "opencode", "hermes"):
         skill_dir = result / "adapters" / host / "skills" / "muro"
         skill = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-        assert "--map-id" in skill and "--capability" in skill and "<package_root>" in skill
+        assert "`submit`" in skill and "`package_root`" in skill
         # Owner rule: a missing runtime dependency is installed by the step, not a stop.
         assert "runtime dependency that is missing" in skill and "Do not stop to ask whether to install" in skill
         consumer = tmp_path / f"consumer-{host}"
@@ -191,6 +191,8 @@ def test_packaged_launchers_bind_evidence_to_map_and_step(portable_project, tmp_
         step = run("plan", *task, *route, "--confirm")
         assert step["capability"] == "ui"
         assert step["package_root"] == str(skill_dir.resolve())
+        assert f"--map-id {step['map_id']}" in step["submit"]
+        assert f"--capability {step['step_id']}" in step["submit"]
         outputs = consumer / "outputs.json"
         outputs.write_text(json.dumps({"palette": "fixture evidence"}), encoding="utf-8")
         state = state_directory(consumer, "muro") / "state.json"
