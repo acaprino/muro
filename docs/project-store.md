@@ -59,6 +59,7 @@ Inputs, all optional, under `with:`:
 | --- | --- | --- |
 | `project` | the only `.mp` at the root | The file's name, when the root holds several |
 | `tests` | `tests` | The folder of the repository's own tests; skipped when it is absent |
+| `packaged_inputs` | `false` | Build from the pinned input copies inside the `.mp` when a source ref or repository is no longer available |
 | `muro_ref` | none | The commit or tag of Muro to run, only if a run fails with "The runner did not say which commit of Muro this workflow is from" |
 
 ## Releasing from your computer
@@ -95,8 +96,9 @@ The job `gate` reads only:
 2. It finds the project file: the input `project`, or the only `.mp` at the root. None or several is an error.
 3. It runs `muro project verify` and `muro project unpack`.
 4. It reads the identity and applies the rules below.
-5. Only for a version that has no tag yet: `--validate`, `--check-sources` (network: the pinned sources),
-   a `--build` that must succeed, and `python -m pytest -q <tests>`.
+5. For a version that has no tag yet, the package must validate and build before `python -m pytest -q <tests>`.
+   By default the gate verifies and fetches the source pins from their repositories. Set `packaged_inputs: true`
+   to run the build on the vetted input copies the project carries when those pins are no longer available.
 
 The job `publish` writes, and runs only for a release:
 

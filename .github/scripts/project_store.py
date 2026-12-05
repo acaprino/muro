@@ -26,9 +26,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from muro import project  # noqa: E402  (the factory, from the checkout this script is in)
+from muro.core import read_json_object  # noqa: E402
 from muro.project_store import (  # noqa: E402, F401  (the rules, which the tests reach through this script)
     ALREADY_RELEASED, NOTES_FOLDER, SUFFIX, Refused, folder_problem, identity, identity_refusals, refusals,
     release_problem, repository_name, same_repository, tag_action)
+from muro.project_work import _packaged_inputs  # noqa: E402
+from muro.release import build_release  # noqa: E402
 
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -147,6 +150,16 @@ def _run_decide(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_build_packaged(args: argparse.Namespace) -> int:
+    manifest_path = args.unpacked / "sources.json"
+    try:
+        inputs = _packaged_inputs(args.unpacked, read_json_object(manifest_path))
+        build_release(manifest_path, args.unpacked, args.out, packaged_inputs=inputs)
+    except (OSError, ValueError) as exc:
+        raise Refused(str(exc)) from exc
+    return 0
+
+
 def _run_notes(args: argparse.Namespace) -> int:
     text = (args.unpacked / "CHANGELOG.md").read_text(encoding="utf-8")
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -176,6 +189,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--exists", required=True, choices=("yes", "no"), help="Whether the tag exists")
     p.add_argument("--released", default="", help="The SHA-256 of the project file in the tag's release")
     p.add_argument("--tagged", default="", help="The SHA-256 of the project file in the tagged commit")
+    p = sub.add_parser("build-packaged", help="Check a build using the unpacked project's packaged inputs")
+    p.add_argument("--unpacked", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("notes", help="Write the release notes from the top entry of the project's changelog")
     p.add_argument("--unpacked", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
@@ -183,7 +199,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(f"--{option}", required=True)
     args = parser.parse_args(argv)
     try:
-        return {"find": _run_find, "identity": _run_identity, "decide": _run_decide, "notes": _run_notes}[args.command](args)
+        return {"find": _run_find, "identity": _run_identity, "decide": _run_decide,
+                "build-packaged": _run_build_packaged, "notes": _run_notes}[args.command](args)
     except Refused as exc:
         return _stop([str(exc)])
 

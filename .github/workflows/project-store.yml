@@ -7,8 +7,8 @@ name: Project store
 #
 #   gate     the project file is found, verified and unpacked; its identity is checked against the repository and
 #            the branch it was pushed to; the version's tag says whether to release, finish, do nothing or fail;
-#            then the package validates, its sources are checked at their pins, it builds, and the repository's own
-#            tests run on the unpacked file.
+#            then the package validates, builds from pinned sources or their packaged copies, and the repository's
+#            own tests run on the unpacked file.
 #   publish  <slug>/ becomes the release the file carries, the root marketplaces and releases/<tag>.md are written,
 #            those paths are committed and tagged, and the GitHub release gets the file, the plugin zip and the
 #            SHA-256 of each.
@@ -31,6 +31,10 @@ on:
         description: The folder of the repository's own tests, run on the unpacked project (skipped when absent)
         type: string
         default: tests
+      packaged_inputs:
+        description: Rebuild from the source copies in the project file when the upstream pins are no longer available
+        type: boolean
+        default: false
       muro_ref:
         description: The commit or tag of Muro to run, where the runner does not say which commit this workflow is from
         type: string
@@ -146,7 +150,7 @@ jobs:
         if: steps.tag.outputs.action == 'release'
         run: python "$MURO_ROOT/muro_build.py" --manifest "$RUNNER_TEMP/project/sources.json" --validate
       - name: Check pinned sources and build
-        if: steps.tag.outputs.action == 'release'
+        if: steps.tag.outputs.action == 'release' && !inputs.packaged_inputs
         env:
           STORE_READ_TOKEN: ${{ github.token }}
         run: |
@@ -161,6 +165,9 @@ jobs:
           unset STORE_READ_TOKEN auth
           python "$MURO_ROOT/muro_build.py" --manifest "$RUNNER_TEMP/project/sources.json" --check-sources
           python "$MURO_ROOT/muro_build.py" --manifest "$RUNNER_TEMP/project/sources.json" --build --out "$RUNNER_TEMP/build"
+      - name: Build from packaged inputs
+        if: steps.tag.outputs.action == 'release' && inputs.packaged_inputs
+        run: python "$STORE" build-packaged --unpacked "$RUNNER_TEMP/project" --out "$RUNNER_TEMP/build"
       # MURO_ROOT is the Muro checkout and MURO_PROJECT the unpacked project. The tests are the repository's
       # own code, so here Python finds their modules from the folder it is started in, as on their author's machine.
       - name: The repository's own tests

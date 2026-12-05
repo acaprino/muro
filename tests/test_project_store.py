@@ -13,7 +13,7 @@ import shutil
 
 import pytest
 
-from muro import project
+from muro import project, release
 from routing_helpers import ROOT
 from test_project_file import PROJECT_JSON, SLUG, build_release, cache, make_package, upstream  # noqa: F401  (fixtures)
 
@@ -350,6 +350,19 @@ def test_decide_reads_an_empty_digest_as_none(step):
     assert step()[0] == {"action": "finish"}       # the later line of the file is the later step's
 
 
+def test_build_uses_the_inputs_in_the_project_file(stored, tmp_path, monkeypatch):
+    def need_packaged_inputs(*args, **kwargs):
+        pytest.fail("The build tried to read a source repository")
+
+    monkeypatch.setattr(release, "inspect_source", need_packaged_inputs)
+    unpacked = project.unpack(stored[1], tmp_path / "project")
+    manifest = (unpacked / "sources.json").read_bytes()
+    output = tmp_path / "build"
+    assert store.main(["build-packaged", "--unpacked", str(unpacked), "--out", str(output)]) == 0
+    assert (unpacked / "sources.json").read_bytes() == manifest
+    assert (output / SLUG / "adapters" / "codex" / "INSTALL.md").is_file()
+
+
 def test_notes_writes_the_top_entry_and_the_provenance(stored, tmp_path):
     unpacked = project.unpack(stored[1], tmp_path / "unpacked")
     out = tmp_path / "repository" / "releases" / "tester-v0.1.0.md"
@@ -393,13 +406,14 @@ def test_it_is_called_by_another_workflow_and_by_nothing_else():
     triggers = TEXT.split("\non:\n")[1].split("\npermissions:\n")[0]
     assert triggers.startswith("  workflow_call:\n")
     assert not re.search(r"^  (push|pull_request|pull_request_target|schedule|workflow_dispatch):", triggers, re.M)
-    for name in ("project", "tests", "muro_ref"):
+    for name in ("project", "tests", "packaged_inputs", "muro_ref"):
         assert f"\n      {name}:\n" in triggers
 
 
 def test_it_uses_no_secret():
     assert "secrets" not in TEXT
-    assert TEXT.count("${{ github.token }}") == 2
+    assert re.findall(r"(\w+): \$\{\{ github\.token \}\}", GATE) == ["GH_TOKEN", "STORE_READ_TOKEN"]
+    assert re.findall(r"(\w+): \$\{\{ github\.token \}\}", PUBLISH) == ["GH_TOKEN"]
 
 
 def test_only_the_job_that_publishes_may_write():
@@ -445,11 +459,13 @@ def test_two_pushes_do_not_release_at_once():
 def test_the_gate_runs_the_checks_in_order_and_gives_the_tests_their_two_folders():
     run = shell(GATE)
     order = ["project verify", "project unpack", " identity ", " decide ", "--validate", "--check-sources", "--build --out",
-             "python -m pytest -q"]
+             "build-packaged --unpacked", "python -m pytest -q"]
     assert [run.index(step) for step in order] == sorted(run.index(step) for step in order)
     assert 'MURO_PROJECT="$RUNNER_TEMP/project" python -m pytest -q "$TESTS"' in run
     assert "MURO_ROOT: ${{ github.workspace }}/factory" in GATE
     assert GATE.count("if: steps.tag.outputs.action == 'release'") == 4      # a file already released is not gated again
+    assert "'release' && !inputs.packaged_inputs\n" in GATE
+    assert "'release' && inputs.packaged_inputs\n" in GATE
 
 
 def test_the_store_is_what_the_file_carries_and_only_generated_paths_are_committed():
