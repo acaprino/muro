@@ -49,9 +49,9 @@ install cannot find them (ADR-0021 §5). Without installing anything,
 
 ### `muro validate [--manifest PATH]`
 
-Validates capabilities, `ROUTER.md`, `entries.json`, `delivery.json` and
-intake-only path references. Prints `OK: capabilities and ROUTER.md valid` or
-one error per line.
+Validates package identity, capabilities, `ROUTER.md`, discovery entries,
+delivery declarations (including command names and references), and intake-only
+path references. Prints `OK: capabilities and ROUTER.md valid` or one error per line.
 
 ```sh
 muro validate --manifest tests/fixtures/package/sources.json
@@ -79,8 +79,8 @@ muro check-sources --manifest <package>/sources.json
 
 Validates everything, then builds a release into `dist/<slug>/` beside the
 manifest (or under `--out`). Refuses an output that already exists. Each
-`--host-root` is an installed-plugins directory checked for identity
-collisions.
+`--host-root` is a supplied host directory checked for collisions with
+installed plugin identities, skills, and typed commands.
 
 ```sh
 muro build --manifest <package>/sources.json --out /tmp/stage

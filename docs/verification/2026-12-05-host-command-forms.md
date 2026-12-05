@@ -21,7 +21,7 @@ VS Code 1.149.0.
 | Pi | prompt template `prompts/<name>.md`, listed in `package.json` `pi.prompts` | `/<name> words` | yes (templates are not in the system prompt) | `$ARGUMENTS`, `$@`, `$1`… | bundled docs and code of 1.4.0 |
 | OpenCode | `ctx.command.transform(editor => editor.add({name, description, execute}))` in the plugin's JS | `/<name> words` | no tool runs a command (read in the binary) | the plugin substitutes them itself | opencode.ai docs, binary offsets of 2.2.5 |
 | Hermes | none that sends a prompt: `ctx.register_command` runs Python and shows its text to the user | — | — | raw text to the handler | source at v0.23.1 |
-| Antigravity | none documented: plugins have no commands or workflows; a skill with `disable-model-invocation: true` is likely user-only | `/<plugin>:<skill>` (not observed) | likely; undocumented key | not substituted | `agy plugin validate`, vendor skill files, changelog |
+| Antigravity | explicit-only plugin skill documented; adapter omitted pending argument handoff verification | `/<name>` in current docs | `disable-model-invocation: true` documented | unverified | Google plugin docs, `agy plugin validate`, vendor skill files |
 
 ## Claude Code
 
@@ -72,6 +72,8 @@ Docs paths are under `microsoft/vscode-docs@main/docs/`, source under `microsoft
   prompt-to-skill migration adds it (`agent-customization/migrate-customizations.md:207`).
 - A skill in `~/.copilot/skills/<folder>` is invoked as `/<folder>` in both harnesses
   (`agent-skills-reference.md:28,31`).
+- The shared slash menu also contains [customization commands](https://code.visualstudio.com/updates/v1_110/#_generate-customizations-with-slash-commands)
+  such as `/create-skill`; a package prefix alone cannot prevent that collision.
 - Typed text reaches the model as "Follow instructions in #<name> with these arguments: <text>"
   (`extensions/copilot/src/extension/prompts/node/panel/chatVariables.tsx:131-137`); nothing replaces
   `$ARGUMENTS`.
@@ -95,9 +97,11 @@ Paths are under `%APPDATA%\npm\node_modules\@earendil-works\pi-coding-agent`.
 - The file name is the command; frontmatter `description` (falls back to the first line) and
   `argument-hint` (`docs/prompt-templates.md:19-21`; `dist/core/prompt-templates.js:107-119`).
 - Arguments: `$1`, `$@`/`$ARGUMENTS`, `${1:-default}`, `${@:N}` (`prompt-templates.md:38-49`;
-  `prompt-templates.js:61-84`). No path variable.
-- A template is `/name` with no package prefix; between templates the first found wins with a collision
-  warning (`dist/core/resource-loader.js:895-917`).
+  `prompt-templates.js:61-84`). Pi parses the words before substitution and joins them with a single
+  space. Grouping quotes and original separators do not survive. No path variable.
+- A template is `/name` in a shared namespace. The first template found wins with a collision warning
+  (`dist/core/resource-loader.js:895-917`), and a built-in such as `/scoped-models` takes precedence in
+  the interactive handler.
 - Templates are not in the system prompt (`dist/core/system-prompt.js:68-114`) and expand only when the
   prompt starts with `/` (`dist/core/agent-session.js:1658-1662`): read in the code, not stated in the docs.
 - Alternative: `disable-model-invocation: true` on a skill keeps `/skill:name` (`docs/skills.md:53,79`).
@@ -110,6 +114,9 @@ Paths are under `%APPDATA%\npm\node_modules\@earendil-works\pi-coding-agent`.
   (https://opencode.ai/docs/build/plugins/server/; binary offsets 177432852 and 181018878).
 - The plugin substitutes arguments itself; the built-in `schedule` command does `.replaceAll("$ARGUMENTS",
   …)` (offset 181478303).
+- The [prompt admission API](https://opencode.ai/docs/build/plugins/server/#prompt-admission) requires
+  mention offsets to follow rewritten text. Plugin command dispatch through `ctx.session.prompt` uses
+  that admission path.
 - No namespace: the command map is keyed by name and the last `add` wins (https://opencode.ai/docs/commands/).
 - No tool the model can call runs a command; commands run through `session.command`, called by the TUI and
   ACP clients (offsets 173893793, 176921530, 174222250).
@@ -134,17 +141,16 @@ Paths are under `%LOCALAPPDATA%\hermes\hermes-agent` (tag v0.23.1).
   workflows".
 - `disable-model-invocation: true` appears in the vendor's own built-in skill
   (`~/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md:8`) and changelog 1.5.13 says that skill
-  "is no longer offered to the agent, and `/swarm` works as before". The official skills page documents
-  only `name` and `description`, `validate` does not check skill frontmatter, and the key was not run on a
-  plugin skill.
+  "is no longer offered to the agent, and `/swarm` works as before". The current [plugin docs](https://antigravity.google/docs/build-plugins/#skills)
+  document that marker for plugin skills invoked as `/<name>`. The marker was not run on a plugin skill.
 - A typed skill reaches the model as "The user has explicitly invoked the (%s) skill…" (a string in
   `agy.exe`); argument substitution is not stated.
 
 ## What this decides
 
-Claude Code, Codex, VS Code, Pi and OpenCode have a form a release can write. Hermes has no command that
-sends a prompt without a grant in the user's own configuration, and Antigravity's user-only key is
-unproven on a plugin skill: a skill that the model could still pick would compete with the coordinator.
+Claude Code, Codex, VS Code, Pi and OpenCode have a form a release can write. Hermes requires a grant
+in the user's configuration to send a prompt. Antigravity's documented explicit-only skill needs a
+run that verifies the typed invocation and argument handoff before the adapter carries commands.
 
 ## Live run on Claude Code 2.1.337 (2026-12-05)
 

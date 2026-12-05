@@ -33,8 +33,9 @@ keyword checker, scoring script or fixed checklist to perform it for you.
   a finding. Role labels and manifest order still confer no authority.
 - **Commands the user types.** Each declared command still starts the
   capabilities that do its work, its task asks what they do, and each command a
-  source ships has a decision; a command whose capabilities merged away, or one
-  whose task carries a rule that belongs in a capability, is a finding.
+  source ships has a decision. For form `command`, check the named shortcut
+  against the source's request and all the decision's targets. Flag lost targets,
+  reserved names and tasks that carry rules belonging in a capability.
 - **Merged capabilities and explicit steps.** Every merged capability routes
   differing sub-cases or source methods through explicit `when <condition> →
   <source/section>` branches rather than flattened or averaged prose, preserves

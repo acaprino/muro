@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .commands import ARGUMENTS
+
 
 def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -197,28 +199,38 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
       }
     });
 ''' if servers else ""
-    command_data, command_setup = "", ""
+    command_setup = ""
     if commands:
         _write_json(root / "commands.json", list(commands))
-        command_data = 'const commands = JSON.parse(readFileSync(new URL("./commands.json", import.meta.url), "utf8"));\n'
-        # Read in OpenCode's documentation for 2.2.5, never run: without the API, or when it fails, only the
-        # commands are missing, and everything registered above stays.
-        label = plugin["name"].replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
-        command_setup = f'''    if (ctx.command && typeof ctx.command.transform === "function") {{
-      try {{
-        await ctx.command.transform((editor) => {{
-          for (const {{name, description, text}} of commands) {{
-            editor.add({{name, description, execute: async ({{sessionID, prompt, delivery}}) => {{
-              const words = (prompt && typeof prompt.text === "string") ? prompt.text : "";
-              await ctx.session.prompt({{...prompt, sessionID, delivery, text: text.replaceAll("$ARGUMENTS", () => words)}});
-            }}}});
-          }}
-        }});
-      }} catch (error) {{
-        console.warn(`{label}: its commands are not registered: ${{error}}`);
+        label = json.dumps(plugin["name"])
+        command_setup = f'''    try {{
+      if (typeof ctx.command?.transform !== "function" || typeof ctx.session?.prompt !== "function") {{
+        console.warn({label} + ": this OpenCode offers no command API or prompt handoff, so its commands are not registered");
+        return;
       }}
-    }} else {{
-      console.warn(`{label}: this OpenCode offers plugins no command API, so its commands are not registered`);
+      const commands = JSON.parse(readFileSync(new URL("./commands.json", import.meta.url), "utf8"));
+      const marker = {json.dumps(ARGUMENTS)};
+      await ctx.command.transform((editor) => {{
+        for (const {{name, description, text}} of commands) {{
+          editor.add({{name, description, execute: async ({{sessionID, prompt, delivery}}) => {{
+            const words = typeof prompt?.text === "string" ? prompt.text : "";
+            const offset = text.indexOf(marker);
+            const request = {{...prompt, sessionID, delivery, text: text.replace(marker, () => words)}};
+            // Prompt attachments carry spans into the user's original text.
+            for (const kind of ["files", "agents", "skills"]) {{
+              if (!request[kind]) continue;
+              request[kind] = request[kind].map((attachment) => {{
+                const mention = attachment.mention;
+                if (!mention) return attachment;
+                return {{...attachment, mention: {{...mention, start: mention.start + offset, end: mention.end + offset}}}};
+              }});
+            }}
+            await ctx.session.prompt(request);
+          }}}});
+        }}
+      }});
+    }} catch (error) {{
+      console.warn({label} + ": its commands are not registered:", error);
     }}
 '''
     path_import = 'import path from "node:path";\n' if reminder else ''
@@ -227,7 +239,7 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
         + path_import
         + 'import { fileURLToPath } from "node:url";\n\n'
         'const skills = JSON.parse(readFileSync(new URL("./skills.json", import.meta.url), "utf8"));\n'
-        + policy_read + reminder_read + server_data + command_data + '\nexport default {\n'
+        + policy_read + reminder_read + server_data + '\nexport default {\n'
         f'  id: {json.dumps(plugin["slug"])},\n'
         '  async setup(ctx) {\n'
         '    await ctx.skill.transform((editor) => {\n'

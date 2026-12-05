@@ -344,7 +344,7 @@ pub fn task(operation: &str, payload: &Value, inputs: &[Value]) -> Result<(Strin
             (
                 "Harmonize the custom instructions".to_owned(),
                 format!(
-                    "The owner changed the custom instructions of this project: {}. Harmonize them with the inputs: decide the delivery of every file under custom-instructions/ (capability, always-on, hook or dropped, with the reason), update the custom_instructions binding of delivery.json to the current inventory and digest, and keep the always-on allowance.{asked}",
+                    "The owner changed the custom instructions of this project: {}. Harmonize them with the inputs: use the Delivery protocol to decide the form and reason for every file under custom-instructions/, update the custom_instructions binding of delivery.json to the current inventory and digest, and keep the always-on allowance.{asked}",
                     names.join(", ")
                 ),
             )

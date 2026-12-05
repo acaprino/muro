@@ -53,7 +53,7 @@ every reference to it from the bodies. Decide per file and say why.
   decided at harmonization, with the owner's answer; an intake does not choose it.
 - `command`: a command the user types (`/review`) that hands a fixed request to
   this package's coordinator, with the capabilities that do its work as
-  `targets`. The commands themselves are declared in `commands` (below).
+  `targets`, and name the generated shortcut in `command`. The commands themselves are declared in `commands` (below).
 - `dropped`: not carried. Typical: the source's own routing between its skills,
   installing the source itself, marketing, a duplicate of what the catalog has.
 
@@ -221,9 +221,10 @@ applies. Host permissions and trust still govern activation.
 A source that ships commands its users type (a plugin's `commands/*.md`, a skill
 meant to be called by its name) keeps them when they are worth typing in this
 package. Their work goes into the capability that owns it, as an intent; the
-command becomes its typed entry: a decision with form `command` whose `targets`
-are the capabilities that do its work, and one entry in `commands` that starts
-all of them. A source command that is not kept gets a `dropped` decision that
+command becomes its typed entry. In the decision set `form` to `command`, put the
+generated command's name in `command`, and list the capabilities that do its work
+in `targets`. The named entry in `commands` starts all of them. A source command
+that is not kept gets a `dropped` decision that
 names it and says why. You may also declare a command no source shipped, for a
 request the package's users would repeat; its `reason` says why. A command is a
 shortcut to the coordinator, never a second path: when the user runs it, the
@@ -233,25 +234,27 @@ any other request.
 
 Each command:
 
-- `name`: kebab-case, starting with the plugin's command and a hyphen, like a
-  discovery entry, unique among the commands and never an entry's name. Keep the
-  source's own word after the prefix where it still fits (`<plugin>-review` for
-  `/review`).
+- `name`: kebab-case, at most 64 characters, starting with the plugin's command
+  and a hyphen. Use a unique name that differs from every discovery entry and
+  host built-in. Keep the source's own word after the prefix where it fits
+  (`<plugin>-review` for `/review`). Pi, OpenCode and VS Code Copilot share a
+  command namespace with other installed plugins.
 - `description`: one line of at most 1,024 characters, what the command does, as
   the user reads it in the host's menu.
 - `task`: the request the command makes, in your words for this package, as a
-  user would write it. The source's command text is evidence for it; its rules
-  stay in the capability and its packaged original, never in the task.
-- `capabilities`: the capabilities it starts. The coordinator still decides what
-  the request needs.
+  user would write it. Use the source's command text as evidence. Keep its rules
+  in the capability and its packaged original, and leave the handoff to the
+  generated body.
+- `capabilities`: a nonempty list of distinct kebab-case catalog capability IDs. The
+  coordinator still decides what the request needs.
 - `reason`: why it earns its place: the source command it carries, or the
   repeated request it shortens.
-
-Neither `description` nor `task` holds `$` followed by a digit, `@`, `{` or
-`ARGUMENTS`, nor `` !` ``: hosts rewrite them before the model reads the command
-(write "5 dollars", not "$5").
 - `argument_hint` (optional): one line of at most 80 characters shown after the
   command, such as `[file or section]`.
+
+Use plain text in `description` and `task`. Spell out dollar amounts. Leave out
+host argument and variable placeholders, inline or fenced shell blocks that the
+host executes, and `@` file references. `task` and `reason` must be nonempty.
 
 A command costs nothing in a session where nobody types it: no host offers it to
 the model. Its cost is the menu: every command is a line the user reads past.
@@ -582,9 +585,10 @@ Write `delivery.json` in the package directory:
 ```
 
 Every source has at least one decision. `capability`, `hook`, `mcp-server`,
-`package-tool` and `command` name their target capabilities, and a declared
-command starts every target of a `command` decision; `always-on` and `dropped`
-name none. Omit `commands` when the package declares none, and `argument_hint`
+`package-tool` and `command` name their target capabilities. Each decision with
+form `command` also has a `command` field whose value is the declared shortcut
+name. Only this form uses that field. Its shortcut starts every target.
+`always-on` and `dropped` name no targets. Omit `commands` when the package declares none, and `argument_hint`
 when nothing is typed after a command. Omit `always_on`, `hooks` and `mcp_servers` when no decision uses them,
 `timeout` when the source declares none and `env` when the server needs none.
 Omit `package_server` unless the owner chose one, or no tool of it writes or

@@ -1500,46 +1500,60 @@ fn artifact_replaces(artifact_dir: &Path) -> BTreeSet<String> {
     found
 }
 
-/// A skill the model is not offered is no part of the surface it chooses from: a command the user types
-/// (ADR-0044), marked `disable-model-invocation: true` in its frontmatter (Claude Code, VS Code), or by Codex's
-/// `agents/openai.yaml` with `allow_implicit_invocation: false`.
-fn user_only_skill(dir: &Path) -> bool {
-    let flag = |text: &str, key: &str, values: &[&str]| {
-        text.lines().any(|line| {
-            line.trim()
-                .strip_prefix(key)
-                .is_some_and(|rest| values.contains(&rest.trim().to_ascii_lowercase().as_str()))
-        })
-    };
-    let frontmatter = fs::read_to_string(dir.join("SKILL.md")).ok().and_then(|text| {
-        let mut lines = text.lines();
-        (lines.next()?.trim() == "---")
-            .then(|| lines.take_while(|line| line.trim() != "---").collect::<Vec<_>>().join("\n"))
-    });
-    frontmatter.is_some_and(|front| flag(&front, "disable-model-invocation:", &["true", "yes", "on", "1"]))
-        || fs::read_to_string(dir.join("agents").join("openai.yaml"))
-            .is_ok_and(|text| flag(&text, "allow_implicit_invocation:", &["false", "no", "off", "0"]))
+fn skill_frontmatter(dir: &Path) -> Option<serde_yaml::Value> {
+    let text = fs::read_to_string(dir.join("SKILL.md")).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != "---" {
+        return None;
+    }
+    let mut yaml = String::new();
+    for line in lines {
+        if line.trim_end() == "---" {
+            return serde_yaml::from_str(&yaml).ok();
+        }
+        yaml.push_str(line);
+        yaml.push('\n');
+    }
+    None
 }
 
-fn artifact_skills(artifact_dir: &Path) -> BTreeSet<String> {
+/// A skill the selected harness keeps out of the model's choices is outside its skill budget (ADR-0044).
+fn user_only_skill(harness: &str, dir: &Path) -> bool {
+    match harness {
+        "codex" => fs::read(dir.join("agents").join("openai.yaml"))
+            .ok()
+            .and_then(|yaml| serde_yaml::from_slice::<serde_yaml::Value>(&yaml).ok())
+            .is_some_and(|policy| policy["policy"]["allow_implicit_invocation"].as_bool() == Some(false)),
+        "claude-code" | "vscode-copilot" | "pi" | "antigravity" => skill_frontmatter(dir).is_some_and(|front| {
+            let flag = &front["disable-model-invocation"];
+            flag.as_bool() == Some(true)
+                || (harness == "claude-code"
+                    && (flag.as_u64() == Some(1)
+                        || flag.as_str().is_some_and(|value| {
+                            matches!(value.to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1")
+                        })))
+        }),
+        _ => false,
+    }
+}
+
+fn artifact_skills(harness: &str, artifact_dir: &Path) -> Option<BTreeSet<String>> {
     let mut found = BTreeSet::new();
     let skills_dir = artifact_dir.join("skills");
     if !is_real_dir(&skills_dir) {
-        return found;
+        return None;
     }
-    let Ok(entries) = fs::read_dir(&skills_dir) else {
-        return found;
-    };
+    let entries = fs::read_dir(&skills_dir).ok()?;
     for entry in entries.flatten() {
         if entry.file_type().is_ok_and(|kind| kind.is_dir())
             && is_regular_file(&entry.path().join("SKILL.md"))
-            && !user_only_skill(&entry.path())
+            && !user_only_skill(harness, &entry.path())
             && let Some(name) = entry.file_name().to_str()
         {
             found.insert(name.to_ascii_lowercase());
         }
     }
-    found
+    Some(found)
 }
 
 fn installed_candidates(h: &str, old: &Value) -> BTreeSet<String> {
@@ -1621,7 +1635,7 @@ fn record_target_surface(
             continue;
         }
         if let Some(pkg_dir) = old["path"].as_str().filter(|s| !s.is_empty()) {
-            let skills = artifact_skills(Path::new(pkg_dir)).len();
+            let skills = artifact_skills(h, Path::new(pkg_dir)).map_or(0, |found| found.len());
             installed_skills += skills;
             if !removed {
                 unmanaged_skills += skills;
@@ -1636,12 +1650,15 @@ fn record_target_surface(
             if copies.peek().is_none() {
                 return 0;
             }
-            let found: BTreeSet<String> = copies
+            let mut inventories = copies
                 .filter_map(|old| old["path"].as_str().filter(|s| !s.is_empty()))
-                .flat_map(|dir| artifact_skills(Path::new(dir)))
-                .collect();
-            // A harness that keeps its copy where it cannot be read as a folder of skills is taken to hold what the build holds.
-            if found.is_empty() { *count } else { found.len() }
+                .filter_map(|dir| artifact_skills(h, Path::new(dir)));
+            // Fall back only if the installed skills cannot be read. A readable folder can expose zero skills.
+            let Some(mut found) = inventories.next() else { return *count };
+            for inventory in inventories {
+                found.extend(inventory);
+            }
+            found.len()
         })
         .collect();
     installed_skills += installed_of.iter().sum::<usize>();
@@ -1840,8 +1857,9 @@ fn plan(
                             .1
                             .extend(found);
                     }
-                    let skills = artifact_skills(path);
-                    if !skills.is_empty() {
+                    if let Some(skills) = artifact_skills(h, path)
+                        && !skills.is_empty()
+                    {
                         skills_by_plugin
                             .entry(pid)
                             .or_insert_with(|| (text(&plugin["name"]), BTreeSet::new()))
@@ -2731,6 +2749,27 @@ fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_inventory_only_uses_the_hosts_structured_visibility_flag() {
+        let temporary = tempfile::tempdir().unwrap();
+        let skill = temporary.path().join("skills").join("example");
+        fs::create_dir_all(skill.join("agents")).unwrap();
+        let markdown = skill.join("SKILL.md");
+        fs::write(&markdown, "---\nname: example\ndisable-model-invocation: true\n").unwrap();
+        let policy = skill.join("agents").join("openai.yaml");
+        fs::write(&policy, "policy: {allow_implicit_invocation: false} # explicit only\n").unwrap();
+
+        assert_eq!(artifact_skills("codex", temporary.path()), Some(BTreeSet::new()));
+        let visible = Some(BTreeSet::from(["example".to_owned()]));
+        assert_eq!(artifact_skills("claude-code", temporary.path()), visible);
+
+        fs::write(&markdown, "---\nname: example\nmetadata:\n  disable-model-invocation: true\n---\n").unwrap();
+        fs::write(&policy, "interface: {allow_implicit_invocation: false}\npolicy: {allow_implicit_invocation: 'false'}\n").unwrap();
+        assert_eq!(artifact_skills("claude-code", temporary.path()), visible);
+        assert_eq!(artifact_skills("codex", temporary.path()), visible);
+    }
+
     #[test]
     fn harnesses_that_change_alike_share_one_surface_warning() {
         let line = |target: &str, installed, total, adds: &str| SurfaceLine { target_name: target.to_owned(), installed, total, adds: adds.to_owned() };

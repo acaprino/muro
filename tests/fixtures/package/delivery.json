@@ -17,6 +17,7 @@
       "source": "editorial-desk",
       "content": "commands/check.md (/check: check the facts of the open draft)",
       "form": "command",
+      "command": "pressroom-check",
       "targets": [
         "fact-check"
       ],

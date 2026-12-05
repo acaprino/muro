@@ -17,7 +17,9 @@ from muro import build_release
 from muro.cli import main
 from muro.commands import name_errors as command_name_errors
 from muro.delivery import validate_delivery
+from muro.guide import guide_data
 from muro.routing import catalog_digest
+from muro.runtime import Coordinator
 from routing_helpers import copy_fixture
 
 PLUGIN = {"slug": "muro", "name": "Muro", "command": "muro", "version": "0.1.0"}
@@ -77,10 +79,13 @@ def test_a_declared_command_with_every_field_is_valid():
     ({"description": "Check $ARGUMENTS now."}, "a host rewrites"),
     ({"task": "Check ${draft}."}, "a host rewrites"),
     ({"task": "Run !`ls` first."}, "a host rewrites"),
+    ({"task": "Read the following block.\n```!\nplaceholder\n```"}, "a host rewrites"),
+    ({"task": "Check @draft.md."}, "a host rewrites"),
+    ({"description": "A line with a terminator.\n"}, "description must be one nonempty line"),
 ], ids=["empty-task", "empty-reason", "two-line-description", "long-description", "no-capability",
         "unknown-capability", "duplicate-capability", "two-line-hint", "long-hint", "extra-key", "list-name",
         "dict-capability", "line-separator", "carriage-return-hint", "dollar-digit", "arguments", "dollar-brace",
-        "shell-line"])
+         "shell-line", "shell-fence", "file-reference", "trailing-newline"])
 def test_command_shapes_are_checked(broken, message):
     errors = errors_for(doc(command(**broken)))
     assert any(message in error for error in errors), errors
@@ -120,9 +125,23 @@ def test_one_command_starts_all_the_targets_of_a_command_decision():
     assert errors_for(whole, ("x", "y")) == []
 
 
+def test_command_decision_names_the_shortcut_that_carries_it():
+    decisions = [
+        {"source": "demo", "content": "commands/check.md", "form": "command", "targets": ["x"],
+         "reason": "R.", "command": "muro-check"},
+    ]
+    document = doc(command(capabilities=["y"]), command(name="muro-other"), decisions=decisions)
+    assert any("muro-check does not start all" in error for error in errors_for(document, ("x", "y")))
+    document["commands"][0]["capabilities"] = ["x"]
+    assert errors_for(document, ("x", "y")) == []
+    del decisions[0]["command"]
+    assert any("multiple declared commands" in error for error in errors_for(document, ("x", "y")))
+
+
 @pytest.mark.parametrize("name, entries, message", [
     ("Muro-Check", None, "kebab-case"),
     ("check", None, "start with 'muro-'"),
+    ("muro-" + "x" * 60, None, "64 characters"),
     ("muro-stories", {"entries": [{"name": "muro-stories", "description": "Use when x.", "capabilities": ["x"]}]},
      "entry"),
 ])
@@ -132,6 +151,20 @@ def test_command_names_cannot_collide_with_other_skills(name, entries, message):
     assert command_name_errors(doc(command()), PLUGIN, entries) == []
     assert command_name_errors(doc(), PLUGIN, entries) == []
     assert command_name_errors(None, PLUGIN, entries) == []
+
+
+def test_command_focus_uses_safe_catalog_ids():
+    capability = "x @draft.md"
+    errors = errors_for(doc(command(capabilities=[capability])), (capability,))
+    assert any("must be a kebab-case id to use as focus" in error for error in errors)
+
+
+@pytest.mark.parametrize("prefix, name", [("scoped", "scoped-models"), ("create", "create-skill")])
+def test_command_name_cannot_shadow_a_native_command(prefix, name):
+    plugin = {**PLUGIN, "command": prefix}
+    assert command_name_errors(doc(command(name=name)), plugin, None) == [
+        f"command name {name} is a reserved host command"]
+    assert command_name_errors(doc(command(name="muro-" + "x" * 59)), PLUGIN, None) == []
 
 
 def test_name_checks_leave_a_malformed_declaration_to_the_shape_checks():
@@ -161,6 +194,53 @@ def test_validate_refuses_a_command_name_without_the_plugin_prefix(tmp_path, cap
     assert "command name check must start with 'pressroom-'" in captured.out + captured.err
 
 
+@pytest.mark.parametrize("filename, value, message", [
+    ("delivery.json", "{", "delivery.json is not valid JSON"),
+    ("delivery.json", "null", "delivery.json must be an object"),
+    ("entries.json", "null", "entries.json must be an object"),
+    ("entries.json", "{", "entries.json is not valid JSON"),
+    ("entries.json", r'{"entries":[{"name":"\ud800"}]}', "entries.json contains an invalid Unicode escape"),
+    ("entries.json", '{"entries":' + '[' * 3000 + '0' + ']' * 3000 + '}', "entries.json is nested too deeply"),
+    ("sources.json", '{"plugin": null}', "plugin must be an object"),
+])
+def test_validate_fails_cleanly_on_malformed_catalog_files(tmp_path, capsys, filename, value, message):
+    package = copy_fixture(tmp_path / "package")
+    (package / filename).write_text(value, encoding="utf-8")
+    assert main(["--manifest", str(package / "sources.json"), "--validate"]) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_guide_and_coordinator_validate_command_names_and_entries(tmp_path):
+    package = copy_fixture(tmp_path / "package")
+    manifest = json.loads((package / "sources.json").read_text(encoding="utf-8"))
+    path = package / "delivery.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    bad_name = copy.deepcopy(document)
+    bad_name["commands"][0]["name"] = "check"
+    for decision in bad_name["decisions"]:
+        if decision["form"] == "command":
+            decision["command"] = "check"
+    path.write_text(json.dumps(bad_name), encoding="utf-8")
+    with pytest.raises(ValueError, match="must start with 'pressroom-'"):
+        guide_data(package, manifest["plugin"], manifest["sources"], packaged=False)
+    with pytest.raises(ValueError, match="must start with 'pressroom-'"):
+        Coordinator(package, tmp_path)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    (package / "entries.json").write_text('{"entries": [7]}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid discovery entries"):
+        Coordinator(package, tmp_path)
+
+
+def test_coordinator_needs_a_plugin_identity_for_declared_commands(tmp_path):
+    package = copy_fixture(tmp_path / "package")
+    path = package / "sources.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    del manifest["plugin"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="plugin.command is required"):
+        Coordinator(package, tmp_path)
+
+
 def test_changing_a_command_changes_the_catalog_digest():
     first, second = doc(command()), doc(command(task="Another request."))
     assert catalog_digest([], {}, "rules", first) != catalog_digest([], {}, "rules", second)
@@ -182,14 +262,14 @@ def test_claude_code_gets_a_skill_the_user_types_and_the_model_is_not_offered(po
     release = release_with(portable_project, tmp_path, command())
     skill = release / "adapters" / "claude-code" / "skills" / "muro-check" / "SKILL.md"
     front, body = front_and_body(skill)
-    assert "name: muro-check" in front
-    assert "description: Check a draft against the house rules." in front
+    assert 'name: "muro-check"' in front.splitlines()
+    assert 'description: "Check a draft against the house rules."' in front.splitlines()
     assert "disable-model-invocation: true" in front
     assert 'argument-hint: "[file or section]"' in front.splitlines()   # quoted: bare, YAML reads a list
     assert "user-invocable" not in front
     # The body hands over to the package's own skill, focused on the command's capabilities.
     assert TASK in body and "$ARGUMENTS" in body
-    assert "`muro` skill" in body and "--focus x" in body
+    assert "`muro:muro` skill" in body and "--focus x" in body
     # The command turn pre-approves the launcher exactly as the umbrella skill it hands over to does.
     umbrella, _ = front_and_body(release / "adapters" / "claude-code" / "skills" / "muro" / "SKILL.md")
     allowed = [line for line in umbrella.splitlines() if line.startswith("allowed-tools:")]
@@ -198,11 +278,29 @@ def test_claude_code_gets_a_skill_the_user_types_and_the_model_is_not_offered(po
     assert "/muro:muro-check" in install and "Run live on Claude Code" in install
 
 
+def test_command_metadata_stays_quoted_text(portable_project, tmp_path):
+    manifest_path = portable_project / "sources.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["plugin"]["command"] = "1e"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    release = release_with(portable_project, tmp_path,
+                           command(name="1e-check", description="Check:\tDraft", argument_hint="true"),
+                           command(name="1e-2", description="42", argument_hint="null"))
+    root = release / "adapters" / "claude-code" / "skills"
+    first, _ = front_and_body(root / "1e-check" / "SKILL.md")
+    second, _ = front_and_body(root / "1e-2" / "SKILL.md")
+    assert r'description: "Check:\tDraft"' in first.splitlines()
+    assert 'argument-hint: "true"' in first.splitlines()
+    assert 'name: "1e-2"' in second.splitlines()
+    assert 'description: "42"' in second.splitlines()
+    assert 'argument-hint: "null"' in second.splitlines()
+
+
 def test_codex_gets_an_explicit_skill_without_a_placeholder(portable_project, tmp_path):
     release = release_with(portable_project, tmp_path, command())
     folder = release / "adapters" / "codex" / "skills" / "muro-check"
     front, body = front_and_body(folder / "SKILL.md")
-    assert "name: muro-check" in front
+    assert 'name: "muro-check"' in front.splitlines()
     assert TASK in body and "--focus x" in body
     assert "$ARGUMENTS" not in body          # Codex keeps the user's words as their own message
     policy = (folder / "agents" / "openai.yaml").read_text(encoding="utf-8")
@@ -228,7 +326,7 @@ def test_pi_gets_a_prompt_template_its_manifest_lists(portable_project, tmp_path
     manifest = json.loads((root / "package.json").read_text(encoding="utf-8"))
     assert manifest["pi"]["prompts"] == ["./prompts"]
     front, body = front_and_body(root / "prompts" / "muro-check.md")
-    assert "description: Check a draft against the house rules." in front and "argument-hint:" in front
+    assert 'description: "Check a draft against the house rules."' in front.splitlines() and "argument-hint:" in front
     assert TASK in body and "$ARGUMENTS" in body and "--focus x" in body
     assert not (root / "skills" / "muro-check").exists()
     install = (root / "INSTALL.md").read_text(encoding="utf-8")
@@ -253,20 +351,29 @@ import path from 'node:path';
 const root = process.argv[2];
 const plugin = (await import(pathToFileURL(path.join(root, 'index.js')).href)).default;
 const added = [], prompts = [], warnings = [];
+const skills = [], hooks = [], servers = [];
 console.warn = (...args) => warnings.push(args.join(' '));
-const noop = async () => {};
 const ctx = {
-  session: {hook: noop, prompt: async (request) => { prompts.push(request); }},
-  mcp: {transform: noop}, skill: {transform: async (fn) => fn({add: () => {}})},
+  session: {hook: async (kind) => hooks.push(kind), prompt: async (request) => { prompts.push(request); }},
+  mcp: {transform: async (fn) => fn({set: (name) => servers.push(name)})},
+  skill: {transform: async (fn) => fn({add: (skill) => skills.push(skill.id)})},
   WITH_COMMAND
 };
 await plugin.setup(ctx);
-for (const [index, text] of ['chapter 3', ''].entries()) {
+for (const [index, text] of ['chapter 3', '', '@chapter.md @writer @draft, literal $& and $$'].entries()) {
+  const prompt = {text, agent: 'build'};
+  if (index === 2) {
+    const mention = (value) => ({start: text.indexOf(value), end: text.indexOf(value) + value.length, text: value});
+    prompt.files = [{uri: 'file:///chapter.md', mention: mention('@chapter.md')}, {uri: 'file:///notes.md'}];
+    prompt.agents = [{name: 'writer', mention: mention('@writer')}];
+    prompt.skills = [{id: 'draft', mention: mention('@draft')}];
+  }
   for (const entry of added) {
-    await entry.execute({sessionID: 's' + index, prompt: {text, agent: 'build'}, delivery: 'queue'});
+    await entry.execute({sessionID: 's' + index, prompt, delivery: 'queue'});
   }
 }
-console.log(JSON.stringify({names: added.map(e => e.name), descriptions: added.map(e => e.description), prompts, warnings}));
+console.log(JSON.stringify({names: added.map(e => e.name), descriptions: added.map(e => e.description),
+  prompts, warnings, skills, hooks, servers}));
 '''
 
 
@@ -276,10 +383,15 @@ def test_opencode_registers_the_command_and_substitutes_the_words_typed(portable
         "WITH_COMMAND", "command: {transform: async (fn) => fn({add: (entry) => { added.push(entry); }})},"))
     assert result["names"] == ["muro-check"]
     assert result["descriptions"] == ["Check a draft against the house rules."]
-    first, empty = result["prompts"]
+    first, empty, attached = result["prompts"]
     assert first["sessionID"] == "s0" and first["delivery"] == "queue" and first["agent"] == "build"
     assert TASK in first["text"] and "chapter 3" in first["text"] and "$ARGUMENTS" not in first["text"]
     assert TASK in empty["text"] and "$ARGUMENTS" not in empty["text"]
+    assert "@chapter.md @writer @draft, literal $& and $$" in attached["text"]
+    for kind, token in (("files", "@chapter.md"), ("agents", "@writer"), ("skills", "@draft")):
+        mention = attached[kind][0]["mention"]
+        assert attached["text"][mention["start"]:mention["end"]] == token == mention["text"]
+    assert attached["files"][1] == {"uri": "file:///notes.md"}
     install = (release / "adapters" / "opencode" / "INSTALL.md").read_text(encoding="utf-8")
     assert "/muro-check" in install and "not run live" in install
 
@@ -288,7 +400,9 @@ def test_opencode_without_the_command_api_still_starts(portable_project, tmp_pat
     release = release_with(portable_project, tmp_path, command())
     result = opencode_run(tmp_path, release / "adapters" / "opencode", OPENCODE_HOST.replace("WITH_COMMAND", ""))
     assert result["names"] == [] and result["prompts"] == []
-    assert any("no command API" in warning for warning in result["warnings"]), result["warnings"]
+    assert len(result["warnings"]) == 1 and "no command API" in result["warnings"][0]
+    assert result["skills"] == ["muro"] and "context" in result["hooks"]
+    assert "muro-coordinator" in result["servers"]
 
 
 def test_opencode_starts_when_its_command_api_refuses_the_commands(portable_project, tmp_path):
@@ -296,25 +410,31 @@ def test_opencode_starts_when_its_command_api_refuses_the_commands(portable_proj
     result = opencode_run(tmp_path, release / "adapters" / "opencode", OPENCODE_HOST.replace(
         "WITH_COMMAND", "command: {transform: async () => { throw new Error('refused by host'); }},"))
     assert result["names"] == [] and result["prompts"] == []
-    assert any("refused by host" in warning for warning in result["warnings"]), result["warnings"]
+    assert len(result["warnings"]) == 1 and "refused by host" in result["warnings"][0]
+    assert result["skills"] == ["muro"] and "context" in result["hooks"]
+    assert "muro-coordinator" in result["servers"]
 
 
 def test_typed_forms_name_the_plugin_and_the_body_names_its_skill(portable_project, tmp_path):
     # A slug and a command that differ: a host types the plugin's slug, and the body invokes the command's skill.
     path = portable_project / "sources.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    manifest["plugin"].update(slug="deskkit", name="Deskkit", command="desk")
+    manifest["plugin"].update(slug="deskkit", name="Deskkit @notes.md", command="desk")
     path.write_text(json.dumps(manifest), encoding="utf-8")
-    release = release_with(portable_project, tmp_path, command(name="desk-check"))
+    task = "Check `draft.md` and report back to editor@example.test!"
+    release = release_with(portable_project, tmp_path, command(name="desk-check", task=task))
     claude = release / "adapters" / "claude-code"
     front, body = front_and_body(claude / "skills" / "desk-check" / "SKILL.md")
-    assert "`desk` skill" in body and "Deskkit" in body
+    assert "`deskkit:desk` skill" in body
+    assert "@notes.md" not in body and "@example.test" not in body
+    request = next(line for line in body.splitlines() if line.startswith("Request (JSON string): "))
+    assert json.loads(request.removeprefix("Request (JSON string): ")) == task
     assert "${CLAUDE_PLUGIN_ROOT}/skills/desk/muro.py" in front
     assert "/deskkit:desk-check" in (claude / "INSTALL.md").read_text(encoding="utf-8")
     assert "$deskkit:desk-check" in (release / "adapters" / "codex" / "INSTALL.md").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("host, reason", [("hermes", "runs Python"), ("antigravity", "undocumented")])
+@pytest.mark.parametrize("host, reason", [("hermes", "runs Python"), ("antigravity", "argument handoff")])
 def test_hosts_without_a_verified_form_carry_no_command_and_say_why(portable_project, tmp_path, host, reason):
     release = release_with(portable_project, tmp_path, command())
     root = release / "adapters" / host
@@ -339,6 +459,17 @@ def test_the_build_refuses_a_command_named_like_an_entry(portable_project, tmp_p
     with pytest.raises(ValueError, match="Invalid commands"):
         release_with(portable_project, tmp_path, command(), entries=entries)
     assert not (tmp_path / "out" / "muro").exists()
+
+
+@pytest.mark.parametrize("relative", ["skills/muro-check/SKILL.md", "prompts/muro-check.md", "commands.json"])
+def test_the_build_refuses_commands_found_in_supplied_host_roots(portable_project, tmp_path, relative):
+    installed = tmp_path / "host"
+    artifact = installed / "another-plugin" / relative
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text('[{"name":"muro-check"}]' if relative.endswith(".json") else "# Existing", encoding="utf-8")
+    (portable_project / "delivery.json").write_text(json.dumps(doc(command())), encoding="utf-8")
+    with pytest.raises(ValueError, match="command name muro-check collides with installed"):
+        build_release(portable_project / "sources.json", portable_project, tmp_path / "out", host_roots=[installed])
 
 
 def test_the_release_guide_lists_the_commands(portable_project, tmp_path):

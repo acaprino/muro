@@ -42,21 +42,26 @@ host's documentation, source or installed files:
 ## Decision
 
 1. **A seventh form, `command`.** A decision with form `command` records what a source's own command
-   became; its `targets` are the capabilities that do its work. The commands are declared in
+   became. Its `command` names the shortcut and its `targets` are the capabilities that do its work.
+   Older decisions without that name remain readable when exactly one declaration covers their targets.
+   When several shortcuts cover an older decision, re-harmonize the project to record the intended
+   shortcut before rebuilding it.
+   The commands are declared in
    `delivery.json` as `commands`: `name`, `description`, `task`, `capabilities`, `reason`, and an optional
    `argument_hint`. A command no source shipped is declared without a decision; its `reason` says why. The
    form and every field are the AI's (`prompts/delivery.md`, "Commands the user types").
 2. **Python checks shape and names, never a choice** (`muro/commands.py`). Exact keys; one line of at most
-   1,024 characters for a description; nonempty task and reason; no text a host rewrites in the description
-   or the task (`$` followed by a digit, `@`, `{` or `ARGUMENTS`, or ``!` ``: Pi 1.4.0 turned "$5" into
-   nothing); a hint of one line of at most 80 characters; known, unique capabilities; one declared command starts all the targets of each `command`
-   decision. Names are kebab-case, start with `<plugin command>-`, which
-   keeps them from every host's built-in command and from the umbrella skill, and never repeat an entry's
-   name, checked where the plugin and the entries are read together: `--validate` and the build.
+   1,024 characters for a description; nonempty task and reason; no host placeholders, inline or fenced
+   dynamic shell blocks, or `@` file references in the description or task; a one-line hint of at most
+   80 characters; known, unique kebab-case capability IDs. The named command starts all of a decision's targets.
+   Names are kebab-case, at most 64 characters, start with `<plugin command>-`, and differ from discovery
+   entries and known host built-ins. Validation, the build, the guide and the runtime check these names.
+   A build with `--host-root` also checks names found in the supplied host inventory.
    The commands are part of the delivery document, which already enters the catalog digest.
 3. **A command is a shortcut, never a second path.** Its body, written by the build from the data, hands the
    command's task and the words typed after it to the package's umbrella skill, with the command's
-   capabilities in `--focus`; that skill classifies and runs the request like any other.
+   capabilities in `--focus`; that skill classifies and runs the request like any other. The request is
+   serialized as data after the fixed handoff. Frontmatter string fields are quoted.
 4. **Each host's own form, and only where it is verified.**
    - Claude Code: a skill with `disable-model-invocation: true`, `argument-hint` and the umbrella skill's
      pre-approval of the launcher, typed `/<plugin>:<name>`; `$ARGUMENTS` is substituted.
@@ -65,21 +70,22 @@ host's documentation, source or installed files:
      No placeholder: the user's words stay their own message.
    - VS Code Copilot: a skill with `disable-model-invocation: true`, typed `/<name>`; no placeholder.
    - Pi: a prompt template in `prompts/`, listed in `pi.prompts` only when the package has commands
-     (with a `pi` manifest Pi loads only what it lists); `$ARGUMENTS` is substituted.
+     (with a `pi` manifest Pi loads only what it lists). Pi parses and rejoins `$ARGUMENTS`, removing grouping
+     quotes and normalizing separators.
    - OpenCode: registered with `ctx.command.transform` when the host offers it; its `execute` sends the
-     text with the words substituted by the plugin itself. Without the API, or when it fails, the plugin
-     warns once and its skills, policy and servers register as before.
-   - Hermes and Antigravity: none. A Hermes plugin command runs Python and reaches the model only with a
-     grant in the user's configuration, and every Hermes skill is offered to the model; Antigravity
-     plugins have no commands, and its user-only skill key is undocumented and unproven on a plugin skill.
-     A skill the model could pick would compete with the coordinator. `INSTALL.md` names the commands and
-     the reason.
+     text with literal argument substitution and adjusts attachment offsets to the new text. A missing
+     API or a setup failure produces a warning after skills, policy and servers register.
+   - Hermes and Antigravity carry no commands. Hermes requires an additional grant to send the prompt.
+     Google documents explicit-only plugin skills. The typed invocation and argument handoff on the
+     supported Antigravity CLI still need verification. `INSTALL.md` names the commands and the reason.
 5. **Every surface says it.** `INSTALL.md` lists each command with what the user types and the evidence
    level; the release guide lists them; the desktop app counts and labels the form; the registry does not
    count a skill the model is not offered among the exposed skills of a harness (ADR-0042's budget).
+   The registry reads each host's visibility fields as YAML.
 
 This amends ADR-0001 INV-003 and ADR-0002 RA-004: a package may expose the commands its delivery document
-declares, each prefixed with the package's command, so no collision across sources or hosts follows. It
+declares, each prefixed with the package's command. Pi, OpenCode and VS Code Copilot share a command
+namespace with other installed plugins, so the complete names need to be distinct within that host. It
 amends ADR-0016 decision 1: a source's command is an intent and may also be a `command`. Discovery entries
 stay hidden (ADR-0014). The rest of those records stands.
 

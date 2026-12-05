@@ -181,7 +181,8 @@ Review the commands the user types (`commands`) with the whole catalog too: a
 command follows its capabilities when they merge or split, two commands that start
 the same work become one, a source command dropped earlier may earn its place in
 a package that widened, and a name follows the entry rule and never repeats an
-entry's name.
+entry's name. Update the `command` field of each source decision when its shortcut
+is renamed or merged. Name the shortcut explicitly when updating an older decision.
 
 ## Servers and tools
 

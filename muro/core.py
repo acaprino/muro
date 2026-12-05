@@ -118,8 +118,38 @@ class RouterRow:
 # ----------------------------------------------------------------------
 # Plugin Identity Validation
 # ----------------------------------------------------------------------
+def read_json_object(path: Path) -> dict[str, Any]:
+    """Read package metadata and report a malformed file by name."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+        value = json.loads(raw)
+        # A JSON Unicode escape can decode to a lone surrogate even when the file is valid UTF-8.
+        if "\\u" in raw:
+            json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{path.name} contains an invalid Unicode escape") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{path.name} is not valid JSON: {exc}") from exc
+    except RecursionError as exc:
+        raise ValueError(f"{path.name} is nested too deeply") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"{path.name} must be an object")
+    return value
+
+
+def catalog_source_ids(sources: Any) -> set[str]:
+    if not isinstance(sources, list) or any(
+        not isinstance(source, dict) or not isinstance(source.get("id"), str) or not source["id"].strip()
+        for source in sources
+    ):
+        raise ValueError("sources.json sources must be an array of objects with source ids")
+    return {source["id"] for source in sources}
+
+
 def validate_plugin_identity(plugin: dict[str, Any], installed_roots: list[Path] | None = None) -> list[str]:
     """Return identity errors, optionally checking caller-approved host roots."""
+    if not isinstance(plugin, dict):
+        return ["sources.json plugin must be an object"]
     errors: list[str] = []
     slug = plugin.get("slug", "")
     name = plugin.get("name", "")
@@ -128,7 +158,7 @@ def validate_plugin_identity(plugin: dict[str, Any], installed_roots: list[Path]
 
     if not isinstance(slug, str) or not slug:
         errors.append("plugin.slug is required")
-    elif not SLUG_PATTERN.match(slug):
+    elif not SLUG_PATTERN.fullmatch(slug):
         errors.append(f"plugin.slug must be kebab-case (lowercase, hyphens): {slug}")
     elif is_device_name(slug):
         errors.append(f"plugin.slug '{slug}' is a name Windows keeps for a device: no folder can have it")
@@ -142,7 +172,7 @@ def validate_plugin_identity(plugin: dict[str, Any], installed_roots: list[Path]
 
     if not isinstance(command, str) or not command:
         errors.append("plugin.command is required")
-    elif not SLUG_PATTERN.match(command):
+    elif not SLUG_PATTERN.fullmatch(command):
         errors.append(f"plugin.command must be kebab-case: {command}")
     elif command in RESERVED_COMMANDS:
         errors.append(f"plugin.command '{command}' is a reserved host command")
@@ -165,26 +195,61 @@ def validate_plugin_identity(plugin: dict[str, Any], installed_roots: list[Path]
     if not isinstance(replaces, list) or any(not isinstance(r, str) or not r.strip() for r in replaces):
         errors.append("plugin.replaces must be a list of skill or plugin names this package absorbs")
 
-    for root in installed_roots or []:
+    if not errors and installed_roots:
+        errors += installed_name_errors(plugin, installed_roots)
+    return errors
+
+
+def installed_name_errors(plugin: dict[str, Any], roots: list[Path], shortcuts: tuple[str, ...] = ()) -> list[str]:
+    """Check the package's names against skills and commands in caller-supplied host roots."""
+    slug, command = plugin["slug"], plugin["command"]
+    names = {name: f"command name {name}" for name in shortcuts}
+    names[command] = "plugin.command"
+    errors = []
+
+    def collision(name: str, kind: str, path: Path) -> None:
+        if label := names.get(name.casefold()):
+            errors.append(f"{label} collides with installed {kind}: {path}")
+
+    for root in roots:
         if not root.is_dir():
             errors.append(f"installed host root not found: {root}")
             continue
         for candidate in root.iterdir():
             if not candidate.is_dir():
+                if shortcuts and candidate.suffix.lower() == ".md":
+                    collision(candidate.stem, "command", candidate)
                 continue
             manifest = candidate / ".claude-plugin" / "plugin.json"
             if manifest.is_file():
                 try:
-                    other = json.loads(manifest.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    continue
+                    other = read_json_object(manifest)
+                except (OSError, ValueError):
+                    other = {}
                 if other.get("name") == slug or candidate.name == slug:
                     errors.append(f"plugin.slug collides with installed plugin: {candidate}")
             for skill in candidate.glob("skills/*/SKILL.md"):
-                if skill.parent.name == command:
-                    errors.append(f"plugin.command collides with installed skill: {skill.parent}")
-            if (candidate / "SKILL.md").is_file() and candidate.name == command:
-                errors.append(f"plugin.command collides with installed skill: {candidate}")
+                collision(skill.parent.name, "skill", skill.parent)
+            if (candidate / "SKILL.md").is_file():
+                collision(candidate.name, "skill", candidate)
+            if not shortcuts:
+                continue
+            for pattern in ("prompts/*.md", "commands/*.md", "command/*.md"):
+                for prompt in candidate.glob(pattern):
+                    collision(prompt.stem, "command", prompt)
+            if candidate.name in {"prompts", "commands", "command"}:
+                for prompt in candidate.glob("*.md"):
+                    collision(prompt.stem, "command", prompt)
+            registered = candidate / "commands.json"
+            if registered.is_file():
+                try:
+                    declared = json.loads(registered.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(declared, list):
+                    for entry in declared:
+                        if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                            collision(entry["name"], "command", registered)
 
     return errors
 

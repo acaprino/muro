@@ -96,7 +96,7 @@ def _skill_description(plugin: dict, capabilities: list | None = None, entries: 
     return (prefix + suffix)[:1024]
 
 
-def _yaml_scalar(text: str) -> str:
+def _yaml_scalar(text: str, *, quoted: bool = False) -> str:
     """One frontmatter value hosts can parse: plain when safe, otherwise a double-quoted (JSON) string.
 
     An AI-authored description is never reworded to fit YAML. A plain scalar with ': ' or ' #'
@@ -104,7 +104,7 @@ def _yaml_scalar(text: str) -> str:
     """
     plain = (text and text == text.strip() and ": " not in text and " #" not in text and not text.endswith(":")
              and text[0] not in "!&*-?[]{}|>@`%\"'#," and "\n" not in text)
-    return text if plain else json.dumps(text, ensure_ascii=False)
+    return text if plain and not quoted else json.dumps(text, ensure_ascii=False)
 
 
 def _claude_launcher(slug: str) -> str:
@@ -139,12 +139,12 @@ def command_file(plugin: dict, command: dict, host: str) -> str:
     A skill carries its name; Pi names a template after its file. Claude Code and VS Code keep a skill from the
     model with `disable-model-invocation` and show `argument-hint`; Codex reads neither (`_CODEX_EXPLICIT_ONLY`).
     """
-    lines = [] if host == "pi" else [f"name: {command['name']}"]
-    lines.append(f"description: {_yaml_scalar(command['description'])}")
+    lines = [] if host == "pi" else [f"name: {_yaml_scalar(command['name'], quoted=True)}"]
+    lines.append(f"description: {_yaml_scalar(command['description'], quoted=True)}")
     if host in ("claude-code", "vscode-copilot"):
         lines.append("disable-model-invocation: true")
     if host != "codex" and "argument_hint" in command:
-        lines.append(f"argument-hint: {_yaml_scalar(command['argument_hint'])}")
+        lines.append(f"argument-hint: {_yaml_scalar(command['argument_hint'], quoted=True)}")
     # The same pre-approval as the umbrella skill the command hands over to.
     allowed = _claude_preapproval(plugin["command"]) if host == "claude-code" else ""
     return "---\n" + "\n".join(lines) + "\n" + allowed + "---\n\n" + command_body(plugin, command, host)

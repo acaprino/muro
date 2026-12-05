@@ -15,8 +15,10 @@ import time
 from typing import Any
 import uuid
 
-from .core import CHECK_STATUSES, Capability, parse_capability, parse_router, validate_capabilities_and_router
-from .delivery import (PACKAGE_SERVER_ACTION, allows_empty_catalog, load_delivery, validate_delivery,
+from .commands import declared as declared_commands
+from .core import (CHECK_STATUSES, Capability, catalog_source_ids, parse_capability, parse_router, read_json_object,
+                   validate_capabilities_and_router, validate_plugin_identity)
+from .delivery import (PACKAGE_SERVER_ACTION, allows_empty_catalog, discovery_errors, load_delivery, validate_delivery,
                        unregistered_active_hooks)
 from .entries import load_entries
 from .state_location import state_directory, import_legacy_state, legacy_directory
@@ -182,8 +184,13 @@ class Coordinator:
             for c in (parse_capability(p) for p in sorted((self.package_root / "capabilities").glob("*.md")))
         }
         manifest_path = self.package_root / "sources.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
-        plugin_meta = manifest.get("plugin", {}) if isinstance(manifest.get("plugin"), dict) else {}
+        manifest = read_json_object(manifest_path) if manifest_path.exists() else {}
+        delivery = load_delivery(self.package_root, packaged=True)
+        plugin_meta = manifest.get("plugin", {})
+        if "plugin" in manifest or declared_commands(delivery):
+            errors = validate_plugin_identity(plugin_meta)
+            if errors:
+                raise ValueError("Invalid plugin: " + "; ".join(errors))
         slug = plugin_meta.get("slug", "muro")
         self.plugin_slug = slug
         self.plugin_name = plugin_meta.get("name", "Muro")
@@ -191,12 +198,15 @@ class Coordinator:
         self.stack_rules: list[dict[str, Any]] | None = stack_cfg.get("detectors") if stack_cfg is not None else None
         self.stack_conflicts: list[list[str]] | None = stack_cfg.get("conflicts") if stack_cfg is not None else None
         capabilities = list(self.capabilities.values())
-        delivery = load_delivery(self.package_root, packaged=True)
-        source_ids = {source.get("id") for source in manifest.get("sources", [])}
+        source_ids = catalog_source_ids(manifest.get("sources", []))
         delivery_errors = (unregistered_active_hooks(capabilities) if delivery is None
                            else validate_delivery(delivery, capabilities, source_ids))
         if delivery_errors:
             raise ValueError("Invalid delivery: " + "; ".join(delivery_errors))
+        entries_doc = load_entries(self.package_root)
+        errors = discovery_errors(delivery, entries_doc, capabilities, plugin_meta or None)
+        if errors:
+            raise ValueError("; ".join(errors))
         errors = validate_capabilities_and_router(
             list(self.capabilities.values()),
             self.rows,
@@ -210,7 +220,7 @@ class Coordinator:
             raise ValueError("Missing AI classification prompt")
         self.catalog = catalog_entries(self.rows, self.capabilities)
         # Discovery entries, when the package has them, index the capabilities outside a focused view.
-        self.entries = (load_entries(self.package_root) or {}).get("entries", [])
+        self.entries = (entries_doc or {}).get("entries", [])
         self.conflicts = {key: cap.conflicts for key, cap in self.capabilities.items()}
         self.digest = catalog_digest(self.catalog, self.capabilities, self.routing_prompt, delivery)
         self.state_dir = state_directory(self.project_root, slug)

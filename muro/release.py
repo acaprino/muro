@@ -6,12 +6,13 @@ from pathlib import Path
 import shutil
 
 from .adapters import copy_as_lf, write_adapters
-from .commands import name_errors as command_name_errors
-from .core import parse_router, validate_capabilities_and_router, validate_plugin_identity
-from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, allows_empty_catalog, load_delivery, package_server,
-                       package_server_gate_errors, packaged_path_errors, server_sections, unregistered_active_hooks,
-                       validate_delivery)
-from .entries import ENTRIES_FILE, load_entries, validate_entries
+from .commands import declared as declared_commands
+from .core import (catalog_source_ids, installed_name_errors, parse_router, read_json_object,
+                   validate_capabilities_and_router, validate_plugin_identity)
+from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, allows_empty_catalog, discovery_errors, load_delivery,
+                       package_server, package_server_gate_errors, packaged_path_errors, server_sections,
+                       unregistered_active_hooks, validate_delivery)
+from .entries import ENTRIES_FILE, load_entries
 from .factory import (PROMPT_FILES, _helper_name, copy_source_helpers, prompts_dir, runtime_source,
                       unpackaged_reference_errors)
 from .guide import write_release_guide
@@ -28,17 +29,17 @@ def build_release(manifest_path: Path, project_root: Path, out_root: Path,
     When `packaged_inputs` maps a source id to its unpacked `inputs/<id>/` copy from an existing
     `.mp`, that source is verified and copied offline from that copy rather than fetched from Git.
     """
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = read_json_object(manifest_path)
     plugin = manifest.get("plugin", {})
-    errors = validate_plugin_identity(plugin, installed_roots=host_roots)
+    errors = validate_plugin_identity(plugin)
     if errors:
         raise ValueError("Invalid plugin: " + "; ".join(errors))
     capabilities = parse_capabilities(project_root / "capabilities")
     router_rows = parse_router(project_root / "ROUTER.md")
     sources = manifest.get("sources", [])
-    if not isinstance(sources, list) or not sources:
+    source_ids = catalog_source_ids(sources)
+    if not sources:
         raise ValueError("sources.json must contain at least one source")
-    source_ids = {s.get("id") for s in sources}
     delivery_doc = load_delivery(project_root)
     errors = (unregistered_active_hooks(capabilities) if delivery_doc is None
               else validate_delivery(delivery_doc, capabilities, source_ids))
@@ -64,13 +65,12 @@ def build_release(manifest_path: Path, project_root: Path, out_root: Path,
     if len(ids) != len(set(ids)):
         raise ValueError("Duplicate source id")
     entries_doc = load_entries(project_root)
-    if entries_doc is not None:
-        errors = validate_entries(entries_doc, capabilities, plugin)
-        if errors:
-            raise ValueError("Invalid discovery entries: " + "; ".join(errors))
-    errors = command_name_errors(delivery_doc, plugin, entries_doc)
+    errors = discovery_errors(delivery_doc, entries_doc, capabilities, plugin)
+    if not errors and host_roots:
+        shortcuts = tuple(command["name"] for command in declared_commands(delivery_doc))
+        errors = installed_name_errors(plugin, host_roots, shortcuts)
     if errors:
-        raise ValueError("Invalid commands: " + "; ".join(errors))
+        raise ValueError("; ".join(errors))
     target = out_root / plugin["slug"]
     if target.exists():
         raise FileExistsError(f"Output already exists: {target}")

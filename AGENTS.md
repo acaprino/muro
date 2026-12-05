@@ -354,8 +354,9 @@ installation, publication or replacement of existing dist output without request
   as session policy has no entry (ADR-0019).
 - `delivery.json` (optional) and `prompts/delivery.md`: what each part of each
   source becomes in this package, decided by the host AI at intake and reviewed
-  at harmonization: `decisions` of `{source, content, form, targets, reason}`
-  with form `capability`, `always-on`, `hook`, `mcp-server`, `package-tool`, `command` or `dropped`, the `always_on`
+  at harmonization. Every decision has `{source, content, form, targets, reason}`.
+  The `command` form also names its shortcut in `command`. Forms are `capability`,
+  `always-on`, `hook`, `mcp-server`, `package-tool`, `command` and `dropped`. The `always_on`
   session text (the contributing sources' own words plus marked coexistence
   lines; at most 6000 characters for each source with an `always-on` decision,
   owner rule of 2026-11-12: the limit is proportional to the intakes that go
@@ -413,8 +414,9 @@ installation, publication or replacement of existing dist output without request
   package may ship commands the user types. The harmonizing AI declares them
   in `commands` (`{name, description, task, capabilities, reason}`, optional
   `argument_hint`), starting from the commands a source ships, and a decision
-  with form `command` records what such a source command became. A name starts
-  with the plugin's command and a hyphen and is never an entry's. A command is
+  with form `command` names the shortcut in `command` and records what the source
+  command became. A name starts with the plugin's command and a hyphen, has at most
+  64 characters, and cannot be an entry name or a known host built-in. A command is
   a shortcut: the build writes its body, which hands its task and the words
   typed after it to the umbrella skill with its capabilities in `--focus`. It
   is written where a host has a form the model is not offered (Claude Code,

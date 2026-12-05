@@ -24,7 +24,7 @@ def copy_delivery(package, source=FIXTURE):
 
     The runtime refuses such a catalog without its delivery document (ADR-0016), and the document
     binds the owner Markdown and names the sources. A fixture with no manifest of its own gets the
-    source ids only, so it keeps the default plugin identity.
+    source ids only, so it keeps the default plugin identity and has no branded command declarations.
     """
     shutil.copy2(source / "delivery.json", package / "delivery.json")
     if (source / "custom-instructions").is_dir():      # owner Markdown is optional in a package
@@ -32,6 +32,11 @@ def copy_delivery(package, source=FIXTURE):
     if not (package / "sources.json").exists():
         ids = [{"id": item["id"]} for item in json.loads((source / "sources.json").read_text(encoding="utf-8"))["sources"]]
         (package / "sources.json").write_text(json.dumps({"sources": ids}), encoding="utf-8")
+        document = json.loads((package / "delivery.json").read_text(encoding="utf-8"))
+        if "commands" in document:
+            del document["commands"]
+            document["decisions"] = [decision for decision in document["decisions"] if decision["form"] != "command"]
+            (package / "delivery.json").write_text(json.dumps(document), encoding="utf-8")
 
 
 def copy_prompts(project):

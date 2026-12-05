@@ -13,6 +13,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 from .core import (
+    catalog_source_ids,
+    read_json_object,
     validate_plugin_identity,
     parse_capability,
     parse_router,
@@ -40,7 +42,11 @@ def _read_manifest(manifest_arg: Path) -> tuple[dict, Path, Path] | None:
     if not manifest_path.exists():
         print(f"Manifest not found: {manifest_path}", file=sys.stderr)
         return None
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        manifest = read_json_object(manifest_path)
+    except (OSError, ValueError) as exc:
+        print(f"Invalid manifest: {exc}", file=sys.stderr)
+        return None
     return manifest, manifest_path, manifest_path.parent
 
 
@@ -65,31 +71,42 @@ def _run_check_sources(manifest: dict, project_root: Path, offline_pins: bool) -
 def _run_validate(manifest: dict, project_root: Path, *, release: bool = False) -> int:
     """Validate the package. `release` adds the checks the build makes on the AI's own records (a package that
     declares servers has its `server_review`, judged on the pinned commits), never the owner's answer."""
-    cap_dir = project_root / "capabilities"
-    router_path = project_root / "ROUTER.md"
-    capabilities = _load_capabilities(cap_dir)
-    router_rows = _load_router(router_path)
-    from .delivery import allows_empty_catalog, load_delivery, unregistered_active_hooks, validate_delivery
-    delivery_doc = load_delivery(project_root)
-    source_ids = {s.get("id") for s in manifest.get("sources", []) if isinstance(s, dict)}
     from .core import validate_capabilities_and_router
+    from .custom_instructions import provenance_ids
+    from .delivery import (allows_empty_catalog, discovery_errors, load_delivery, unregistered_active_hooks,
+                           validate_delivery)
+    from .entries import load_entries
+
+    plugin = manifest.get("plugin", {})
+    errors = validate_plugin_identity(plugin)
+    if errors:
+        for error in errors:
+            print(error, file=sys.stderr)
+        return 1
+    try:
+        source_ids = catalog_source_ids(manifest.get("sources", []))
+        capabilities = _load_capabilities(project_root / "capabilities")
+        router_rows = _load_router(project_root / "ROUTER.md")
+        delivery_doc = load_delivery(project_root)
+        entries_doc = load_entries(project_root)
+    except (OSError, ValueError) as exc:
+        print(f"Invalid package: {exc}", file=sys.stderr)
+        return 1
+
     errs = validate_capabilities_and_router(
         capabilities,
         router_rows,
-        plugin_slug=manifest.get("plugin", {}).get("slug"),
+        provenance_ids(source_ids, delivery_doc),
+        plugin_slug=plugin["slug"],
         allow_empty=allows_empty_catalog(delivery_doc, capabilities, source_ids),
     )
-    from .entries import load_entries, validate_entries
-    entries_doc = load_entries(project_root)
-    if entries_doc is not None:
-        errs += validate_entries(entries_doc, capabilities, manifest.get("plugin", {}))
-    from .commands import name_errors as command_name_errors
-    errs += command_name_errors(delivery_doc, manifest.get("plugin", {}), entries_doc)
+    errs += discovery_errors(delivery_doc, entries_doc, capabilities, plugin)
     if delivery_doc is None:
         errs += unregistered_active_hooks(capabilities)
     else:
-        errs += validate_delivery(delivery_doc, capabilities, source_ids)
-        if release:
+        delivery_errors = validate_delivery(delivery_doc, capabilities, source_ids)
+        errs += delivery_errors
+        if release and not delivery_errors:
             from .server_review import release_errors
             errs += release_errors(delivery_doc, [s for s in manifest.get("sources", []) if isinstance(s, dict)],
                                    owner=False)
