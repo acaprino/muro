@@ -3,6 +3,34 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.3
+
+Desktop app:
+
+- A project's details count the commands a package ships among what its sources became (form **Command**).
+- Sync no longer counts against a harness's number of skills a skill the harness keeps out of the model's choices, such
+  as the skill behind a command.
+
+Factory:
+
+- A package can ship commands the user types. The harmonizing AI declares them in `commands` of `delivery.json`, and a
+  decision with the form `command` records what a source's own command became. Claude Code, Codex, VS Code Copilot, Pi
+  and OpenCode each get their own form of the command, which the model is not offered; Hermes and Antigravity get none,
+  and each `INSTALL.md` says what to type or why there is nothing.
+- A command is refused when its description or task holds text a host rewrites (argument or variable syntax, a shell
+  block, an `@` reference) or control characters, and when its name would shadow a command the host has.
+- A generated plugin is much smaller: each standalone skill carries the runtime as one archive, `muro-runtime.zip`,
+  instead of the factory's loose files. On a real package the runtime and launchers went from 6.3 MB to 0.7 MB.
+- A focused skill links to the packaged procedure of an independent operation, so the host does it without a plan:
+  it reads saved inputs with the `inputs` action and saves a required handoff with `record --direct`. Work with
+  prerequisites, several operations, an active map or a resumption still goes through the coordinator, whose main skill
+  gives every call and its arguments.
+
+Not executed before this release: the program in its real window (the release build tries it and publishes nothing when
+it fails); a typed command on Codex, VS Code Copilot, Pi and OpenCode (their forms were read, not run); and the
+generated skill as merged from the compact runtime and the live host fixes, which were each run in Claude Code on their
+own but not together.
+
 ## 0.0.2
 
 Desktop app:
