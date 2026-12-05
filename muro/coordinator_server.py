@@ -31,7 +31,7 @@ def serve(package: Path) -> int:
         "map_id": {"type": "string", "description": "step, record, check, complete: the map_id returned with the step"},
         "token": {"type": "string", "description": "unlock: the recovery token of the lock"},
         "confirm": {"type": "boolean", "description": "plan with a decision: start the plan now, the user asked for the work"},
-        "new": {"type": "boolean", "description": "plan: start a fresh map and archive the previous one"},
+        "new": {"type": "boolean", "description": "plan: replace the previous map with a fresh one on confirmation"},
         "amend": {"type": "boolean", "description": "plan: replan the refined request of the active map"},
         "brief": {"type": "boolean", "description": "plan: the index of every capability, none in full"},
         "direct": {"type": "boolean", "description": "record: outputs of work done without a map"},

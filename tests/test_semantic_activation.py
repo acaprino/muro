@@ -105,6 +105,8 @@ def test_prepare_trigger_eval_exposes_only_outer_surface_and_hides_expectations(
     assert ctx_doc["runs"] == 3
     assert len(ctx_doc["cases"]) == 5
     assert "# Muro system: Pressroom" in prompt
+    assert "Work in the current checkout." in prompt
+    assert "If the user explicitly requests an isolated checkout, use a Git worktree." in prompt
     assert "pressroom-stories" in prompt and "pressroom-scroll" in prompt and "pressroom-desk" in prompt
     # Never leaks internal capability bodies, router table, private rationale, or expected answers.
     assert "## Output handoff" not in prompt
@@ -343,7 +345,19 @@ def test_in_process_hosts_emit_turn_reminder_and_state_anchor(tmp_path, monkeypa
     work.mkdir()
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
     subprocess.run(["git", "-C", str(work), "remote", "add", "origin", "../local-origin"], check=True)
+    if bundled:
+        monkeypatch.delenv("MURO_STATE_HOME")
+        git = ["git", "-C", str(work)]
+        subprocess.run([*git, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                        "commit", "--quiet", "--allow-empty", "-m", "Initial commit"], check=True)
+        linked = tmp_path / "linked-worktree"
+        subprocess.run([*git, "worktree", "add", "--quiet", "--detach", str(linked), "HEAD"], check=True)
+        work = linked
     state_dir = state_directory(work, "pressroom")
+    if bundled:
+        git_dir = subprocess.check_output(["git", "-C", str(work), "rev-parse", "--absolute-git-dir"],
+                                          encoding="utf-8").strip()
+        assert state_dir.is_relative_to(Path(git_dir).resolve() / "workflow-state")
     state_dir.mkdir(parents=True)
     valid_map_id = "b" * 32
     (state_dir / "state.json").write_text(json.dumps({

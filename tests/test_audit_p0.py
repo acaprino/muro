@@ -156,4 +156,4 @@ def test_catalog_upgrade_does_not_block_fresh_task_and_names_state_json_on_activ
     assert prop_b["mode"] == "confirm"
     step_b = upgraded.confirm(task_b, prop_b["plan"])
     assert step_b["capability"] == "pacing-spec"
-    assert any((state_directory(consumer, "pressroom") / "archive").iterdir())
+    assert step_b["map_id"] == upgraded.resume()["map_id"]

@@ -22,6 +22,13 @@ _MAX_PLAN_STEPS = 25
 _REMINDER_ENTRY_CAP = 8
 _REMINDER_SHOWN = 6
 
+WORKING_DIRECTORY = (
+    "Work in the current checkout. Reuse its dependencies and valid build outputs, and run checks scoped to the task. "
+    "If the user explicitly requests an isolated checkout, use a Git worktree. "
+    "Use one directory in system temp only when a tool needs scratch files. Remove the files you created when the "
+    "task ends or fails. The coordinator's state directory is reserved for its own metadata."
+)
+
 
 def capability_title(capability: Any) -> str:
     """The capability's own first heading, as its body names it; its id when it has none."""
@@ -54,6 +61,7 @@ def system_section(plugin: dict[str, Any], capabilities: list, entries: list | N
     if entries:
         rules.append("When the result needs coordination, name every one of these skills the result needs "
                      "in the first call. For an independent request, follow the selected skill's own procedure.")
+    rules.append(WORKING_DIRECTORY)
     rules.append("Tell the user about the work and its choices, not about skills, plans or steps.")
     if any(isinstance(item, str) and item.strip() for item in plugin.get("replaces", [])):
         rules.append(f"Do not invoke a skill or plugin that {name} absorbs: the skills above stand in for it.")

@@ -75,7 +75,6 @@ def test_amend_keeps_only_explicitly_selected_valid_outputs_when_the_request_is_
     assert nxt["capability"] == "pacing-spec"                # story-brief is not redone
     assert nxt["recorded_outputs"]["angle"] == "v_angle"
     assert nxt["map_id"] != step["map_id"] and nxt["task"] == refined
-    assert any((c.state_dir / "archive").iterdir())           # the earlier map is still archived
 
 
 def test_amend_redoes_a_step_when_a_new_upstream_step_feeds_it_and_needs_an_active_map(pkg, tmp_path):

@@ -147,17 +147,20 @@ def test_stack_constraints_on_implicit_prerequisites_are_enforced(coordinator):
         proposed(current, "Write the approved edition", ["newsletter-edition"])
 
 
-def test_legacy_map_can_be_archived_without_interpreting_or_overwriting_it(coordinator):
+def test_legacy_map_is_replaced_only_after_confirmation(coordinator):
     coordinator.state_dir.mkdir(parents=True)
     original = '{"task":"old", "outputs":{"angle":"preserve"}}'
     coordinator.state_path.write_text(original, encoding="utf-8")
+    scratch = coordinator.state_dir / "work" / "node_modules"
+    scratch.mkdir(parents=True)
     task = "A new story"
     proposal = proposed(coordinator, task, ["story-brief"], new=True)
     assert proposal["mode"] == "confirm"
     assert coordinator.state_path.read_text(encoding="utf-8") == original
     coordinator.confirm(task, proposal["plan"])
-    archive = list((coordinator.state_dir / "archive").glob("*/state.json"))
-    assert len(archive) == 1 and archive[0].read_text(encoding="utf-8") == original
+    assert not (coordinator.state_dir / "archive").exists()
+    assert scratch.is_dir()
+    assert coordinator._state()["task"] == task
     assert coordinator._state()["outputs"] == {}
 
 

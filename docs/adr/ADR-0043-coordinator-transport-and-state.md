@@ -77,3 +77,19 @@ tools carry little text, grows by the characters of the next call.
 Not changed: a check with no declared condition still refuses `not-applicable` (ADR-0018); whether such a check
 needs a condition is a judgment of the package's harmonization. The coordinator protocol number stays 1, since
 nothing was removed or renamed.
+
+## Amendment of 2026-12-05: work in the current checkout
+
+The host works in the current checkout and reuses its installed dependencies and valid build outputs. When the user
+explicitly requests an isolated checkout, the host uses a Git worktree. A task creates one directory in system temp only
+if a tool needs scratch files and removes the files it created when the task ends.
+
+By default, the coordinator stores its metadata under `workflow-state/` in the current worktree's Git metadata directory.
+For a directory without Git, it uses a per-user workflow state directory under system temp. The project identity, plugin slug and existing
+explicit state directory override still identify independent workflows. An ordinary checkout gains no new tracked or
+untracked project files for coordination. In-process reminders read the same location.
+
+Confirming a new or revised map replaces the saved map. Explicitly preserved evidence is carried into the replacement.
+Catalog and input lookups read previous state in place. On resume or the first state write, the coordinator can import
+`state.json`, `map.md` and `context-outputs.json` from the exact previous profile entry or the project's legacy plugin
+directory. The old directory and any historical copies remain available in their original location.

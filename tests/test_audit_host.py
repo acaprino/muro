@@ -158,6 +158,8 @@ def test_skill_shares_rules_uses_one_line_calls_and_preapproves_them_on_claude_c
         assert "plan --compact --brief" in body          # the umbrella starts from the index
         assert "--focus <ids>" in body and "marked `brief`" in body
         assert "The plan covers the whole request" in " ".join(body.split())
+        assert "Work in the current checkout." in body
+        assert "Reuse its dependencies and valid build outputs" in body
         assert ".muro/classification.json" not in body
         assert "coordinate" in body and "--classification-json" in body
         # The compact skill plus the tool calls and next-call arguments of the live host fixes (2026-12-03).
