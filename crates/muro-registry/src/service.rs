@@ -1500,6 +1500,27 @@ fn artifact_replaces(artifact_dir: &Path) -> BTreeSet<String> {
     found
 }
 
+/// A skill the model is not offered is no part of the surface it chooses from: a command the user types
+/// (ADR-0044), marked `disable-model-invocation: true` in its frontmatter (Claude Code, VS Code), or by Codex's
+/// `agents/openai.yaml` with `allow_implicit_invocation: false`.
+fn user_only_skill(dir: &Path) -> bool {
+    let flag = |text: &str, key: &str, values: &[&str]| {
+        text.lines().any(|line| {
+            line.trim()
+                .strip_prefix(key)
+                .is_some_and(|rest| values.contains(&rest.trim().to_ascii_lowercase().as_str()))
+        })
+    };
+    let frontmatter = fs::read_to_string(dir.join("SKILL.md")).ok().and_then(|text| {
+        let mut lines = text.lines();
+        (lines.next()?.trim() == "---")
+            .then(|| lines.take_while(|line| line.trim() != "---").collect::<Vec<_>>().join("\n"))
+    });
+    frontmatter.is_some_and(|front| flag(&front, "disable-model-invocation:", &["true", "yes", "on", "1"]))
+        || fs::read_to_string(dir.join("agents").join("openai.yaml"))
+            .is_ok_and(|text| flag(&text, "allow_implicit_invocation:", &["false", "no", "off", "0"]))
+}
+
 fn artifact_skills(artifact_dir: &Path) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let skills_dir = artifact_dir.join("skills");
@@ -1512,6 +1533,7 @@ fn artifact_skills(artifact_dir: &Path) -> BTreeSet<String> {
     for entry in entries.flatten() {
         if entry.file_type().is_ok_and(|kind| kind.is_dir())
             && is_regular_file(&entry.path().join("SKILL.md"))
+            && !user_only_skill(&entry.path())
             && let Some(name) = entry.file_name().to_str()
         {
             found.insert(name.to_ascii_lowercase());

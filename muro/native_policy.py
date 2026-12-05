@@ -75,10 +75,17 @@ function activeAnchor(slug, name) {
 
 
 def write_pi_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[dict] = (), *,
-                     reminder: str = "") -> None:
-    """Expose the skills and, when declared, one structured Pi system-prompt section, turn reminder and MCP servers."""
+                     reminder: str = "", prompts: dict[str, str] | None = None) -> None:
+    """Expose the skills and, when declared, one structured Pi system-prompt section, turn reminder, MCP servers and
+    the commands the user types as prompt templates (`prompts`: file stem to Markdown; ADR-0044)."""
     manifest = {"name": plugin["slug"], "version": plugin["version"], "type": "module",
                 "pi": {"skills": ["./skills"], "extensions": []}}
+    if prompts:
+        # With a `pi` manifest Pi loads only the resource types it lists, so the templates are listed.
+        manifest["pi"]["prompts"] = ["./prompts"]
+        (root / "prompts").mkdir()
+        for name, text in prompts.items():
+            (root / "prompts" / f"{name}.md").write_text(text, encoding="utf-8", newline="\n")
     if reminder:
         (root / "reminder.md").write_text(reminder, encoding="utf-8", newline="")
     if has_policy or reminder:
@@ -146,8 +153,9 @@ def _packaged_skills(root: Path) -> list[dict]:
 
 
 def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: list[dict] = (), *,
-                           reminder: str = "") -> None:
-    """A dependency-free OpenCode V2 plugin: skills, optional outgoing system text, turn reminder and MCP servers."""
+                           reminder: str = "", commands: list[dict] = ()) -> None:
+    """A dependency-free OpenCode V2 plugin: skills, optional outgoing system text, turn reminder, MCP servers and
+    the commands the user types (`commands`: name, description and the text sent, with `$ARGUMENTS`; ADR-0044)."""
     _write_json(root / "package.json", {"name": plugin["slug"], "version": plugin["version"],
                                        "type": "module", "exports": {".": "./index.js"}})
     _write_json(root / "skills.json", _packaged_skills(root))
@@ -189,13 +197,37 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
       }
     });
 ''' if servers else ""
+    command_data, command_setup = "", ""
+    if commands:
+        _write_json(root / "commands.json", list(commands))
+        command_data = 'const commands = JSON.parse(readFileSync(new URL("./commands.json", import.meta.url), "utf8"));\n'
+        # Read in OpenCode's documentation for 2.2.5, never run: without the API, or when it fails, only the
+        # commands are missing, and everything registered above stays.
+        label = plugin["name"].replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
+        command_setup = f'''    if (ctx.command && typeof ctx.command.transform === "function") {{
+      try {{
+        await ctx.command.transform((editor) => {{
+          for (const {{name, description, text}} of commands) {{
+            editor.add({{name, description, execute: async ({{sessionID, prompt, delivery}}) => {{
+              const words = (prompt && typeof prompt.text === "string") ? prompt.text : "";
+              await ctx.session.prompt({{...prompt, sessionID, delivery, text: text.replaceAll("$ARGUMENTS", () => words)}});
+            }}}});
+          }}
+        }});
+      }} catch (error) {{
+        console.warn(`{label}: its commands are not registered: ${{error}}`);
+      }}
+    }} else {{
+      console.warn(`{label}: this OpenCode offers plugins no command API, so its commands are not registered`);
+    }}
+'''
     path_import = 'import path from "node:path";\n' if reminder else ''
     (root / "index.js").write_text(
         'import { readFileSync } from "node:fs";\n'
         + path_import
         + 'import { fileURLToPath } from "node:url";\n\n'
         'const skills = JSON.parse(readFileSync(new URL("./skills.json", import.meta.url), "utf8"));\n'
-        + policy_read + reminder_read + server_data + '\nexport default {\n'
+        + policy_read + reminder_read + server_data + command_data + '\nexport default {\n'
         f'  id: {json.dumps(plugin["slug"])},\n'
         '  async setup(ctx) {\n'
         '    await ctx.skill.transform((editor) => {\n'
@@ -203,4 +235,5 @@ def write_opencode_adapter(root: Path, plugin: dict, has_policy: bool, servers: 
         '        editor.add({...skill, path: fileURLToPath(new URL(skill.path, import.meta.url))});\n'
         '      }\n'
         '    });\n'
-        + policy_hooks + reminder_hooks + server_setup + '  },\n};\n', encoding="utf-8", newline="\n")
+        + policy_hooks + reminder_hooks + server_setup + command_setup + '  },\n};\n', encoding="utf-8",
+        newline="\n")

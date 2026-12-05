@@ -83,6 +83,8 @@ def _run_validate(manifest: dict, project_root: Path, *, release: bool = False) 
     entries_doc = load_entries(project_root)
     if entries_doc is not None:
         errs += validate_entries(entries_doc, capabilities, manifest.get("plugin", {}))
+    from .commands import name_errors as command_name_errors
+    errs += command_name_errors(delivery_doc, manifest.get("plugin", {}), entries_doc)
     if delivery_doc is None:
         errs += unregistered_active_hooks(capabilities)
     else:

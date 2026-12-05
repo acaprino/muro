@@ -89,6 +89,9 @@ _I18N: dict[str, dict[str, str]] = {
         "form_hook": "active hook",
         "form_mcp-server": "MCP server registered by the plugin",
         "form_package-tool": "tool of the package's MCP server",
+        "form_command": "command the user types",
+        "commands_h3": "Commands the user types",
+        "commands_note": "The model is not offered them. Each INSTALL.md says how its host types them, or why it carries none.",
         "form_dropped": "not carried",
         "always_on_h3": "Text added to every session",
         "always_on_note": "characters, paid by every session on hosts that register it.",
@@ -216,6 +219,9 @@ _I18N: dict[str, dict[str, str]] = {
         "form_hook": "hook attivo",
         "form_mcp-server": "server MCP registrato dal plugin",
         "form_package-tool": "strumento del server MCP del pacchetto",
+        "form_command": "comando digitato dall'utente",
+        "commands_h3": "Comandi digitati dall'utente",
+        "commands_note": "Il modello non li riceve tra le sue scelte. Ogni INSTALL.md dice come li digita il suo host, o perché non ne porta nessuno.",
         "form_dropped": "non incluso",
         "always_on_h3": "Testo aggiunto a ogni sessione",
         "always_on_note": "caratteri, pagati da ogni sessione sugli host che lo registrano.",
@@ -513,6 +519,15 @@ def _sources_html(sources: list[dict], delivery: dict | None = None, tr: dict | 
             matcher = f' ({wiring["matcher"]})' if wiring['matcher'] else ''
             parts.append(f'<p><strong>{_text(wiring["host"])} · {_text(wiring["event"] + matcher)}</strong> → '
                          f'{_text(wiring["capability"])}<br><code>{_text(" ".join(wiring["run"]))}</code></p>')
+        parts.append('</article>')
+    if delivery.get('commands'):
+        parts.extend(['<article class="source-entry">', f'<h3>{_text(tr["commands_h3"])}</h3>',
+                      f'<p>{_text(tr["commands_note"])}</p>'])
+        for command in delivery['commands']:
+            hint = f' {command["argument_hint"]}' if command.get('argument_hint') else ''
+            parts.append(f'<p><strong><code>{_text(command["name"] + hint)}</code></strong> → '
+                         f'{_text(", ".join(command["capabilities"]))}<br>{_text(command["description"])}<br>'
+                         f'{_text(command["task"])}</p>')
         parts.append('</article>')
     parts.append('</div>')
     return '\n'.join(parts)

@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 
 from .adapters import copy_as_lf, write_adapters
+from .commands import name_errors as command_name_errors
 from .core import parse_router, validate_capabilities_and_router, validate_plugin_identity
 from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, allows_empty_catalog, load_delivery, package_server,
                        package_server_gate_errors, packaged_path_errors, server_sections, unregistered_active_hooks,
@@ -67,6 +68,9 @@ def build_release(manifest_path: Path, project_root: Path, out_root: Path,
         errors = validate_entries(entries_doc, capabilities, plugin)
         if errors:
             raise ValueError("Invalid discovery entries: " + "; ".join(errors))
+    errors = command_name_errors(delivery_doc, plugin, entries_doc)
+    if errors:
+        raise ValueError("Invalid commands: " + "; ".join(errors))
     target = out_root / plugin["slug"]
     if target.exists():
         raise FileExistsError(f"Output already exists: {target}")

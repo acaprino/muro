@@ -40,8 +40,8 @@ every reference to it from the bodies. Decide per file and say why.
 
 - `capability`: knowledge or a procedure loaded on demand, when a task needs it.
   The coordinator finds it through its intents and a discovery entry. A
-  multi-stage workflow is a chain of capabilities (`after`, `needs`); a source's
-  own command becomes an intent; a tool it calls goes in `tools`.
+  multi-stage workflow is a chain of capabilities (`after`, `needs`); the work
+  of a source's own command becomes an intent; a tool it calls goes in `tools`.
 - `always-on`: permanent guidance the native adapter adds to the host's
   system/developer instruction channel.
 - `hook`: something the host runs on its own events, registered by the release.
@@ -51,6 +51,9 @@ every reference to it from the bodies. Decide per file and say why.
 - `package-tool`: a command of the source, served as a tool of the package
   server (below), with the capabilities whose steps call it as `targets`. It is
   decided at harmonization, with the owner's answer; an intake does not choose it.
+- `command`: a command the user types (`/review`) that hands a fixed request to
+  this package's coordinator, with the capabilities that do its work as
+  `targets`. The commands themselves are declared in `commands` (below).
 - `dropped`: not carried. Typical: the source's own routing between its skills,
   installing the source itself, marketing, a duplicate of what the catalog has.
 
@@ -212,6 +215,56 @@ rejected because Windows reinterprets their arguments; use the underlying
 executable instead. When the source declares a timeout for its hook, carry it
 as `timeout` (whole seconds) in the wiring; without it the host's default
 applies. Host permissions and trust still govern activation.
+
+## Commands the user types
+
+A source that ships commands its users type (a plugin's `commands/*.md`, a skill
+meant to be called by its name) keeps them when they are worth typing in this
+package. Their work goes into the capability that owns it, as an intent; the
+command becomes its typed entry: a decision with form `command` whose `targets`
+are the capabilities that do its work, and one entry in `commands` that starts
+all of them. A source command that is not kept gets a `dropped` decision that
+names it and says why. You may also declare a command no source shipped, for a
+request the package's users would repeat; its `reason` says why. A command is a
+shortcut to the coordinator, never a second path: when the user runs it, the
+host hands its request, with the words typed after it, to this package's own
+skill, focused on its capabilities, and that skill classifies and runs it like
+any other request.
+
+Each command:
+
+- `name`: kebab-case, starting with the plugin's command and a hyphen, like a
+  discovery entry, unique among the commands and never an entry's name. Keep the
+  source's own word after the prefix where it still fits (`<plugin>-review` for
+  `/review`).
+- `description`: one line of at most 1,024 characters, what the command does, as
+  the user reads it in the host's menu.
+- `task`: the request the command makes, in your words for this package, as a
+  user would write it. The source's command text is evidence for it; its rules
+  stay in the capability and its packaged original, never in the task.
+- `capabilities`: the capabilities it starts. The coordinator still decides what
+  the request needs.
+- `reason`: why it earns its place: the source command it carries, or the
+  repeated request it shortens.
+
+Neither `description` nor `task` holds `$` followed by a digit, `@`, `{` or
+`ARGUMENTS`, nor `` !` ``: hosts rewrite them before the model reads the command
+(write "5 dollars", not "$5").
+- `argument_hint` (optional): one line of at most 80 characters shown after the
+  command, such as `[file or section]`.
+
+A command costs nothing in a session where nobody types it: no host offers it to
+the model. Its cost is the menu: every command is a line the user reads past.
+Prefer a few commands for work users repeat, not one per capability.
+
+The release writes a command on Claude Code, Codex, VS Code Copilot, Pi and
+OpenCode. Codex offers it as an explicit skill (`$<plugin>:<name>`), not as a `/`
+command. Hermes and Antigravity carry none, and their `INSTALL.md` says why.
+
+This is not a source's command-line program: a program its methods run stays a
+shell step of a capability or becomes a `package-tool`, and the server review's
+fate `command` means that shell step. A `command` here is only what the user
+types into the host.
 
 ## MCP servers
 
@@ -496,7 +549,7 @@ Write `delivery.json` in the package directory:
 {
   "decisions": [
     {"source": "<source id>", "content": "<which part of the source>",
-     "form": "capability | always-on | hook | mcp-server | package-tool | dropped",
+     "form": "capability | always-on | hook | mcp-server | package-tool | command | dropped",
      "targets": ["<capability id>"], "reason": "<answers that decided it, and open doubts>"}
   ],
   "always_on": "<the session text, only with an always-on decision>",
@@ -519,13 +572,20 @@ Write `delivery.json` in the package directory:
     {"env": "<VARIABLE_NAME>", "service": "<who issues the key>", "required": true,
      "unlocks": "<what the key makes possible>", "rank": 1, "route": "<how the source itself receives it>",
      "used_by": {"sources": ["<source id>"], "capabilities": ["<capability id>"], "tools": ["<tool id>"]}}
+  ],
+  "commands": [
+    {"name": "<plugin command>-<word>", "description": "<one line>", "task": "<the request it makes>",
+     "capabilities": ["<capability id>"], "reason": "<the source command it carries, or why it is added>",
+     "argument_hint": "[<what to type after it>]"}
   ]
 }
 ```
 
-Every source has at least one decision. `capability`, `hook`, `mcp-server` and
-`package-tool` name their target capabilities; `always-on` and `dropped` name
-none. Omit `always_on`, `hooks` and `mcp_servers` when no decision uses them,
+Every source has at least one decision. `capability`, `hook`, `mcp-server`,
+`package-tool` and `command` name their target capabilities, and a declared
+command starts every target of a `command` decision; `always-on` and `dropped`
+name none. Omit `commands` when the package declares none, and `argument_hint`
+when nothing is typed after a command. Omit `always_on`, `hooks` and `mcp_servers` when no decision uses them,
 `timeout` when the source declares none and `env` when the server needs none.
 Omit `package_server` unless the owner chose one, or no tool of it writes or
 sends; write `server_choice` whenever the owner was asked, with or without a

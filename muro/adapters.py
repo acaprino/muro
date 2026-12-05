@@ -11,6 +11,7 @@ from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, agent_plugins_mcp, an
                        claude_code_mcp, codex_hooks, install_note, mcp_servers, package_server, placeholder_launches,
                        session_text, vscode_copilot_mcp)
 from .antigravity_adapter import write_antigravity_adapter
+from .commands import body as command_body, declared as declared_commands, install_note as command_note
 from .vscode_copilot_adapter import write_vscode_copilot_adapter
 from .custom_instructions import DIRECTORY as CUSTOM_DIRECTORY, RECEIPT as CUSTOM_RECEIPT
 from .entries import ENTRIES_FILE, entry_description
@@ -106,6 +107,59 @@ def _yaml_scalar(text: str) -> str:
     return text if plain else json.dumps(text, ensure_ascii=False)
 
 
+def _claude_launcher(slug: str) -> str:
+    return f"${{CLAUDE_PLUGIN_ROOT}}/skills/{slug}/muro.py"
+
+
+def _claude_preapproval(slug: str) -> str:
+    """Claude Code's `allowed-tools` line of a skill that drives the runtime of the umbrella folder `slug`.
+
+    It pre-approves the runtime's one-line calls and its packaged resources for the turn that invokes the
+    skill. A host may quote the launcher path; a rule matches the command text, so both forms are approved.
+    Reads of the plugin's own folder are approved too, so a step opens its packaged originals without a
+    prompt. A read rule takes an absolute path as a native path or with a second leading slash, and the host
+    fills in the root differently per system: both are written. Live run of 2026-11-27 on Windows: Claude
+    Code can also call the launcher via `PowerShell`.
+    """
+    launcher, root = _claude_launcher(slug), "${CLAUDE_PLUGIN_ROOT}"
+    return (f'allowed-tools: Bash(python {launcher} *) Bash(python "{launcher}" *) '
+            f'PowerShell(python {launcher} *) PowerShell(python "{launcher}" *) '
+            f'Read({root}/**) Read(/{root}/**)\n')
+
+
+# The hosts whose user-only command is a skill folder (docs/verification/2026-12-05-host-command-forms.md).
+COMMAND_SKILL_HOSTS = ("claude-code", "codex", "vscode-copilot")
+# Codex keeps a skill from the model with its own file, not with a frontmatter key.
+_CODEX_EXPLICIT_ONLY = "policy:\n  allow_implicit_invocation: false\n"
+
+
+def command_file(plugin: dict, command: dict, host: str) -> str:
+    """A command as its host reads it: the frontmatter that host knows, then the handoff body.
+
+    A skill carries its name; Pi names a template after its file. Claude Code and VS Code keep a skill from the
+    model with `disable-model-invocation` and show `argument-hint`; Codex reads neither (`_CODEX_EXPLICIT_ONLY`).
+    """
+    lines = [] if host == "pi" else [f"name: {command['name']}"]
+    lines.append(f"description: {_yaml_scalar(command['description'])}")
+    if host in ("claude-code", "vscode-copilot"):
+        lines.append("disable-model-invocation: true")
+    if host != "codex" and "argument_hint" in command:
+        lines.append(f"argument-hint: {_yaml_scalar(command['argument_hint'])}")
+    # The same pre-approval as the umbrella skill the command hands over to.
+    allowed = _claude_preapproval(plugin["command"]) if host == "claude-code" else ""
+    return "---\n" + "\n".join(lines) + "\n" + allowed + "---\n\n" + command_body(plugin, command, host)
+
+
+def _write_command_skills(root: Path, plugin: dict, host: str, commands: list[dict]) -> None:
+    for command in commands:
+        folder = root / "skills" / command["name"]
+        folder.mkdir()
+        (folder / "SKILL.md").write_text(command_file(plugin, command, host), encoding="utf-8", newline="\n")
+        if host == "codex":
+            (folder / "agents").mkdir()
+            (folder / "agents" / "openai.yaml").write_text(_CODEX_EXPLICIT_ONLY, encoding="utf-8", newline="\n")
+
+
 def _embedded_rules(classify_prompt: str | None) -> str:
     """The classification prompt, demoted two heading levels, so SKILL.md carries the rules once per session."""
     if not classify_prompt or not classify_prompt.strip():
@@ -120,20 +174,10 @@ def _skill(plugin: dict, host: str, capabilities: list | None = None, classify_p
     slug, name = plugin["command"], plugin["name"]
     skill_name = entry["name"] if entry else slug
     if host == "claude-code":
-        launcher = f"${{CLAUDE_PLUGIN_ROOT}}/skills/{slug}/muro.py"
-        # Pre-approve the runtime's one-line calls and its packaged resources,
-        # for the turn that invokes the skill (Claude Code `allowed-tools`).
-        # A host may quote the launcher path; a rule matches the command text, so both forms are approved.
-        # Reads of the plugin's own folder are approved too, so a step opens its packaged originals
-        # without a prompt. A read rule takes an absolute path as a native path or with a second
-        # leading slash, and the host fills in the root differently per system: both are written.
-        # Live run of 2026-11-27 on Windows: Claude Code can also call the launcher via `PowerShell`.
-        root = "${CLAUDE_PLUGIN_ROOT}"
-        allowed = (f'allowed-tools: Bash(python {launcher} *) Bash(python "{launcher}" *) '
-                   f'PowerShell(python {launcher} *) PowerShell(python "{launcher}" *) '
-                   f'Read({root}/**) Read(/{root}/**)\n')
+        launcher = _claude_launcher(slug)
+        allowed = _claude_preapproval(slug)
         if entry:
-            # Discovery only: the model can invoke the entry; the one user-facing command stays /<command>.
+            # Discovery only: the model can invoke the entry; the user types /<command> and the declared commands.
             allowed = "user-invocable: false\n" + allowed
     else:
         # An entry folder holds only SKILL.md and drives the runtime of the umbrella folder beside it.
@@ -458,6 +502,9 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
                        entries=entries),
                 encoding="utf-8", newline="\n")
             entry_names.append(entry["name"])
+        commands = declared_commands(delivery)
+        if host in COMMAND_SKILL_HOSTS:
+            _write_command_skills(root, plugin, host, commands)
         replaces = [r for r in plugin.get("replaces", []) if isinstance(r, str) and r.strip()]
         replaces_note = ""
         if replaces:
@@ -481,6 +528,7 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             f"See README.md in the source project for current verification limits.{replaces_note}"
             f"{coordinator_note}"
             f"{install_note(delivery, host, plugin['command'], policy)}"
+            f"{command_note(delivery, host, plugin)}"
             f"{_install_steps(host, plugin, host == 'codex' and bool(codex_hooks(delivery, plugin['command'], plugin['name'], bool(policy))))}\n",
             encoding="utf-8", newline="\n")
         if host == "claude-code":
@@ -530,9 +578,12 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             if servers:
                 (root / "mcp.json").write_text(json.dumps(servers, indent=2), encoding="utf-8", newline="\n")
         elif host == "pi":
-            write_pi_adapter(root, plugin, bool(policy), placeholder_launches(host_delivery), reminder=reminder)
+            write_pi_adapter(root, plugin, bool(policy), placeholder_launches(host_delivery), reminder=reminder,
+                             prompts={command["name"]: command_file(plugin, command, host) for command in commands})
         elif host == "opencode":
-            write_opencode_adapter(root, plugin, bool(policy), placeholder_launches(host_delivery), reminder=reminder)
+            write_opencode_adapter(root, plugin, bool(policy), placeholder_launches(host_delivery), reminder=reminder,
+                                   commands=[{"name": command["name"], "description": command["description"],
+                                              "text": command_body(plugin, command, host)} for command in commands])
         elif host == "hermes":
             write_hermes_adapter(root, plugin, bool(policy), reminder=reminder)
             servers = agent_plugins_mcp(host_delivery, "${PLUGIN_ROOT}")

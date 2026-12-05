@@ -11,6 +11,7 @@ from muro import guide
 from muro.state_location import state_directory
 from muro.cli import main
 from muro.core import validate_capabilities_and_router
+from muro.commands import name_errors as command_name_errors
 from muro.custom_instructions import provenance_ids
 from muro.delivery import load_delivery, session_text, validate_delivery
 from muro.entries import load_entries, validate_entries
@@ -89,8 +90,11 @@ def test_delivery_decides_every_source_and_the_owner_markdown_and_carries_a_sess
     assert list(custom["files"]) == ["custom-instructions/plain-words.md"]
     assert {decision["source"] for decision in document["decisions"]} == sources | set(custom["files"])
     assert session_text(document)
-    assert {decision["form"] for decision in document["decisions"]} == {"capability", "always-on"}
-    assert set(document) == {"decisions", "always_on", "custom_instructions"}   # no hook, server or key
+    assert {decision["form"] for decision in document["decisions"]} == {"capability", "always-on", "command"}
+    # No hook, server or key; one command the user types (ADR-0044), named like an entry and never as one.
+    assert set(document) == {"decisions", "always_on", "custom_instructions", "commands"}
+    assert [command["name"] for command in document["commands"]] == ["pressroom-check"]
+    assert command_name_errors(document, manifest()["plugin"], load_entries(FIXTURE)) == []
 
 
 def test_guide_examples_resolve_to_steps_and_cover_a_repeated_capability_and_a_no_match():

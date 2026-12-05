@@ -382,3 +382,10 @@ reviewed re-pin; `head` is for a source the owner asks to follow commit by commi
 `muro baseline` says where the upstream of a held source is, and `muro repin --to` and the desktop's Move pin move a
 held source to a commit that is named.
 Proposed: the rule is the owner's; the text is not separately approved.
+
+Manual note outside the generated index: [ADR-0044: Commands the user types, a delivery form the harmonizing
+AI declares](ADR-0044-commands-the-user-types.md) records the form `command` and the `commands` declaration
+of `delivery.json`, each host's native form of a command the model is not offered (Claude Code, Codex, VS Code
+Copilot, Pi and OpenCode; none on Hermes and Antigravity, with the reason), and its amendment of ADR-0001
+INV-003, ADR-0002 RA-004 and ADR-0016 decision 1. Proposed: decisions are the owner's; the text is not
+separately approved.

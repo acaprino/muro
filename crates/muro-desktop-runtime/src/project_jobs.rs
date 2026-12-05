@@ -308,7 +308,7 @@ pub fn task(operation: &str, payload: &Value, inputs: &[Value]) -> Result<(Strin
             (
                 format!("Remove the input {id}"),
                 format!(
-                    "Remove the input {id:?} from this project: take it out of sources.json and delivery.json, remove what only it brought (a capability, the parts of a capability it provided, its always-on text, its hooks), and harmonize what remains so that every capability still names a source that is in the package. The scope follows the inputs: what only this input did, the plugin no longer does.{asked}"
+                    "Remove the input {id:?} from this project: take it out of sources.json and delivery.json, remove what only it brought (a capability, the parts of a capability it provided, its always-on text, its hooks, its commands), and harmonize what remains so that every capability still names a source that is in the package. The scope follows the inputs: what only this input did, the plugin no longer does.{asked}"
                 ),
             )
         }
