@@ -3,10 +3,10 @@ import json
 from pathlib import Path
 import sys
 
-from .mcp import serve_tools
+from .jsonrpc import capture_command, serve_tools
 
 
-ACTIONS = ("plan", "resume", "step", "record", "check", "complete", "unlock")
+ACTIONS = ("plan", "resume", "inputs", "step", "record", "check", "complete", "unlock")
 TEXT_FIELDS = ("task", "capability", "map_id", "token")
 FLAGS = ("confirm", "new", "amend", "brief", "direct", "verify_files")
 LIST_FIELDS = ("focus", "stack", "preserve_completed")
@@ -14,11 +14,11 @@ PAYLOAD = {"plan": "classification-json", "step": "step-json", "record": "output
 
 
 def serve(package: Path) -> int:
-    from .cli import _captured
     from .runtime import runtime_main
 
-    if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8")
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     slug = json.loads((package / "sources.json").read_text(encoding="utf-8"))["plugin"]["slug"]
     name = "coordinate"
     properties = {
@@ -101,6 +101,6 @@ def serve(package: Path) -> int:
             if not isinstance(payload, (dict, list)):
                 raise ValueError(f"payload for {action} must be a JSON object, passed as an object and not as text")
             argv.append("--" + PAYLOAD[action] + "=" + json.dumps(payload))
-        return _captured(lambda: runtime_main(argv))
+        return capture_command(lambda: runtime_main(argv))
 
     return serve_tools(slug + "-coordinator", [definition], dispatch)

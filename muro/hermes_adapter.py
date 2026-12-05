@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import shutil
 
+from .runtime_bundle import RUNTIME_ARCHIVE
+
 
 _REGISTER_SKILLS = '''"""Generated native Hermes registration. No work runs until the host loads it."""
 from pathlib import Path
@@ -89,11 +91,27 @@ _REMINDER_HOOK = '''
         import json as _json
         import re as _re
         try:
-            import runpy
-            location = runpy.run_path(str(root / "skills" / %r / "muro" / "state_location.py"))
-            state_dir = location["state_directory"](Path.cwd(), _slug)
+            skill = root / "skills" / %r
+            bundle = skill / %r
+            if bundle.is_file():
+                from importlib.util import module_from_spec
+                from zipimport import zipimporter
+                loader = zipimporter(str(bundle / "muro"))
+                # Hermes may still be running when Sync replaces the archive at this path.
+                loader.invalidate_caches()
+                spec = loader.find_spec("state_location")
+                if spec is None:
+                    return ""
+                location = module_from_spec(spec)
+                loader.exec_module(location)
+                state_directory = location.state_directory
+            else:
+                import runpy
+                location = runpy.run_path(str(skill / "muro" / "state_location.py"))
+                state_directory = location["state_directory"]
+            state_dir = state_directory(Path.cwd(), _slug)
             state = _json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, ImportError):
             return ""
         if not isinstance(state, dict) or state.get("schema_version") != 2 or state.get("map_status") != "active":
             return ""
@@ -175,5 +193,5 @@ def write_hermes_adapter(root: Path, plugin: dict, has_policy: bool, *, reminder
         else:
 ''' + "\n".join(("        " + line if line else "") for line in _TURN_HOOK.splitlines()) + "\n"
     if reminder:
-        registration += _REMINDER_HOOK % (plugin["slug"], plugin["name"], plugin["command"])
+        registration += _REMINDER_HOOK % (plugin["slug"], plugin["name"], plugin["command"], RUNTIME_ARCHIVE)
     (root / "__init__.py").write_text(registration, encoding="utf-8", newline="\n")

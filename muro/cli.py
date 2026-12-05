@@ -21,6 +21,7 @@ from .core import (
 )
 from .sources import check_sources, licenses_in
 from .release import build_release
+from .jsonrpc import capture_command as _captured
 from .factory import harmonize_prompt, prepare_intake, review_prompt
 
 
@@ -424,25 +425,6 @@ def _run_simulation(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as e:
         print(f"Simulation failed: {e}", file=sys.stderr)
         return 1
-
-
-def _captured(fn) -> tuple[int, str]:
-    """Run a command function with stdout/stderr captured; errors become (1, text).
-
-    The one capture helper for the CLI and the MCP server. The exception net
-    matters: an agent repair round feeds the returned text back to the model,
-    so a parse error must come back as a report, never as a crash.
-    """
-    import io
-    from contextlib import redirect_stderr, redirect_stdout
-    buffer = io.StringIO()
-    with redirect_stdout(buffer), redirect_stderr(buffer):
-        try:
-            code = fn()
-        except (OSError, ValueError) as exc:
-            print(exc, file=sys.stderr)
-            code = 1
-    return code, buffer.getvalue().strip()
 
 
 def _intake_check(manifest: dict, project_root: Path) -> tuple[int, str]:

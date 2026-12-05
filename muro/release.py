@@ -146,7 +146,8 @@ def build_release(manifest_path: Path, project_root: Path, out_root: Path,
         (dist / "NOTICE.md").write_text("\n".join(lines), encoding="utf-8", newline="\n")
         write_release_guide(dist, plugin, sources)
         write_adapters(dist, plugin, runtime_source(project_root), capabilities=capabilities,
-                       entries=entries_doc["entries"] if entries_doc else None, delivery=delivery_doc)
+                       entries=entries_doc["entries"] if entries_doc else None, delivery=delivery_doc,
+                       factory_runtime=not (project_root / "muro").is_dir())
         dist.replace(target)
         completed = True
         return target

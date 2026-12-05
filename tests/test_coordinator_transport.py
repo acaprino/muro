@@ -1,8 +1,10 @@
 """Exercise the same coordinator through a real stdio client and across generated adapters."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+from zipfile import ZipFile
 
 import pytest
 
@@ -99,12 +101,22 @@ def test_old_package_runtime_refused_before_publishing(portable_project, tmp_pat
 
 
 def test_seven_adapter_transports(portable_project, tmp_path):
-    (portable_project / "delivery.json").write_text(json.dumps({
+    package = tmp_path / "default-runtime-project"
+    shutil.copytree(portable_project, package, ignore=shutil.ignore_patterns("muro"))
+    (package / "capabilities" / "report.md").write_text(
+        '---\nid: report\nrole: reporting\nwhen: "—"\nafter: ["x"]\noutputs: ["report"]\nchecks: ["ok"]\n'
+        'intents: [{"id": "report.present", "description": "Report the verified result.", "excludes": []}]\n'
+        'reads: ["x"]\ntools: []\nhooks: []\nconflicts: []\n---\n\n## Sources\nSource: demo\n',
+        encoding="utf-8",
+    )
+    with (package / "ROUTER.md").open("a", encoding="utf-8") as router:
+        router.write("| report | reporting | — | x | report | report.present |\n")
+    (package / "delivery.json").write_text(json.dumps({
         "decisions": [{"source": "demo", "content": "Verify artifacts", "form": "capability",
-                       "targets": ["x"], "reason": "The input verifies an artifact."}],
+                       "targets": ["x", "report"], "reason": "The input verifies an artifact and reports the result."}],
         "package_server": None,
     }), encoding="utf-8")
-    release = build_release(portable_project / "sources.json", portable_project, tmp_path / "out")
+    release = build_release(package / "sources.json", package, tmp_path / "out")
     project = tmp_path / "consumer"
     project.mkdir()
     registrations = {"claude-code": ".mcp.json", "codex": "mcp.json", "opencode": "index.js",
@@ -121,11 +133,30 @@ def test_seven_adapter_transports(portable_project, tmp_path):
     assert list(project.iterdir()) == []
 
     task = "Verify the artifact"
+    bundle = launchers[0].with_name("muro-runtime.zip")
+    with ZipFile(bundle) as archive:
+        assert "muro/runtime.py" in archive.namelist()
+        assert not {"muro/cli.py", "muro/release.py", "muro/project.py"}.intersection(archive.namelist())
+        assert all(entry.create_system == 3 for entry in archive.infolist())
+    assert len({launcher.with_name(bundle.name).read_bytes() for launcher in launchers}) == 1
+    assert not (release / bundle.name).exists() and not (release / "muro").exists()
+    assert call(release / "muro.py", project, "plan", task=task)["mode"] == "classification-required"
+    assert not (release / "adapters" / "hermes-mcp" / "GUIDE.html").exists()
+    for launcher in launchers:
+        rules = Path(call(launcher, project, "plan", task=task)["classification_rules"])
+        assert rules.is_absolute() and rules == launcher.parent / "prompts" / "classify.md"
+        assert rules.is_file()
+
     catalog = call(launchers[0], project, "plan", task=task)
+    assert catalog["active_map"] is False
     direct = call(launchers[1], project, "plan", task=task, payload=response(catalog, ["x"]))
     assert direct["mode"] == "direct"
     stored = call(launchers[2], project, "record", capability="x", direct=True, payload={"x": "verified"})
     assert stored["recorded_outputs"]["x"] == "verified"
+    # A native skill only sees saved inputs its capability declares.
+    inputs = call(launchers[1], project, "inputs", capability="x")
+    assert inputs["mode"] == "inputs" and inputs["recorded_outputs"] == {}
+    assert call(launchers[1], project, "inputs", capability="report")["recorded_outputs"] == {"x": "verified"}
     for launcher in launchers[3:]:
         assert call(launcher, project, "plan", task=task, payload=response(catalog, ["x"]))["recorded_outputs"]["x"] == "verified"
     assert list(project.iterdir()) == []
@@ -137,3 +168,24 @@ def test_seven_adapter_transports(portable_project, tmp_path):
     before = set(project.rglob("*"))
     assert call(skill_dir / "muro.py", project, "plan", task=task)["mode"] == "classification-required"
     assert set(project.rglob("*")) == before
+
+    # Start work with an explicit prerequisite and resume it through another adapter.
+    task = "Verify the artifact and report the result"
+    catalog = call(launchers[0], project, "plan", task=task)
+    step = call(launchers[0], project, "plan", task=task, payload=response(catalog, ["x", "report"]), confirm=True)
+    assert step["mode"] == "step" and step["remaining_steps"] == ["report"]
+    resumed = call(launchers[1], project, "resume")
+    assert resumed["map_id"] == step["map_id"] and resumed["step_id"] == step["step_id"]
+    assert call(launchers[1], project, "plan", task=task)["active_map"] is True
+    assert call(launchers[1], project, "inputs", capability="x")["mode"] == "active-map"
+    conflict = rpc(launchers[1], "tools/call", {"name": "coordinate", "arguments": {
+        "action": "record", "project": str(project), "capability": "x", "direct": True, "payload": {"x": "late"}}})
+    assert conflict["isError"] and "active map" in conflict["content"][0]["text"]
+    assert call(launchers[1], project, "resume")["map_id"] == step["map_id"]
+    # A user can ask to resume later even when their single capability is normally immediate.
+    separate = tmp_path / "later"
+    separate.mkdir()
+    request = call(launchers[0], separate, "plan", task="Verify later")
+    saved = call(launchers[0], separate, "plan", task="Verify later", new=True,
+                 confirm=True, payload=response(request, ["x"]))
+    assert saved["mode"] == "step" and call(launchers[1], separate, "resume")["map_id"] == saved["map_id"]

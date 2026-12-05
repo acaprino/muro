@@ -650,12 +650,14 @@ class Coordinator:
                                             "reason": "<why its outcome is required>"}],
                             "reason": "<overall justification>", "questions": []}
                 again = {"stack": context["stack_tokens"]} if context["stack_tokens"] else {}
-                # The rules are embedded in SKILL.md, loaded once per session; only data travels here.
+                # The generated skill points to the package's one copy of the classification rules.
                 return {
                     "mode": "classification-required",
                     "context": context,
-                    "instructions": ("Classify with the rules under 'Classification rules' in this skill's SKILL.md "
-                                     "(prompts/classify.md). Pass the decision directly to "
+                    "classification_rules": str(self.package_root / "prompts" / "classify.md"),
+                    "active_map": self._has_active_map(),
+                    "instructions": ("Read prompts/classify.md at the returned classification_rules path. "
+                                     "Pass the decision directly to "
                                      "plan as its payload (CLI: --classification-json)."
                                      + ("" if focus is None else
                                         " Entries marked brief index the capabilities outside the focus; they belong "
@@ -981,6 +983,16 @@ class Coordinator:
                 return res
             return self._step(remaining, candidate)
 
+    def native_inputs(self, capability: str) -> dict[str, Any]:
+        """Return the saved inputs declared by the host's chosen capability, without starting work."""
+        if not isinstance(capability, str) or capability not in self.capabilities:
+            raise ValueError(f"Unknown capability: {capability}")
+        if self._has_active_map():
+            return {"mode": "active-map", "instructions": "Resume the active work or classify a new or amended task."}
+        saved = self._direct_outputs()
+        return {"mode": "inputs", "state_dir": str(self.state_dir), "package_root": str(self.package_root),
+                "recorded_outputs": {key: saved[key] for key in self.capabilities[capability].reads if key in saved}}
+
     def record_direct(self, outputs: dict[str, str], capability: str) -> dict[str, Any]:
         if not isinstance(outputs, dict):
             raise ValueError("Outputs must be a JSON object")
@@ -988,6 +1000,8 @@ class Coordinator:
             raise ValueError(f"Unknown capability for direct output handoff: {capability}")
         outputs = self._output_texts(self.capabilities[capability], outputs)
         with self._transaction():
+            if self._has_active_map():
+                raise ValueError("An active map owns the handoff. Resume it or classify the separate task.")
             current = self._direct_outputs()
             current.update(outputs)
             tmp = self.context_outputs_path.with_suffix(".json.tmp")
@@ -1139,14 +1153,14 @@ def runtime_main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-    parser.add_argument("action", choices=("plan", "resume", "record", "check", "complete", "step", "unlock",
+    parser.add_argument("action", choices=("plan", "resume", "inputs", "record", "check", "complete", "step", "unlock",
                                            "session-context", "turn-reminder", "coordinator-server", PACKAGE_SERVER_ACTION))
     parser.add_argument("--package", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=None)
     parser.add_argument("--task", default="")
     parser.add_argument("--confirm", action="store_true")
     parser.add_argument("--compact", action="store_true",
-                        help="plan without a decision: return context and a compact catalog only (rules live in SKILL.md)")
+                        help="plan without a decision: return context and a compact catalog (see prompts/classify.md)")
     parser.add_argument("--focus", metavar="IDS",
                         help="with --compact: comma-separated capabilities, or discovery entries standing for theirs, returned in full; the others as a brief index")
     parser.add_argument("--brief", action="store_true",
@@ -1262,6 +1276,8 @@ def runtime_main(argv: list[str] | None = None) -> int:
                     )
         elif args.action == "resume":
             result = coordinator.resume()
+        elif args.action == "inputs":
+            result = coordinator.native_inputs(args.capability)
         elif args.action == "record":
             payload = _load_cli_json(args.outputs, args.outputs_json, "outputs", stdin_text)
             if payload is None:

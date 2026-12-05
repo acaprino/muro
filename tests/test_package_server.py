@@ -954,8 +954,10 @@ def test_a_missing_or_invalid_file_stops_the_server(tmp_path, break_file):
 
 
 def test_the_launcher_action_serves(tmp_path):
+    from muro.runtime_bundle import RUNTIME_ARCHIVE, write_runtime_bundle
+
     package = build_package(tmp_path)
-    shutil.copytree(ROOT / "muro", package / "muro", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    write_runtime_bundle(ROOT / "muro", package / RUNTIME_ARCHIVE)
     (package / "muro.py").write_text(_LAUNCHER, encoding="utf-8")
     host = Host([sys.executable, str(package / "muro.py"), PACKAGE_SERVER_ACTION], tmp_path)
     try:

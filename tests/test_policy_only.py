@@ -1,6 +1,7 @@
 """An explicitly declared session policy needs no fabricated executable capability."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -56,9 +57,11 @@ def test_policy_only_package_validates_through_the_cli(policy_project, tmp_path)
 
 @pytest.mark.parametrize("missing_directory", [False, True])
 def test_policy_only_release_has_no_fabricated_capability(policy_project, tmp_path, missing_directory):
+    project = tmp_path / "default-runtime-project"
+    shutil.copytree(policy_project, project, ignore=shutil.ignore_patterns("muro"))
     if missing_directory:
-        (policy_project / "capabilities").rmdir()
-    release = build_release(policy_project / "sources.json", policy_project, tmp_path / "release")
+        (project / "capabilities").rmdir()
+    release = build_release(project / "sources.json", project, tmp_path / "release")
     assert parse_router(release / "ROUTER.md") == []
     assert list((release / "capabilities").iterdir()) == []
     text, guide = read_guide(release / "GUIDE.html")

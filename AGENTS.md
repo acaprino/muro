@@ -179,6 +179,13 @@ entries: its size rules (the smallest change) are not rules for how much of a
 capability's work a result gets (`prompts/classify.md`, `prompts/delivery.md`,
 `prompts/review.md`, the generated `SKILL.md`, ADR-0037).
 
+Owner accepted the native path for an independent operation on 2026-12-05.
+The host can select it from the generated skill, read its packaged capability,
+apply the intent's checks and deliver its outputs. Saved inputs and required
+handoffs still use the runtime. Prerequisites, stack constraints, active maps,
+resumption and compound work go through the coordinated workflow above. A
+custom runtime or classification prompt keeps its own workflow (ADR-0037 amendment).
+
 Owner, the same evening: "ogni skill, ogni comando, plugin nuovo che viene generato
 da questa armonizzazione deve avere una parte nel contesto in modo che sia
 chiamabile", and "ogni plugin o muro comunque dovrebbero iniettare automaticamente

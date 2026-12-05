@@ -19,6 +19,7 @@ from muro.evals import prepare_trigger_eval, score_trigger_eval, validate_trigge
 from muro.hermes_adapter import write_hermes_adapter
 from muro.native_policy import write_opencode_adapter, write_pi_adapter
 from muro.runtime import Coordinator, runtime_main
+from muro.runtime_bundle import RUNTIME_ARCHIVE, write_runtime_bundle
 from muro.system_section import active_state_anchor, turn_reminder
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -336,7 +337,8 @@ def test_subprocess_hosts_register_turn_reminder_only_on_opt_in(portable_project
     assert "PreInvocation" in agy_opt["muro"]
 
 
-def test_in_process_hosts_emit_turn_reminder_and_state_anchor(tmp_path, monkeypatch):
+@pytest.mark.parametrize("bundled", (False, True), ids=("custom-runtime", "factory-runtime"))
+def test_in_process_hosts_emit_turn_reminder_and_state_anchor(tmp_path, monkeypatch, bundled):
     work = tmp_path / "workspace"
     work.mkdir()
     subprocess.run(["git", "init", "--quiet", str(work)], check=True)
@@ -405,9 +407,13 @@ console.log(JSON.stringify({sameRef: event.system === system, system: event.syst
     (h_root / "skills" / "pressroom").mkdir(parents=True)
     (h_root / "skills" / "pressroom" / "SKILL.md").write_text("---\nname: pressroom\n---\n# P\n", encoding="utf-8")
     (h_root / "policy.md").write_text("STATIC POLICY", encoding="utf-8")
-    location = h_root / "skills" / "pressroom" / "muro" / "state_location.py"
-    location.parent.mkdir(parents=True, exist_ok=True)
-    location.write_bytes((Path(__file__).parents[1] / "muro" / "state_location.py").read_bytes())
+    hermes_skill = h_root / "skills" / "pressroom"
+    if bundled:
+        write_runtime_bundle(ROOT / "muro", hermes_skill / RUNTIME_ARCHIVE)
+    else:
+        location = hermes_skill / "muro" / "state_location.py"
+        location.parent.mkdir()
+        location.write_bytes((ROOT / "muro" / "state_location.py").read_bytes())
     write_hermes_adapter(h_root, plugin, True, reminder=reminder)
     spec = importlib.util.spec_from_file_location("hermes_rem_test", h_root / "__init__.py")
     mod = importlib.util.module_from_spec(spec)
@@ -430,6 +436,16 @@ console.log(JSON.stringify({sameRef: event.system === system, system: event.syst
     turn1_active = hook(conversation_history=[])
     assert turn1_active and reminder in turn1_active["context"] and f"map {valid_map_id}" in turn1_active["context"]
     assert "INJECTED TASK TEXT" not in turn1_active["context"]
+    if bundled:
+        # A package update at the same path while Hermes still has the old ZIP index.
+        source = tmp_path / "next-runtime"
+        shutil.copytree(ROOT / "muro", source, ignore=shutil.ignore_patterns("vendor", "__pycache__"))
+        with (source / "core.py").open("a", encoding="utf-8") as module:
+            module.write("\n# New package revision, moving subsequent ZIP members.\n")
+        replacement = tmp_path / "replacement.zip"
+        write_runtime_bundle(source, replacement)
+        replacement.replace(hermes_skill / RUNTIME_ARCHIVE)
+        assert hook(conversation_history=[]) == turn1_active
     # Same anchor already in recent history is not injected again on the next tool call.
     assert hook(conversation_history=[{"role": "user", "api_content": turn1_active["context"]}]) is None
     (state_dir / "state.json").unlink()

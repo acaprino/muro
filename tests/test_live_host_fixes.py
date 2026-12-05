@@ -106,5 +106,5 @@ def test_generated_skill_tells_the_host_to_submit_each_step_before_the_next(port
     for host in ("claude-code", "codex", "pi", "opencode", "hermes"):
         text = (release / "adapters" / host / "skills" / "muro" / "SKILL.md").read_text(encoding="utf-8")
         assert "`submit`" in text and "`remaining_steps`" in text
-        assert "Do not start the work of a later step" in text
+        assert "before starting any of its `remaining_steps`" in text
         assert "`--stack stack:css-only`" in text
