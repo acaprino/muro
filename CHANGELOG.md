@@ -3,6 +3,19 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.4
+
+Desktop app:
+
+- Apply closes the review immediately and continues in the background. Progress and the result are visible when you switch pages.
+- If an install or reinstall plan becomes stale, Muro prepares a fresh review for the same plugin or harness and asks you to confirm it.
+- Checking a plugin for updates reports the source result before refreshing the full sync plan. Keyboard focus returns to the page after you confirm Apply, even when it finishes quickly.
+
+Factory and project stores:
+
+- Generated coordinators keep their state and evidence in the current Git checkout, including the worktree assigned to an isolated task.
+- Project-store checks verify the pinned source copies carried in the project archive and can authenticate private sources where the workflow needs them.
+
 ## 0.0.3
 
 Desktop app:
