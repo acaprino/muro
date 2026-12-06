@@ -2359,6 +2359,48 @@ fn a_codex_adapter_inside_a_project_file_installs_through_sync() {
     assert!(fs::read_to_string(installed.join("INSTALL.md")).unwrap().contains("codex-check"));
 }
 
+#[test]
+fn a_locked_codex_cache_does_not_skip_other_reviewed_removals() {
+    let exe = env!("CARGO_BIN_EXE_fake-codex");
+    let (temp, root, profile, _) = fixture();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,"executable":exe,"exclusive":true,"enabled":true
+    }})).unwrap();
+    for name in ["locked", "ready"] {
+        let artifact = temp.path().join(name);
+        let manifest = artifact.join(".codex-plugin");
+        fs::create_dir_all(&manifest).unwrap();
+        fs::write(manifest.join("plugin.json"), json!({"name":name,"version":"1.0.0"}).to_string()).unwrap();
+        request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{
+            "id":name,"name":name,"source":artifact,"policy":"pinned","pinned_version":"1.0.0",
+            "targets":["codex"],"distributions":[{"harness":"codex","path":artifact,"version":"1.0.0"}]
+        }})).unwrap();
+    }
+    let install = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(request(&root, "apply", confirmed(&install)).unwrap()["applied"], 2);
+    for name in ["locked", "ready"] {
+        request(&root, "remove_plugin", json!({"revision":revision_of(&root),"id":name})).unwrap();
+    }
+    let plan = request(&root, "plan", json!({})).unwrap();
+    let ops = plan["operations"].as_array().unwrap();
+    let names: Vec<_> = ops.iter().map(|op| op["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["locked", "ready"], "{plan}");
+    assert_eq!(kinds_of(&plan), ["remove", "remove"], "{plan}");
+    let refusal = profile.join("refuse-remove");
+    fs::create_dir(&refusal).unwrap();
+    fs::write(refusal.join("locked@muro-locked"), "failed to remove existing plugin cache entry (os error 32)").unwrap();
+
+    let result = request(&root, "apply", confirmed(&plan)).unwrap();
+    assert_eq!((result["status"].as_str(), result["applied"].as_u64()), (Some("partial"), Some(1)), "{result}");
+    assert_eq!(result["failures"].as_array().unwrap().len(), 1, "{result}");
+    assert!(result["failures"][0].as_str().unwrap().contains("locked: Harness command failed"));
+    let plugins = result["inventory"][0]["plugins"].as_array().unwrap();
+    assert_eq!(plugins.len(), 1, "{plugins:?}");
+    assert_eq!(plugins[0]["id"], "locked@muro-locked");
+    assert!(profile.join("plugins/cache/muro-locked/locked").is_dir());
+    assert!(!profile.join("plugins/cache/muro-ready/ready").exists());
+}
+
 // Owner, 2026-11-25, "Muro deve funzionare": on the owner's computer one configured marketplace whose
 // folder was gone made `codex plugin list --json` answer nothing (codex-cli 0.169.0), Sync said that
 // Codex could not be read, and nothing could be installed there. Codex itself went on starting, adding

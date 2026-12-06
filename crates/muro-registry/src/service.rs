@@ -2700,13 +2700,16 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             refresh.insert(target_id);
             let reason = format!("{error:#}");
             deferred.push(json!(format!("{subject}: {reason}")));
-            if native::files_in_use(&error) {
+            let files_in_use = native::files_in_use(&error);
+            if files_in_use {
                 in_use.insert(text(&target["name"]));
             }
             if let Some(busy) = error.downcast_ref::<native::InUse>() {
                 let _ = holds::record(root, op, busy);
                 busy_targets.insert(target_id);
-            } else {
+            } else if !(files_in_use && target["harness"] == "codex" && op["kind"] == "remove") {
+                // A Codex cache removal affects a single native ID. Sharing violations can
+                // leave that copy pending while the remaining reviewed removals run.
                 blocked_targets.insert(target_id, format!("An earlier change on this target failed. {reason}"));
             }
             write(&journal, &json!({"plan_id":pid,"status":"running","completed":done,"blockers":left_out,"left_out":deferred}))?;

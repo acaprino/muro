@@ -117,7 +117,8 @@ fn main() {
             println!("Added plugin `{name}` from marketplace `{market}`.");
         }
         ["plugin", "remove", id] => {
-            if let Ok(reason) = fs::read_to_string(home.join("refuse-remove")) {
+            let refusal = home.join("refuse-remove");
+            if let Ok(reason) = fs::read_to_string(refusal.join(id)).or_else(|_| fs::read_to_string(refusal)) {
                 fail(&reason);
             }
             let (name, market) = id.split_once('@').expect("PLUGIN@MARKETPLACE");
