@@ -119,5 +119,5 @@ skill names. For `confirm`, honor existing authorization; add `--confirm` once
 approved. For `direct`, perform the returned instructions and checks without a map.
 For an active map use `resume`: it retains the original AI decision. If the task,
 catalog or decision changes, obtain a fresh classification and use `--new` to
-archive the previous map on confirmation. A validation failure is not permission
+replace the saved map on confirmation. A validation failure is not permission
 to fall back to keywords or automatically substitute a capability.

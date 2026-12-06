@@ -230,14 +230,14 @@ export function SyncActions() {
   const lead = note.lead && snapshot.registry.plugins.length > 0;
   return (
     <Cluster justify="end">
-      <Button variant={lead ? 'default' : 'outline'} loading={sync.checking} disabled={sync.progress !== null} onClick={() => void sync.check()}>
+      <Button variant={lead ? 'default' : 'outline'} loading={sync.checking} disabled={sync.busy && !sync.checking} onClick={() => void sync.check()}>
         <Icon name="refresh" />Check now
       </Button>
       {review || pressed === 'review' ? (
-        <Button variant="outline" loading={pressed === 'review'} onClick={() => void run('review', () => sync.openReview())}>Review</Button>
+        <Button variant="outline" loading={pressed === 'review'} disabled={sync.busy && pressed !== 'review'} onClick={() => void run('review', () => sync.openReview())}>Review</Button>
       ) : null}
       {applyAll ? (
-        <Button variant="default" loading={pressed === 'apply'} onClick={() => void run('apply', () => sync.applyAll())}>{allLabel.current}</Button>
+        <Button variant="default" loading={pressed === 'apply'} disabled={sync.busy && pressed !== 'apply'} onClick={() => void run('apply', () => sync.applyAll())}>{allLabel.current}</Button>
       ) : null}
     </Cluster>
   );

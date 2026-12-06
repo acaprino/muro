@@ -6,16 +6,15 @@
 // - Removals are applied only through the main button, which names them (model.ts `removalLabel`: "Apply and uninstall 6 plugins", "Apply and clear 25 records
 //   without files", "Apply, uninstall 6 and clear 25 without files") and sends their number; "Apply without uninstalling" leaves them out. A plan of removals only
 //   has no such button. With removals the focus starts on Cancel; without, on Apply. The button that uninstalls is the destructive one, never the accent.
-// - While changes apply, the sheet can be dismissed. Sync tracks the operation and reports its
-//   result even if the user has left the page.
+// - Confirming closes the sheet. Sync tracks the operation and reports its result from any page.
 import * as React from 'react';
+import { focusContent } from '@acaprino/imago';
 import { Badge, Button, Cluster, Column, Heading, Icon, Text } from '@acaprino/sigrid/primitives';
 import { Dialog } from '@acaprino/sigrid/components';
 import type { Operation, Review } from '../../types.ts';
 import { removalLabel, removals } from '../../model.ts';
 import { plural } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
-import { RefusalLine } from '../project/write/HarmonizeDialog.tsx';
 import { useSync } from './useSync.tsx';
 import { reasonOf, WARNINGS_TITLE, type Choice } from './words.ts';
 
@@ -38,10 +37,9 @@ export function ReviewSheet() {
   const { snapshot } = useRegistry();
   const sync = useSync();
   const uid = React.useId();
-  // The button pressed, so that one says it applies while the other waits.
-  const [choice, setChoice] = React.useState<Choice | null>(null);
   // The last sheet shown: the dialog stays mounted, closed, after it, so focus goes back to where it was opened from.
   const last = React.useRef<Review | null>(null);
+  const confirmed = React.useRef<Review | null>(null);
   if (sync.review) last.current = sync.review;
   const review = sync.review ?? last.current;
   if (!review) return null;
@@ -50,7 +48,6 @@ export function ReviewSheet() {
   const targets = snapshot?.registry.targets ?? [];
   const scope = review.target_id ? targets.find(t => t.id === review.target_id)?.name ?? 'this harness' : null;
   const plugin = review.plugin_id ? snapshot?.registry.plugins.find(p => p.id === review.plugin_id)?.name ?? review.plugin_id : null;
-  const running = sync.progress !== null;
   // The operations harness by harness, in the order the plan holds them.
   const groups: { id: string; name: string; ops: Operation[] }[] = [];
   for (const o of ops) {
@@ -62,18 +59,16 @@ export function ReviewSheet() {
     group.ops.push(o);
   }
 
-  async function apply(which: Choice): Promise<void> {
-    setChoice(which);
-    try { await sync.apply({ choice: which }); } finally { setChoice(null); }
-  }
-
-  const skipping = running && choice === 'skip';
+  const apply = (choice: Choice): void => {
+    confirmed.current = review;
+    void sync.apply({ choice });
+  };
   const footer = (
     // Three buttons whose words count what they do: they wrap where the panel has no room for them on one line.
     <Cluster justify="end">
-      <Button variant="outline" onClick={() => sync.closeReview()}>{running ? 'Continue in background' : ops.length ? 'Cancel' : 'Close'}</Button>
+      <Button variant="outline" onClick={() => sync.closeReview()}>{ops.length ? 'Cancel' : 'Close'}</Button>
       {gone.total > 0 && ops.length > gone.total ? (
-        <Button variant="outline" loading={skipping} loadingText={`Applying ${plural(sync.progress?.total ?? ops.length - gone.total, 'change')}…`} disabled={running && !skipping} onClick={() => void apply('skip')}>
+        <Button variant="outline" disabled={sync.busy} onClick={() => apply('skip')}>
           Apply without uninstalling
         </Button>
       ) : null}
@@ -82,10 +77,8 @@ export function ReviewSheet() {
           variant={gone.uninstall > 0 ? 'destructive' : 'default'}
           autoFocus={gone.total === 0}
           data-autofocus={gone.total === 0 ? '' : undefined}
-          loading={running && !skipping}
-          loadingText={`Applying ${plural(sync.progress?.total ?? ops.length, 'change')}…`}
-          disabled={skipping}
-          onClick={() => void apply('confirm')}
+          disabled={sync.busy}
+          onClick={() => apply('confirm')}
         >
           {plugin && ops.length === 1 ? `${KINDS[ops[0]!.kind] ?? 'Apply'} ${plugin}` : removalLabel(plan)}
         </Button>
@@ -98,6 +91,13 @@ export function ReviewSheet() {
       drawer
       open={sync.review !== null}
       onOpenChange={open => { if (!open) sync.closeReview(); }}
+      onCloseAutoFocus={event => {
+        if (confirmed.current === review) {
+          confirmed.current = null;
+          event.preventDefault();
+          focusContent();
+        }
+      }}
       title={plugin ? (scope ? `Review ${plugin} on ${scope}` : `Reinstall ${plugin}`) : scope ? `Sync ${scope}` : 'Review changes'}
       description={plugin ? 'Review the changes for this plugin before applying.' : `${scope ? 'Only the changes of this harness. ' : ''}Nothing changes until you apply.`}
       footer={footer}
@@ -120,7 +120,7 @@ export function ReviewSheet() {
           </Column>
         ))}
         {ops.length ? null : <Text as="p" variant="muted">No change is ready to apply.</Text>}
-        {plan.blockers.length > 0 && !running ? (
+        {plan.blockers.length > 0 ? (
           <Column as="section" aria-labelledby={`${uid}-blockers`}>
             <Heading size="small" id={`${uid}-blockers`} icon={<Icon name="alert" />}>Not ready yet</Heading>
             <Column as="ul" gap="md">
@@ -133,7 +133,7 @@ export function ReviewSheet() {
             </Column>
           </Column>
         ) : null}
-        {(plan.warnings?.length ?? 0) > 0 && !running ? (
+        {(plan.warnings?.length ?? 0) > 0 ? (
           <Column as="section" aria-labelledby={`${uid}-warnings`}>
             <Heading size="small" id={`${uid}-warnings`} icon={<Icon name="alert" />}>{WARNINGS_TITLE}</Heading>
             <Column as="ul" gap="sm">
@@ -145,8 +145,7 @@ export function ReviewSheet() {
             </Column>
           </Column>
         ) : null}
-        {gone.total > 0 && !running ? <Text variant="note" as="p">{removalNote(gone)}</Text> : null}
-        {sync.error && !running ? <RefusalLine>{sync.error}</RefusalLine> : null}
+        {gone.total > 0 ? <Text variant="note" as="p">{removalNote(gone)}</Text> : null}
       </Column>
     </Dialog>
   );

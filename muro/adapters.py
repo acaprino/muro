@@ -18,7 +18,7 @@ from .entries import ENTRIES_FILE, entry_description
 from .claude_adapter import write_claude_policy
 from .hermes_adapter import write_hermes_adapter, write_hermes_servers
 from .routing import LEGACY_HANDOFF, STRUCTURED_HANDOFF
-from .system_section import capability_title, injected_text, turn_reminder
+from .system_section import WORKING_DIRECTORY, capability_title, injected_text, turn_reminder
 from .native_policy import write_opencode_adapter, write_pi_adapter
 from .runtime import COORDINATOR_PROTOCOL
 from .runtime_bundle import RUNTIME_ARCHIVE, write_runtime_bundle
@@ -250,6 +250,7 @@ def _skill(plugin: dict, host: str, capabilities: list | None = None,
         tool_read = '}`, with `"focus": ["<capability id>"]` to read capabilities in full'
         choose = "1. Read the user's task and relevant project context. Run:\n"
     front = f"---\nname: {skill_name}\ndescription: {_yaml_scalar(desc)}\n{allowed}---\n"
+    intro = f"{front}\n# {name}\n\n{WORKING_DIRECTORY}\n\n"
     local_work = _native_work(plugin, capabilities or [], entry, launcher) if native and (entry or not entries) else ""
     # The procedures linked above are the only method in this file; the rest comes with a step (live runs, 2026-12-03).
     method = ("Beyond the procedures linked above, this file holds no method. " if local_work
@@ -258,7 +259,7 @@ def _skill(plugin: dict, host: str, capabilities: list | None = None,
                    "use the coordinated workflow before starting.")
     if entry:
         routing = coordinated if local_work else "Start every request in the coordinated workflow."
-        return (f"{front}\n# {name}\n\n{local_work}\n"
+        return (f"{intro}{local_work}\n"
                 f"## Coordinated work\n\n{routing} Read [Coordinated work](../{slug}/SKILL.md#coordinated-work) "
                 f"in the main skill. Include `{skill_name}` and every other area the result needs in `--focus`. "
                 f"Use `{launcher}` for its CLI commands. Invoke this skill again for covered follow-ups. "
@@ -281,10 +282,7 @@ def _skill(plugin: dict, host: str, capabilities: list | None = None,
             "   and continue. Do not stop to ask whether to install and do not switch to\n"
             "   another engine; a failed install blocks only the work that depends on it."
         )
-    return f'''{front}
-# {name}
-
-{local_work}
+    return f'''{intro}{local_work}
 ## Coordinated work
 
 {coordinated}

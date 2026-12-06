@@ -25,13 +25,13 @@ def _servers_js(servers: list[dict], package_url: str) -> str:
 
 
 _ANCHOR_JS = r'''import { createHash } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 const _MAP_ID_RE = /^[0-9a-f]{32}$/;
 const _STEP_REF_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:#[1-9][0-9]*)?$/;
 
 const hash = (data) => createHash("sha256").update(data).digest("hex");
-function checkoutIdentity(project, windows) {
+function checkoutState(project, windows) {
   const fileId = (s) => windows ? `${s.ino}:${s.birthtimeNs}` : `${s.dev}:${s.ino}`;
   const folder = fileId(statSync(project, {bigint: true}));
   for (let dir = project; ; dir = path.dirname(dir)) {
@@ -41,10 +41,21 @@ function checkoutIdentity(project, windows) {
       const config = path.join(marker, "config");
       const bytes = statSync(config, {throwIfNoEntry: false})?.isFile() ? readFileSync(config, "latin1") : "";
       const urls = bytes.match(/^[ \t]*url[ \t]*=[^\r\n]*/gim) || [];
-      return `${folder}:git:${fileId(info)}:${hash(Buffer.from(urls.join("\n"), "latin1"))}`;
+      return {
+        identity: `${folder}:git:${fileId(info)}:${hash(Buffer.from(urls.join("\n"), "latin1"))}`,
+        gitDir: marker,
+      };
     }
-    if (info?.isFile()) return `${folder}:gitfile:${fileId(info)}:${hash(readFileSync(marker))}`;
-    if (dir === path.dirname(dir)) return folder;
+    if (info?.isFile()) {
+      const contents = readFileSync(marker);
+      const pointer = contents.toString("utf8");
+      const gitDir = pointer.startsWith("gitdir:") ? pointer.slice(7).trim() : "";
+      return {
+        identity: `${folder}:gitfile:${fileId(info)}:${hash(contents)}`,
+        gitDir: gitDir ? path.resolve(dir, gitDir) : undefined,
+      };
+    }
+    if (dir === path.dirname(dir)) return {identity: folder};
   }
 }
 
@@ -52,10 +63,25 @@ function activeAnchor(slug, name) {
   try {
     const project = realpathSync.native(process.cwd());
     const windows = process.platform === "win32";
-    const key = hash((windows ? project.toLowerCase() : project) + "\0" + checkoutIdentity(project, windows));
-    const base = (windows ? process.env.LOCALAPPDATA : process.env.XDG_STATE_HOME) || path.join(homedir(), ".local", "state");
-    const root = process.env.MURO_STATE_HOME || path.join(base, "muro");
-    const raw = readFileSync(path.join(root, "projects", key, slug, "state.json"), "utf8");
+    const checkout = checkoutState(project, windows);
+    const key = hash((windows ? project.toLowerCase() : project) + "\0" + checkout.identity);
+    const override = process.env.MURO_STATE_HOME;
+    const metadata = (name) => statSync(path.join(checkout.gitDir, name), {throwIfNoEntry: false});
+    const gitDir = checkout.gitDir && metadata("HEAD")?.isFile()
+      && (metadata("objects")?.isDirectory() || metadata("commondir")?.isFile()) ? checkout.gitDir : undefined;
+    const parent = override || gitDir || [process.env.TMPDIR, process.env.TEMP, process.env.TMP, tmpdir()]
+      .find((candidate) => candidate && statSync(candidate, {throwIfNoEntry: false})?.isDirectory());
+    const uid = !override && !gitDir ? process.getuid?.() : undefined;
+    const scope = override ? "projects" : uid === undefined ? "workflow-state" : "workflow-state-" + uid;
+    const root = path.join(parent, scope);
+    if (uid !== undefined) {
+      const info = lstatSync(root);
+      if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o077) !== 0) return "";
+    }
+    const file = realpathSync.native(path.join(root, key, slug, "state.json"));
+    const relative = path.relative(realpathSync.native(override || gitDir ? parent : root), file);
+    if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) return "";
+    const raw = readFileSync(file, "utf8");
     const state = JSON.parse(raw);
     if (!state || typeof state !== "object" || state.schema_version !== 2 || state.map_status !== "active"
         || typeof state.map_id !== "string" || !_MAP_ID_RE.test(state.map_id)

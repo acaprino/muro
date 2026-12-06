@@ -31,22 +31,25 @@ def runtime_package(tmp_path):
     return root
 
 
-def test_new_task_does_not_reuse_old_outputs_and_archives_previous_map(tmp_path):
+def test_new_task_replaces_previous_map_without_reusing_its_outputs(tmp_path):
     package = runtime_package(tmp_path)
     project = tmp_path / "consumer"
     coordinator = Coordinator(package, project)
     old = "Plan a story and build its scroll movement"
     old_route = decision(coordinator, old, ["story-brief", "pacing-spec", "scroll-build-gsap"], {"stack:gsap"})
-    coordinator._write_state({"schema_version": 2, "map_id": "previous-map", "classification": old_route, "task": old, "plan": ["story-brief", "pacing-spec", "scroll-build-gsap"],
-                              "stack_tokens": ["stack:gsap"], "outputs": {"angle": "old", "pacing-plan": "old"},
-                              "results": []})
+    with coordinator._transaction():
+        coordinator._write_state({
+            "schema_version": 2, "map_id": "previous-map", "classification": old_route, "task": old,
+            "plan": ["story-brief", "pacing-spec", "scroll-build-gsap"], "stack_tokens": ["stack:gsap"],
+            "outputs": {"angle": "old", "pacing-plan": "old"}, "results": [],
+        })
     new_task = "Plan another story and build its scroll movement"
     result = proposed(coordinator, new_task, ["story-brief", "pacing-spec", "scroll-build-gsap"], {"stack:gsap"})
     assert result["plan"] == ["story-brief", "pacing-spec", "scroll-build-gsap"]
     coordinator.confirm(new_task, result["plan"], {"stack:gsap"})
     assert coordinator._state()["task"] == new_task
     assert coordinator._state()["outputs"] == {}
-    assert any((state_directory(project, "muro") / "archive").iterdir())
+    assert not (coordinator.state_dir / "archive").exists()
 
 
 def test_documented_merge_audit_comment_is_ignored(tmp_path):

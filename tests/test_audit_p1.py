@@ -176,7 +176,7 @@ def test_preserve_completed_retains_valid_upstream_outputs_and_rejects_orphaned_
     assert s_resumed["capability"] == "scroll-build-css"
     assert s_resumed["recorded_outputs"]["pacing-plan"] == "scrub opening"
     assert s_resumed["recorded_outputs"]["angle"] == "val_angle"
-    assert any((state_directory(consumer, "pressroom") / "archive").iterdir())
+    assert s_resumed["map_id"] != s1["map_id"]
 
     # Falsifier: cannot preserve newsletter-edition (which needs story-brief) while dropping story-brief
     task_f = "New story in the newsletter"

@@ -21,7 +21,7 @@ from .core import (CHECK_STATUSES, Capability, catalog_source_ids, parse_capabil
 from .delivery import (PACKAGE_SERVER_ACTION, allows_empty_catalog, discovery_errors, load_delivery, validate_delivery,
                        unregistered_active_hooks)
 from .entries import load_entries
-from .state_location import state_directory, import_legacy_state, legacy_directory
+from .state_location import import_legacy_state, legacy_directory, prepare_state_parent, state_directory
 from .routing import (
     LEGACY_HANDOFF, STRUCTURED_HANDOFF,
     catalog_entries,
@@ -224,8 +224,7 @@ class Coordinator:
         self.conflicts = {key: cap.conflicts for key, cap in self.capabilities.items()}
         self.digest = catalog_digest(self.catalog, self.capabilities, self.routing_prompt, delivery)
         self.state_dir = state_directory(self.project_root, slug)
-        if migrate_legacy:
-            import_legacy_state(self.project_root, slug, self.state_dir)
+        self._migrate_legacy = migrate_legacy
         self._last_stack: set[str] | None = None
         self._last_classification: dict | None = None
         self._new_map = False
@@ -238,20 +237,30 @@ class Coordinator:
     def context_outputs_path(self) -> Path:
         return self.state_dir / "context-outputs.json"
 
+    def _saved_path(self, path: Path) -> Path:
+        if self.state_dir.exists() or not self._migrate_legacy:
+            return path
+        previous = legacy_directory(self.project_root, self.plugin_slug) / path.name
+        if previous.is_symlink():
+            raise ValueError(f"Legacy workflow state must be a regular file: {previous}")
+        return previous if previous.is_file() else path
+
     def _direct_outputs(self) -> dict[str, str]:
-        if not self.context_outputs_path.is_file():
+        path = self._saved_path(self.context_outputs_path)
+        if not path.is_file():
             return {}
         try:
-            data = json.loads(self.context_outputs_path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {}
         return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and v.strip()} if isinstance(data, dict) else {}
 
     def _raw_state_or_none(self) -> dict[str, Any] | None:
-        if not self.state_path.is_file():
+        path = self._saved_path(self.state_path)
+        if not path.is_file():
             return None
         try:
-            data = json.loads(self.state_path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {}
         return data if isinstance(data, dict) else {}
@@ -265,17 +274,18 @@ class Coordinator:
         return True
 
     def _state(self) -> dict[str, Any]:
-        if not self.state_path.is_file():
+        path = self._saved_path(self.state_path)
+        if not path.is_file():
             raise ValueError("No active map. Run plan first or work directly on a one-step task.")
-        state = json.loads(self.state_path.read_text(encoding="utf-8"))
+        state = json.loads(path.read_text(encoding="utf-8"))
         return self._validate_state(state)
 
     def _validate_state(self, state: Any) -> dict[str, Any]:
-        """Validate a saved or candidate map without changing the active map or its archive."""
+        """Validate a saved or candidate map without changing the saved state."""
         if not isinstance(state, dict) or state.get("schema_version") != 2 or "classification" not in state:
-            raise ValueError("Legacy state lacks AI classification; run plan --new and classify again; previous evidence is archived on confirmation")
+            raise ValueError("Legacy state lacks AI classification; run plan --new and classify again")
         if not isinstance(state.get("map_id"), str) or not state["map_id"].strip():
-            raise ValueError("Legacy state has no map identity; run plan --new and classify again; previous evidence is archived on confirmation")
+            raise ValueError("Legacy state has no map identity; run plan --new and classify again")
         if "map_status" in state and state["map_status"] not in {"active", "completed"}:
             raise ValueError("Invalid state map_status")
         for key in ("task", "plan", "stack_tokens", "outputs", "results"):
@@ -294,8 +304,8 @@ class Coordinator:
         saved_cls = state["classification"]
         if isinstance(saved_cls, dict) and saved_cls.get("catalog_digest") != self.digest:
             raise ValueError(
-                f"Saved state in {self.state_path} has an outdated catalog_digest; "
-                "request a new classification and rerun plan with --new to archive it"
+                "Saved state in state.json has an outdated catalog_digest; "
+                "request a new classification and rerun plan with --new to replace it"
             )
         route = validate_classification(saved_cls, self._context(state["task"], stack), self.capabilities)
         if route["status"] != "selected":
@@ -347,7 +357,6 @@ class Coordinator:
         return {name: conditions[name] for name in self._step_checks(classification, step_ref) if name in conditions}
 
     def _write_state(self, state: dict[str, Any]) -> None:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
         temp = self.state_path.with_suffix(".json.tmp")
         temp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temp.replace(self.state_path)
@@ -368,7 +377,10 @@ class Coordinator:
     @contextmanager
     def _transaction(self):
         """Serialize the whole read/modify/write operation across host processes."""
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        if self._migrate_legacy:
+            import_legacy_state(self.project_root, self.plugin_slug, self.state_dir)
+        prepare_state_parent(self.state_dir)
+        self.state_dir.mkdir(mode=0o700, exist_ok=True)
         lock = self.state_dir / ".write-lock"
         token = uuid.uuid4().hex
         try:
@@ -430,8 +442,8 @@ class Coordinator:
 
     def _plan(self, task: str, stack: set[str], classification: dict, outputs_override: set[str] | None = None) -> list[str]:
         outputs: set[str] = set() if outputs_override is None else set(outputs_override)
-        if outputs_override is None and self.state_path.exists() and not self._new_map:
-            raw = self._raw_state_or_none() or {}
+        raw = self._raw_state_or_none() if outputs_override is None and not self._new_map else None
+        if raw is not None:
             if (
                 raw.get("schema_version") != 2
                 or "classification" not in raw
@@ -442,7 +454,7 @@ class Coordinator:
             elif raw.get("map_status") != "completed" and raw.get("task") == task:
                 state = self._state()
                 if state["classification"] != classification:
-                    raise ValueError("Classification changed for an active task; use --new to archive and restart")
+                    raise ValueError("Classification changed for an active task; use --new to replace the saved map")
                 outputs = set(state["outputs"])
         return resolve_selection(
             self.rows,
@@ -452,13 +464,6 @@ class Coordinator:
             self.conflicts,
             conflict_groups=self.stack_conflicts,
         )
-
-    def _archive_map(self) -> None:
-        if not self.state_dir.exists():
-            return
-        import shutil
-        archive = self.state_dir / "archive" / uuid.uuid4().hex
-        shutil.copytree(self.state_dir, archive, ignore=shutil.ignore_patterns("archive", ".write-lock", "context-outputs.json"))
 
     def _call(self, action: str, **arguments: Any) -> dict[str, Any]:
         """The arguments of the coordinator tool call that hands the next thing over (ADR-0043).
@@ -846,8 +851,6 @@ class Coordinator:
                 "results": initial_results,
             }
             self._validate_state(candidate)
-            if replace and self.state_path.exists():
-                self._archive_map()
             self._write_state(candidate)
         self._new_map = False
         current_state = self._state()
@@ -856,6 +859,9 @@ class Coordinator:
 
     def resume(self) -> dict[str, Any]:
         state = self._state()
+        if self._migrate_legacy and not self.state_path.is_file():
+            import_legacy_state(self.project_root, self.plugin_slug, self.state_dir)
+            state = self._state()
         plan = self._plan(state["task"], set(state["stack_tokens"]), state["classification"], outputs_override=set(state["outputs"]))
         return self._step(plan, state)
 
@@ -934,7 +940,7 @@ class Coordinator:
         if not isinstance(outputs, dict):
             raise ValueError("Outputs must be a JSON object")
         self._binding(map_id, capability)
-        if not self.state_path.is_file():
+        if not self._saved_path(self.state_path).is_file():
             raise ValueError("No active map. Run plan first or work directly on a one-step task.")
         with self._transaction():
             state = self._state()
@@ -958,7 +964,7 @@ class Coordinator:
         if not isinstance(checks_in, list):
             raise ValueError("Step 'checks' must be a JSON array")
         self._binding(map_id, capability)
-        if not self.state_path.is_file():
+        if not self._saved_path(self.state_path).is_file():
             raise ValueError("No active map. Run plan first or work directly on a one-step task.")
         with self._transaction():
             candidate = copy.deepcopy(self._state())
@@ -1012,7 +1018,7 @@ class Coordinator:
     def complete(self, map_id: str) -> dict[str, Any]:
         if not isinstance(map_id, str) or not map_id.strip():
             raise ValueError("complete requires --map-id")
-        if not self.state_path.is_file():
+        if not self._saved_path(self.state_path).is_file():
             raise ValueError("No active map. Run plan first or work directly on a one-step task.")
         with self._transaction():
             state = self._state()
@@ -1048,7 +1054,7 @@ class Coordinator:
             if item["status"] not in CHECK_STATUSES:
                 raise ValueError("status must be pass, fail, not-tested or not-applicable")
         self._binding(map_id, capability)
-        if not self.state_path.is_file():
+        if not self._saved_path(self.state_path).is_file():
             raise ValueError("No active map. Run plan first or work directly on a one-step task.")
         with self._transaction():
             candidate = copy.deepcopy(self._state())
@@ -1165,7 +1171,7 @@ def runtime_main(argv: list[str] | None = None) -> int:
                         help="with --compact: comma-separated capabilities, or discovery entries standing for theirs, returned in full; the others as a brief index")
     parser.add_argument("--brief", action="store_true",
                         help="with --compact: return every capability as a brief index (role and intents)")
-    parser.add_argument("--new", action="store_true", help="Start a fresh map, archiving any previous map")
+    parser.add_argument("--new", action="store_true", help="Start a fresh map, replacing the previous map on confirmation")
     parser.add_argument("--amend", action="store_true",
                         help="Replan an active refined request; redo work unless explicitly selected with --preserve-completed")
     parser.add_argument("--direct", action="store_true", help="Persist outputs from a direct one-step task for follow-up turns")

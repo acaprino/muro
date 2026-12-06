@@ -83,7 +83,7 @@ def test_changed_request_redoes_completed_output_without_explicit_preservation(c
     assert revised["step_id"] == "story-brief"
     assert revised["recorded_outputs"] == {}
     assert revised["map_id"] != first["map_id"]
-    assert len(list((c.state_dir / "archive").iterdir())) == 1
+    assert not (c.state_dir / "archive").exists()
 
 
 def test_same_task_amend_restarts_then_can_explicitly_keep_work_on_the_next_amend(coordinator):
@@ -199,7 +199,7 @@ def test_unrelated_stack_migration_preserves_explicit_compatible_upstream_work(c
     assert next_step["recorded_outputs"]["pacing-plan"] == "earlier artifact"
 
 
-def test_invalid_previous_check_scope_is_rejected_before_archive_or_replacement(coordinator):
+def test_invalid_previous_check_scope_is_rejected_before_replacement(coordinator):
     c = coordinator
     first = begin(c, "Read the manuscript, then pacing.", ["manuscript-files", "pacing-spec"], "files.extraction")
     record_step(c, first)

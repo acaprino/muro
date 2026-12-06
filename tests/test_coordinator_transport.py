@@ -1,15 +1,18 @@
 """Exercise the same coordinator through a real stdio client and across generated adapters."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 from zipfile import ZipFile
 
 import pytest
 
 from muro import build_release
 from muro.routing import STRUCTURED_HANDOFF, LEGACY_HANDOFF
+from muro.state_location import import_legacy_state, state_directory
 from routing_helpers import response
 from test_audit_host import packaged
 
@@ -51,12 +54,22 @@ def test_mcp_cli_and_legacy_resume(tmp_path):
     state = Path(step["state_dir"])
     legacy = project / ".pressroom"
     state.rename(legacy)
+    work = legacy / "work" / "node_modules"
+    work.mkdir(parents=True)
+    (work / "dependency.js").write_text("temporary build files", encoding="utf-8")
+    (legacy / "archive").mkdir()
     prompt = package / "prompts" / "classify.md"
     updated = prompt.read_text(encoding="utf-8")
     assert STRUCTURED_HANDOFF in updated
-    prompt.write_text(updated.replace(STRUCTURED_HANDOFF, LEGACY_HANDOFF), encoding="utf-8")
+    assert "replace the saved map on confirmation." in updated
+    legacy_prompt = updated.replace(STRUCTURED_HANDOFF, LEGACY_HANDOFF).replace(
+        "replace the saved map on confirmation.", "archive the previous map on confirmation."
+    )
+    prompt.write_text(legacy_prompt, encoding="utf-8")
     lock = legacy / ".write-lock"
     lock.write_text(json.dumps({"token": "old-writer"}), encoding="utf-8")
+    inspection = call(launcher, project, "plan", task="Inspect an existing result")
+    assert inspection["active_map"] and not state.exists()
     rejected = rpc(launcher, "tools/call", {"name": "coordinate", "arguments": {
         "project": str(project), "action": "unlock", "token": "wrong-token"}})
     assert rejected["isError"] and "token mismatch" in rejected["content"][0]["text"].lower()
@@ -64,10 +77,39 @@ def test_mcp_cli_and_legacy_resume(tmp_path):
     assert call(launcher, project, "unlock", token="old-writer")["unlocked"]
     assert not lock.exists()
     assert call(launcher, project, "resume")["map_id"] == step["map_id"]
-    assert (legacy / "state.json").exists() and (state / "state.json").exists()
+    assert {path.name for path in state.iterdir()} == {"state.json", "map.md"}
+    assert (legacy / "state.json").exists() and (work / "dependency.js").exists()
 
 
-def test_replacement_checkout_cannot_resume_previous_map(tmp_path):
+def test_previous_profile_import_preserves_only_workflow_metadata(tmp_path, monkeypatch):
+    profile = tmp_path / "old-profile"
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.delenv("MURO_STATE_HOME")
+    monkeypatch.setenv("LOCALAPPDATA", str(profile))
+    monkeypatch.setenv("XDG_STATE_HOME", str(profile))
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    project = tmp_path / "consumer"
+    project.mkdir()
+    state = state_directory(project, "pressroom")
+    scope = f"workflow-state-{os.getuid()}" if hasattr(os, "getuid") else "workflow-state"
+    assert state.is_relative_to(temp / scope)
+    assert not state.exists()
+
+    previous = profile / "muro" / "projects" / state.parent.name / "pressroom"
+    (previous / "archive").mkdir(parents=True)
+    (previous / "context-outputs.json").write_text('{"angle":"draft"}', encoding="utf-8")
+    (previous / "archive" / "previous-plan.json").write_text("{}", encoding="utf-8")
+
+    import_legacy_state(project, "pressroom", state)
+    assert {path.name for path in state.iterdir()} == {"context-outputs.json"}
+    assert json.loads((state / "context-outputs.json").read_text(encoding="utf-8")) == {"angle": "draft"}
+    assert (previous / "archive" / "previous-plan.json").exists()
+    assert list(project.iterdir()) == []
+
+
+def test_replacement_checkout_cannot_resume_previous_map(tmp_path, monkeypatch):
+    monkeypatch.delenv("MURO_STATE_HOME")
     launcher = packaged(tmp_path) / "muro.py"
     project = tmp_path / "consumer"
 
@@ -81,6 +123,7 @@ def test_replacement_checkout_cannot_resume_previous_map(tmp_path):
     focus = ["story-brief", "pacing-spec"]
     catalog = call(launcher, project, "plan", task=task, focus=focus)
     step = call(launcher, project, "plan", task=task, payload=response(catalog, focus), confirm=True)
+    assert Path(step["state_dir"]).is_relative_to(project.resolve() / ".git" / "workflow-state")
     assert call(launcher, project, "resume")["map_id"] == step["map_id"]
 
     project.rename(tmp_path / "original-checkout")
