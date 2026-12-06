@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Button, Cell, Checkbox, Cluster, Column, Icon, Input, RadioGroup, RadioGroupItem, Select, Text } from '@acaprino/sigrid/primitives';
 import { Dialog, Disclosure, FormField, Note } from '@acaprino/sigrid/components';
 import type { Distribution, Plan, Plugin, ResolvedProject, Snapshot, Target, Transport } from '../../types.ts';
-import { engineOf, harnessNames, modelLine, versionOf } from '../../model.ts';
+import { engineOf, harnessNames, modelLine } from '../../model.ts';
 import type { Engine } from '../../model.ts';
 import { focusContent, useNotify } from '@acaprino/imago';
 import { useRegistry } from '../../state/registry.tsx';
@@ -12,7 +12,7 @@ import { RefusalLine } from '../project/write/HarmonizeDialog.tsx';
 import { busyReason, checkBudget, EXTRACT_HARNESSES, parseBudget, pickProjectFile } from '../project/write/jobs.ts';
 import { ExtractDialog } from '../project/write/ExtractDialog.tsx';
 import { useJobs } from '../project/write/useJobs.tsx';
-import { registryWrite, resolvePlugin } from './registryWrite.ts';
+import { registryWrite } from './registryWrite.ts';
 import { useSync } from './useSync.tsx';
 
 /** The plugin of the list, in a drawer: its source, the harnesses it is installed on, how it is updated, the folder of the owner's own instructions and the builds that were prepared, and under More the
@@ -326,7 +326,7 @@ function adaptTarget(plugin: Plugin, snapshot: Snapshot): string {
 }
 
 type View = 'form' | 'adapt' | 'remove' | 'discard' | 'export';
-type Working = 'save' | 'resolve' | 'reinstall' | 'folder' | 'reload' | 'remove' | 'adapt';
+type Working = 'save' | 'reinstall' | 'folder' | 'reload' | 'remove' | 'adapt';
 /** A failure of the last request, said inside the drawer. `saving`: it was a save, which says "Not saved". */
 interface Fault { text: string; saving: boolean }
 /** What the drawer shows besides the form: the view, the last failure, the line under the instructions, the folds, and the fields of Adapt. */
@@ -447,15 +447,9 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
     }, saved => { latest.current.adopt(saved); latest.current.notify('Saved.'); onOpenChange(false); });
   }
   function checkUpdates(): void {
-    if (!shown || unsaved()) return;
-    const before = shown.upstream_revision;
-    void act('resolve', () => resolvePlugin(latest.current.request, shown.id, latest.current.adopt), resolved => {
-      const now = resolved.registry.plugins.find(p => p.id === shown.id);
-      const found = !!now?.upstream_revision && now.upstream_revision !== before;
-      latest.current.adopt(resolved);
-      latest.current.notify(found && now ? `${shown.name} ${versionOf(now).version} found.` : `${shown.name}: no new version.`);
-      onOpenChange(false);
-    });
+    if (!shown || busy.current || sync.busy || sync.resolvingSources.includes(shown.id) || unsaved()) return;
+    void sync.resolveOne(shown.id);
+    onOpenChange(false);
   }
   function planReinstall(): void {
     if (!shown || unsaved()) return;
@@ -594,7 +588,7 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
         </Column>
         <Fold label="Other actions" open={ui.more} onToggle={() => patchUi({ more: !ui.more })}>
           <Cluster gap="sm">
-            <Button variant="outline" loading={working === 'resolve'} loadingText="Checking the source…" disabled={working !== null && working !== 'resolve'} onClick={checkUpdates}><Icon name="refresh" />Check for updates</Button>
+            <Button variant="outline" disabled={working !== null || sync.busy || sync.resolvingSources.includes(pluginId)} onClick={checkUpdates}><Icon name="refresh" />Check for updates</Button>
             <Button id={fieldId(ids, 'adapt-open')} variant="outline" disabled={working !== null} onClick={openAdapt}><Icon name="ai" />Adapt with AI</Button>
             <Button variant="outline" loading={working === 'reinstall'} loadingText="Planning…" disabled={working !== null && working !== 'reinstall'} onClick={planReinstall}>Plan a reinstall</Button>
             <Button variant="outline" loading={working === 'folder'} loadingText="Opening…" disabled={working !== null && working !== 'folder'} onClick={openFolder}>Open instructions folder</Button>

@@ -23,7 +23,7 @@ export interface ApplyRequest {
 export function applyRequest(plan: Plan, choice: Choice): ApplyRequest | null {
   const executed = executedOf(plan, choice);
   if (!executed.length) return null;
-  return { payload: applyPayload(plan, choice), progress: { plan_id: plan.id, total: executed.length, names: [...new Set(executed.map(o => o.name))].join(', ') } };
+  return { payload: applyPayload(plan, choice), progress: { total: executed.length, names: [...new Set(executed.map(o => o.name))].join(', ') } };
 }
 
 /** Count verified changes, and surface the first new failure. Activity lists them all. */

@@ -42,6 +42,9 @@ function StatusLine({ snapshot, onSync }: { snapshot: Snapshot | null; onSync: b
   const work = jobs.active.length + jobs.startingRebuilds;
   const doing = !onSync && sync.progress ? `Applying ${plural(sync.progress.total, 'change')}…`
     : !onSync && sync.checking ? 'Checking…'
+    : !onSync && sync.resolvingSources.length ? `Checking ${plural(sync.resolvingSources.length, 'plugin source')}…`
+    : !onSync && sync.busy ? 'Preparing sync…'
+    : !onSync && sync.review ? 'Review ready in Sync'
     : backgroundSync === 'syncing' ? 'Background sync…' : backgroundSync === 'checking' ? 'Background check…' : null;
   const said = snapshot && onSync && noteShown(noteOf(snapshot, sync.plan, { checking: sync.checking, progress: sync.progress }));
   const chip = snapshot && !said ? chipOf(syncHeadline(snapshot, sync.plan), !onSync) : null;
@@ -49,7 +52,7 @@ function StatusLine({ snapshot, onSync }: { snapshot: Snapshot | null; onSync: b
     <>
       {work ? <Badge tone="info" role="status">{`${plural(work, 'run')} in progress`}</Badge> : null}
       {fileOperations ? <Badge tone="info" role="status">{`${plural(fileOperations, 'file operation')} in progress`}</Badge> : null}
-      {doing || chip ? <Badge tone={doing || chip?.tone === 'info' ? 'info' : chip?.tone === 'ok' ? 'success' : 'warning'}>{doing ?? chip?.text}</Badge> : null}
+      {doing || chip ? <Badge role={doing ? 'status' : undefined} tone={doing || chip?.tone === 'info' ? 'info' : chip?.tone === 'ok' ? 'success' : 'warning'}>{doing ?? chip?.text}</Badge> : null}
       {snapshot ? <Text truncate>{onSync ? timesLine(snapshot) : checkedLine(snapshot)}</Text> : null}
     </>
   );

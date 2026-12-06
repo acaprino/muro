@@ -33,7 +33,7 @@ test('an apply of ready changes sends the plan alone, runs every operation and n
   const p = plan([op('install'), op('update', 'Other')]);
   const sent = applyRequest(p, 'confirm')!;
   assert.deepEqual(sent.payload, { plan_id: 'plan-1' }, 'no allow_blocked without blockers, no removal field without removals');
-  assert.deepEqual(sent.progress, { plan_id: 'plan-1', total: 2, names: 'Package, Other' });
+  assert.deepEqual(sent.progress, { total: 2, names: 'Package, Other' });
   assert.deepEqual(applyRequest(p, 'skip')!.payload, { plan_id: 'plan-1' }, 'a plan without removals has nothing to skip');
   assert.equal(applyRequest(plan([op('install'), op('update')]), 'confirm')!.progress.names, 'Package', 'a plugin on two harnesses is one name');
   assert.deepEqual(executedOf(p, 'confirm'), p.operations);
@@ -58,10 +58,10 @@ test('removals are confirmed with their number or left out, and are counted only
   const p = plan([op('install'), op('remove', 'old-a'), op('remove', 'old-b')]);
   const confirm = applyRequest(p, 'confirm')!;
   assert.deepEqual(confirm.payload, { plan_id: 'plan-1', confirm_removals: 2 }, 'the number the sheet named');
-  assert.deepEqual(confirm.progress, { plan_id: 'plan-1', total: 3, names: 'Package, old-a, old-b' });
+  assert.deepEqual(confirm.progress, { total: 3, names: 'Package, old-a, old-b' });
   const skip = applyRequest(p, 'skip')!;
   assert.deepEqual(skip.payload, { plan_id: 'plan-1', skip_removals: true });
-  assert.deepEqual(skip.progress, { plan_id: 'plan-1', total: 1, names: 'Package' }, 'the removals are not in the run, nor in the names');
+  assert.deepEqual(skip.progress, { total: 1, names: 'Package' }, 'the removals are not in the run, nor in the names');
   assert.deepEqual(executedOf(p, 'skip').map(o => o.kind), ['install']);
   assert.deepEqual(executedOf(p, 'confirm').map(o => o.kind), ['install', 'remove', 'remove']);
   const marketplace = { ...op('remove-marketplace'), plugins: ['old@broken'] };
@@ -181,10 +181,10 @@ test('in sync is the status row\'s chip alone: the page draws its note for every
 test('a check or an apply under way is what the note says, the apply first', () => {
   const checking = noteOf(snapshot(recorded({ errors: 2 })), null, { checking: true, progress: null });
   assert.deepEqual(checking, { kind: 'checking', tone: null, title: 'Checking sources and harnesses…', text: 'Reading what is installed and looking for new versions.', lead: false });
-  const progress = { plan_id: 'plan-1', total: 3, names: 'Package, Other' };
+  const progress = { total: 3, names: 'Package, Other' };
   const applying = noteOf(snapshot(), plan([op('update')]), { checking: true, progress });
   assert.deepEqual(applying, { kind: 'applying', tone: 'info', title: 'Applying 3 changes…', text: 'Package, Other', lead: false });
-  assert.equal(noteOf(snapshot(), null, { checking: false, progress: { plan_id: 'p', total: 1, names: 'Package' } }).title, 'Applying 1 change…');
+  assert.equal(noteOf(snapshot(), null, { checking: false, progress: { total: 1, names: 'Package' } }).title, 'Applying 1 change…');
 });
 
 // ---------- the chip, the lines of times, the names ----------

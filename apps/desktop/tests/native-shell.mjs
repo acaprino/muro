@@ -1,6 +1,6 @@
 // The native shell, on the real executable: start with Windows, close to the tray, start in the
 // background, the background worker, and one running Muro for each data directory. It talks to the shell's `request` command from the
-// page (window.__TAURI_INTERNALS__.invoke), not through the interface, and it asks the window
+// page (window.__TAURI_INTERNALS__.invoke) and through the Sync interface. It asks the window
 // to close the way the operating system does: WM_CLOSE posted to it. Whether the window is shown is
 // read from user32 (IsWindowVisible): document.visibilityState stays 'visible' in WebView2 when
 // its host window is hidden, so it says nothing here.
@@ -355,7 +355,9 @@ try {
   await writeFile(join(slowProfile, 'opencode.json'), '{}');
   await writeRegistry(slowData, 'save_target', () => ({ target: { id: 'slow-oc', harness: 'opencode', name: 'OpenCode slow test', root: slowProfile, executable: '', exclusive: false, enabled: true } }));
   await writeRegistry(slowData, 'save_plugin', () => ({ plugin: { id: 'slow', name: 'Slow source', source: `https://127.0.0.1:${stall.address().port}/slow/plugin.git`, policy: 'pinned', pinned_version: 'v1', targets: [], distributions: [] } }));
-  const startHolder = () => { const holder = spawn(ctl, ['--data', slowData, 'request', 'check'], { stdio: 'ignore', windowsHide: true }); holders.push(holder); return holder; };
+  const slowOnly = join(root, 'slow-source-only.json');
+  await writeFile(slowOnly, JSON.stringify({ plugin_ids: ['slow'] }));
+  const startHolder = () => { const holder = spawn(ctl, ['--data', slowData, 'request', 'check', '--input', slowOnly], { stdio: 'ignore', windowsHide: true }); holders.push(holder); return holder; };
   const registryBusy = () => /Registry is busy/.test(spawnSync(ctl, ['--data', slowData, 'request', 'registry'], { encoding: 'utf8' }).stderr);
   // A check that meets another reader at its start is refused and ends, the probe's own included: it is given a second alone, and started again.
   const holdRegistry = async (controlled = false) => {
@@ -371,11 +373,11 @@ try {
   // 8a. Muro starts while another process holds the registry: it waits for it, and shows its page.
   await holdRegistry();
   const slow = await launch([], { dataDir: slowData });
-  const sync = async () => {
+  const goTo = async view => {
     await slow.page.locator('[data-window-control="close"]').waitFor({ timeout: 60000 });
     await slow.page.keyboard.press('Control+k');
     await slow.page.getByRole('dialog').waitFor();
-    await slow.page.keyboard.type('go to sync');
+    await slow.page.keyboard.type(`go to ${view}`);
     await slow.page.keyboard.press('Enter');
   };
   await slow.page.locator('[data-window-control="close"]').waitFor({ timeout: 60000 });
@@ -397,7 +399,7 @@ try {
   stallMs = null;
   const externalCheck = await holdRegistry(true);
   await slow.page.reload();
-  await sync();
+  await goTo('sync');
   await slow.page.getByText('1 source could not be checked').first().waitFor({ timeout: 15000 });
   assert.ok(externalCheck.exitCode === null && stalledConnections.size > 0 && registryBusy(),
     'the page opened after the external check released the registry');
@@ -431,6 +433,54 @@ try {
   assert.equal(result.errors.length, 1);
   assert.ok(Number((await slowAutomation()).time) > before);
   results.push('Snapshot answers during Sync and a request that needs the writer lock waits for Sync to finish');
+
+  // Confirm Apply in the UI while another process holds the registry. The review must get
+  // out of the way before that writer returns, and the same operation must finish afterwards.
+  await slow.save('save_plugin', 'plugin', { id: 'example', name: 'Example', source: artifact, policy: 'pinned', pinned_version: '1.0.0', targets: ['slow-oc'], distributions: [{ harness: 'opencode', path: artifact, version: '1.0.0' }] });
+  await slow.call('check', { plugin_ids: ['example'] });
+  await slow.page.reload();
+  await goTo('sync');
+  await slow.page.getByRole('button', { name: 'Review', exact: true }).click();
+  const review = slow.page.getByRole('dialog', { name: 'Review changes' });
+  await review.waitFor();
+  stallMs = null;
+  const applyHolder = await holdRegistry(true);
+  await review.getByRole('button', { name: 'Apply 1 change', exact: true }).click();
+  await review.waitFor({ state: 'hidden', timeout: 5000 });
+  await goTo('activity');
+  await slow.page.getByRole('heading', { name: 'Activity', exact: true }).waitFor({ timeout: 5000 });
+  await slow.page.getByText('Applying 1 change…', { exact: true }).waitFor({ timeout: 5000 });
+  assert.ok(applyHolder.exitCode === null && stalledConnections.size > 0 && registryBusy(), 'Apply finished waiting before Activity opened');
+  releaseStall();
+  assert.equal(await exited(applyHolder, 30000), true);
+  await until('the confirmed plugin is installed', async () => (await json(join(slowProfile, 'opencode.json'))).plugins?.length === 1);
+  await slow.page.getByText('1 change applied.', { exact: true }).waitFor({ timeout: 5000 });
+  await slow.page.getByText('Applying 1 change…', { exact: true }).waitFor({ state: 'hidden' });
+  results.push('Apply closes its review immediately, stays visible in Activity and finishes in the background');
+
+  // Changing the registry after Review makes Apply refuse the saved plan. A reinstall must
+  // be reviewed again in the same scope, even when the ordinary Sync plan has no change.
+  await goTo('sync');
+  await slow.page.getByRole('button', { name: 'Example', exact: true }).click();
+  const example = slow.page.getByRole('dialog', { name: 'Example', exact: true });
+  await example.getByRole('button', { name: 'Other actions', exact: true }).click();
+  await example.getByRole('button', { name: 'Plan a reinstall', exact: true }).click();
+  const reinstall = slow.page.getByRole('dialog', { name: 'Reinstall Example', exact: true });
+  const confirmReinstall = reinstall.getByRole('button', { name: 'Reinstall Example', exact: true });
+  await reinstall.waitFor();
+  await slow.settings({ interval_minutes: 120 });
+  const completedSyncs = async () => (await slow.call('snapshot')).activity
+    .filter(event => event.action === 'sync' && event.status === 'complete').length;
+  const completedBeforeReinstall = await completedSyncs();
+  await confirmReinstall.click();
+  await slow.page.getByText('That did not complete: Registry revision changed; calculate a new plan', { exact: true }).waitFor();
+  await confirmReinstall.waitFor();
+  assert.equal(await completedSyncs(), completedBeforeReinstall, 'the refused reinstall ran without fresh confirmation');
+  await confirmReinstall.click();
+  await reinstall.waitFor({ state: 'hidden' });
+  await slow.page.waitForFunction(() => document.activeElement?.matches('[data-slot="app-shell-content"]'));
+  await until('the reviewed reinstall completed', async () => await completedSyncs() === completedBeforeReinstall + 1);
+  results.push('a refused reinstall gets a new scoped review and returns focus to the page after confirmation');
 
   // 8e. Close with "Keep running when the window is closed" off, in the middle of a sync: the window goes at once, the process
   // waits for the sync (and records it) and then ends. Before, a registry that was busy meant "stay".
