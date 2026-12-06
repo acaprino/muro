@@ -2419,13 +2419,23 @@ fn codex_is_read_and_written_beside_a_marketplace_whose_folder_is_gone() {
     assert_eq!(ids(&snapshot(&r)), ["keep@lost"], "nothing changed");
 
     // The install can succeed while a locked member keeps its broken marketplace in place.
-    fs::write(p.join("refuse-remove"), "").unwrap();
+    let sharing_violation = "failed to remove existing plugin cache entry: Impossibile accedere al file. (os error 32)";
+    fs::write(p.join("refuse-remove"), sharing_violation).unwrap();
     let partial = request(&r, "apply", json!({"plan_id":plan["id"],"confirm_removals":1})).unwrap();
     assert_eq!(partial["status"], "partial");
     assert_eq!(partial["applied"], 1);
-    assert!(partial["failures"].to_string().contains("plugin files are locked"));
+    let recovery = "Plugin files are in use on Codex. Close the apps using them, then review and retry. See Activity for details.";
+    assert_eq!(partial["failure_summary"], recovery);
+    assert!(partial["failures"].to_string().contains(sharing_violation));
     assert_eq!(partial["inventory"][0]["warnings"], warning);
     assert!(p.join("plugins/cache/lost/keep").exists());
+
+    let retry = request(&r, "plan", json!({})).unwrap();
+    let failed = request(&r, "apply", json!({"plan_id":retry["id"],"confirm_removals":1})).unwrap_err();
+    let summary = &failed.downcast_ref::<muro_registry::service::ApplyFailure>().unwrap().summary;
+    assert_eq!(summary, &format!("0 changes applied. 1 left out. {recovery}"));
+    assert!(failed.to_string().contains(sharing_violation));
+    assert!(snapshot(&r)["activity"].to_string().contains(sharing_violation));
 
     fs::remove_file(p.join("refuse-remove")).unwrap();
     let retry = request(&r, "plan", json!({})).unwrap();

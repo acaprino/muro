@@ -27,18 +27,16 @@ export function applyRequest(plan: Plan, choice: Choice): ApplyRequest | null {
   return { payload: applyPayload(plan, choice), progress: { total: executed.length, names: [...new Set(executed.map(o => o.name))].join(', ') } };
 }
 
-/** Count verified changes, and surface the first new failure. Activity lists them all. */
-export function appliedMessage(plan: Plan, answer: Pick<Snapshot, 'applied' | 'skipped_removals' | 'skipped_replacements' | 'left_out' | 'failures'>): string {
+/** Count verified changes and show the recovery step. Activity holds the command output. */
+export function appliedMessage(plan: Plan, answer: Pick<Snapshot, 'applied' | 'skipped_removals' | 'skipped_replacements' | 'left_out' | 'failures' | 'failure_summary'>): string {
   const skipped = answer.skipped_removals ?? 0, replacements = answer.skipped_replacements ?? 0;
   const left = answer.left_out?.length ?? 0;
   const applied = answer.applied ?? plan.operations.length - skipped - replacements;
-  const [failure, ...otherFailures] = answer.failures ?? [];
   return [
     appliedNotice(applied, skipped),
     replacements ? `${plural(replacements, 'replacement')} left for review.` : '',
     left ? `${left} left out.` : '',
-    failure,
-    otherFailures.length ? 'See Activity for the other failures.' : '',
+    answer.failure_summary ?? (answer.failures?.length ? 'See Activity for details.' : ''),
   ].filter(Boolean).join(' ');
 }
 

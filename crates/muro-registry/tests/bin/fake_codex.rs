@@ -117,8 +117,8 @@ fn main() {
             println!("Added plugin `{name}` from marketplace `{market}`.");
         }
         ["plugin", "remove", id] => {
-            if home.join("refuse-remove").is_file() {
-                fail("plugin files are locked");
+            if let Ok(reason) = fs::read_to_string(home.join("refuse-remove")) {
+                fail(&reason);
             }
             let (name, market) = id.split_once('@').expect("PLUGIN@MARKETPLACE");
             let _ = fs::remove_dir_all(cache.join(market).join(name));

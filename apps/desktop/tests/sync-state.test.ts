@@ -108,7 +108,15 @@ test('what an apply says: the changes applied, the removals left out and the blo
     applied: 1,
     left_out: ['Antigravity plugin in use'],
     failures: ['Antigravity plugin in use'],
-  }), '1 change applied. 1 left out. Antigravity plugin in use');
+  }), '1 change applied. 1 left out. See Activity for details.');
+});
+
+test('a sync notice shows the recovery step once and leaves command output in Activity', () => {
+  const commandError = 'Harness command failed: Impossibile accedere al file. (os error 32)\nCaused by: a long diagnostic';
+  const failures = Array<string>(8).fill(commandError);
+  const failure_summary = 'Plugin files are in use on Antigravity CLI and Codex CLI. Close the apps using them, then review and retry. See Activity for details.';
+  assert.equal(appliedMessage(plan([]), { applied: 0, left_out: failures, failures, failure_summary }),
+    `0 changes applied. 8 left out. ${failure_summary}`);
 });
 
 // ---------- the note ----------

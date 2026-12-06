@@ -154,6 +154,16 @@ impl std::fmt::Display for InUse {
     }
 }
 impl std::error::Error for InUse {}
+
+/// A sharing violation from a native command, including an Antigravity replacement already
+/// recognized above. The Windows error number survives translation of the command output.
+pub fn files_in_use(error: &anyhow::Error) -> bool {
+    error.is::<InUse>() || error.chain().any(|cause| {
+        let message = cause.to_string();
+        message.starts_with(REFUSED) && message.contains("(os error 32)")
+    })
+}
+
 /// Why a plan holds `plugin` back: the sessions that had it in use at the last try are still running.
 pub fn held(plugin: &str, sessions: &[Session]) -> String {
     if sessions.is_empty() {

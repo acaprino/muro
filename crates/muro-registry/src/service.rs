@@ -8,6 +8,22 @@ use std::{fs, path::Path};
 /// How a request that met another writer starts its error: the text a client looks for to try
 /// again. The refusal comes before the request did anything, so trying again is safe.
 pub const BUSY: &str = "Registry is busy";
+
+/// All attempted changes were left out. The desktop uses the summary for its notice.
+#[derive(Debug)]
+pub struct ApplyFailure {
+    pub summary: String,
+    detail: String,
+}
+
+impl std::fmt::Display for ApplyFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for ApplyFailure {}
+
 /// The events of the activity log that are kept: the oldest go first.
 const ACTIVITY_LIMIT: usize = 500;
 const DISPLAY_SNAPSHOT: &str = "display-snapshot.json";
@@ -2467,6 +2483,19 @@ fn put_install_receipt(receipts: &mut Value, op: &Value, native_id: &str, name: 
     Ok(key)
 }
 
+fn apply_failure_summary(in_use: &BTreeSet<String>) -> String {
+    let details = "See Activity for details.";
+    let Some(first) = in_use.first() else {
+        return details.to_owned();
+    };
+    let harnesses = match in_use.len() {
+        1 => first.to_owned(),
+        2 => format!("{first} and {}", in_use.last().unwrap()),
+        n => format!("{first} and {} more harnesses", n - 1),
+    };
+    format!("Plugin files are in use on {harnesses}. Close the apps using them, then review and retry. {details}")
+}
+
 fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Result<Value> {
     let pid = str_field(payload, "plan_id")?;
     id(pid)?;
@@ -2635,6 +2664,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
     let journal = root.join("journal.json");
     let mut done = vec![];
     let mut deferred = vec![];
+    let mut in_use = BTreeSet::new();
     let mut busy_targets = BTreeSet::new();
     let mut refresh = BTreeSet::new();
     for &op in &executed {
@@ -2670,6 +2700,9 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             refresh.insert(target_id);
             let reason = format!("{error:#}");
             deferred.push(json!(format!("{subject}: {reason}")));
+            if native::files_in_use(&error) {
+                in_use.insert(text(&target["name"]));
+            }
             if let Some(busy) = error.downcast_ref::<native::InUse>() {
                 let _ = holds::record(root, op, busy);
                 busy_targets.insert(target_id);
@@ -2723,13 +2756,18 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         }
     }
     if done.is_empty() && !allow_blocked {
-        bail!("{message}");
+        let recovery = apply_failure_summary(&in_use);
+        let summary = format!("0 changes applied. {} left out. {recovery}", all_left_out.len());
+        return Err(ApplyFailure { summary, detail: message }.into());
     }
     let mut result = applied_snapshot(root, reg, receipts,
         (allow_blocked || !all_left_out.is_empty()).then_some(all_left_out.as_slice()),
         skipped, skipped_replacements, done.len())?;
     result["status"] = json!(status);
     result["failures"] = json!(deferred);
+    if !deferred.is_empty() {
+        result["failure_summary"] = json!(apply_failure_summary(&in_use));
+    }
     Ok(result)
 }
 fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<Value> {
