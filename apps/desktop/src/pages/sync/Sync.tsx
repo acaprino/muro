@@ -31,6 +31,7 @@ export interface SyncProps {
 
 export function Sync({ openHarness, entry }: SyncProps) {
   const { snapshot } = useRegistry();
+  const { plan } = useSync();
   // The plugin whose dialog is open, kept while it closes, and the row it was opened from, where focus goes back.
   const [plugin, setPlugin] = React.useState<{ id: string; open: boolean } | null>(() => entry && 'pluginId' in entry ? { id: entry.pluginId, open: true } : null);
   const pluginOpener = React.useRef<HTMLElement | null>(null);
@@ -51,7 +52,7 @@ export function Sync({ openHarness, entry }: SyncProps) {
   const listEmpty = noPlugin && !noHarness && availableProjects.length === 0;
   const addPlugin = <Button variant={listEmpty ? 'default' : 'outline'} onClick={() => { setInitialSource(undefined); setAddingPlugin(true); }}><Icon name="plus" />Add plugin</Button>;
   const addHarness = <Button variant={noHarness ? 'default' : 'outline'} onClick={() => setAddingHarness(true)}><Icon name="plus" />Add harness</Button>;
-  const hasUnlisted = unlisted(snapshot).length > 0;
+  const hasUnlisted = unlisted(snapshot, plan).length > 0;
   return (
     <Column gap="xl" pad="xl">
       {/* The head and what the last check found are one polite live region that stays for the page's life: a note that comes, changes or gives way to another while the page is
@@ -216,8 +217,11 @@ export function SyncActions() {
   if (!snapshot) return null;
   const note = noteOf(snapshot, sync.plan, { checking: sync.checking, progress: sync.progress });
   const headline = syncHeadline(snapshot, sync.plan);
-  if (note.kind === 'changes') allLabel.current = `Apply all ${plural(headline.operations, 'change')}`;
-  const review = note.kind === 'changes' || note.kind === 'blocked' || (note.kind === 'sources' && headline.blockers > 0);
+  const hasReplacements = Boolean(headline.byKind.replace);
+  if (note.kind === 'changes') {
+    allLabel.current = `${hasReplacements ? 'Review' : 'Apply all'} ${plural(headline.operations, 'change')}`;
+  }
+  const review = !hasReplacements && (note.kind === 'changes' || note.kind === 'blocked' || (note.kind === 'sources' && headline.blockers > 0));
   const applyAll = note.kind === 'changes' || pressed === 'apply';
 
   async function run(which: 'review' | 'apply', work: () => Promise<void>): Promise<void> {

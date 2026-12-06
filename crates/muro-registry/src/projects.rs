@@ -117,6 +117,48 @@ pub fn listed_path<'a>(registry: &'a Value, id: &str) -> Option<&'a str> {
         .find(|project| project["id"] == id)?["path"].as_str()
 }
 
+/// Rebind a project the factory just opened at a new path. Keep the existing
+/// plugin IDs and receipts, and keep a checked build current only for the same bytes.
+pub(crate) fn relocate(registry: &mut Value, key: &str, path: &str, digest: &str) -> Result<()> {
+    validate_path(path)?;
+    let old = listed_path(registry, key).context("That project is not in your list")?;
+    ensure!(
+        !Path::new(old).try_exists()?,
+        "A project for {key} is already listed at {old}"
+    );
+    let old = same_file(old);
+    let selected = Path::new(path).canonicalize().context("Reading the moved project file")?;
+    ensure!(file_digest(&selected)? == digest, "The project file changed. Open it again.");
+
+    let mut list = registry["projects"].clone();
+    let entry = list.as_array_mut().context("projects")?.iter_mut()
+        .find(|project| project["id"] == key).context("That project is not in your list")?;
+    entry["path"] = json!(path);
+    registry["projects"] = validate_list(&list)?;
+
+    for plugin in registry["plugins"].as_array_mut().context("plugins")? {
+        let same_source = plugin["project"].is_null()
+            && plugin["source"].as_str().is_some_and(|source| same_file(source) == old);
+        if plugin["project"] != key && !same_source {
+            continue;
+        }
+        let current = plugin["resolved_project"]["digest"] == digest
+            && (plugin["policy"] != "pinned"
+                || plugin["resolved_project"]["version"] == plugin["pinned_version"]);
+        plugin["source"] = json!(path);
+        if let Some(archive) = plugin.get_mut("resolved_project").and_then(Value::as_object_mut) {
+            archive.insert("path".into(), json!(&selected));
+        }
+        if current {
+            plugin.as_object_mut().context("Expected a plugin")?.remove("project_source_error");
+        } else {
+            plugin["project_source_error"] =
+                json!("Check for updates to use the project file at its new location.");
+        }
+    }
+    Ok(())
+}
+
 /// The SHA-256 of the file as lowercase hex: the digest `muro project info` reports, which names the
 /// project's identity (the same bytes, the same project).
 pub fn file_digest(path: &Path) -> Result<String> {

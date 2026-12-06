@@ -6,11 +6,12 @@ import { appliedNotice, applyPayload, currentPlan, nextCheck, stamp, syncHeadlin
 import type { SyncHeadline } from '../../model.ts';
 import { plural } from '../../words.ts';
 
-/** What the person chose for the removals of a plan: `confirm` uninstalls and clears them (the sheet's main button names them), `skip` leaves them out and applies the rest. */
+/** Confirm the reviewed removals and replacements, or skip them and apply the rest. */
 export type Choice = 'confirm' | 'skip';
 
-/** The operations an apply runs: those the plan holds (they are the ready ones; what is not ready is in `blockers`, never an operation), and with `skip` not the removals. */
-export const executedOf = (plan: Plan, choice: Choice): Operation[] => plan.operations.filter(o => choice === 'confirm' || !uninstalls(o));
+/** The operations that run for the person's choice. */
+export const executedOf = (plan: Plan, choice: Choice): Operation[] =>
+  plan.operations.filter(o => choice === 'confirm' || (!uninstalls(o) && !o.replaces_existing));
 
 /** What an apply of a plan sends and what it will run. */
 export interface ApplyRequest {
@@ -27,12 +28,14 @@ export function applyRequest(plan: Plan, choice: Choice): ApplyRequest | null {
 }
 
 /** Count verified changes, and surface the first new failure. Activity lists them all. */
-export function appliedMessage(plan: Plan, answer: Pick<Snapshot, 'applied' | 'skipped_removals' | 'left_out' | 'failures'>): string {
-  const skipped = answer.skipped_removals ?? 0, left = answer.left_out?.length ?? 0;
-  const applied = answer.applied ?? plan.operations.length - skipped;
+export function appliedMessage(plan: Plan, answer: Pick<Snapshot, 'applied' | 'skipped_removals' | 'skipped_replacements' | 'left_out' | 'failures'>): string {
+  const skipped = answer.skipped_removals ?? 0, replacements = answer.skipped_replacements ?? 0;
+  const left = answer.left_out?.length ?? 0;
+  const applied = answer.applied ?? plan.operations.length - skipped - replacements;
   const [failure, ...otherFailures] = answer.failures ?? [];
   return [
     appliedNotice(applied, skipped),
+    replacements ? `${plural(replacements, 'replacement')} left for review.` : '',
     left ? `${left} left out.` : '',
     failure,
     otherFailures.length ? 'See Activity for the other failures.' : '',
@@ -54,7 +57,7 @@ export function reasonOf(o: Operation): string {
 }
 
 /** What each operation kind is called in the list of what a check found. */
-const CHANGE_WORDS: [string, string][] = [['install', 'install'], ['update', 'update'], ['reinstall', 'reinstall'], ['activate', 'activation'], ['remove', 'removal'], ['remove-marketplace', 'broken marketplace']];
+const CHANGE_WORDS: [string, string][] = [['install', 'install'], ['update', 'update'], ['replace', 'replacement'], ['reinstall', 'reinstall'], ['activate', 'activation'], ['remove', 'removal'], ['remove-marketplace', 'broken marketplace']];
 /** One or two names as they are; more, the first and how many are left. */
 export const nameList = (names: string[]): string => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(' and '));
 
@@ -88,7 +91,11 @@ export function noteOf(snapshot: Snapshot, plan: Plan | null, doing: { checking:
     case 'changes': {
       const parts = CHANGE_WORDS.filter(([kind]) => h.byKind[kind]).map(([kind, word]) => plural(h.byKind[kind]!, word));
       const bits = [parts.join(', '), h.blockers ? `${plural(h.blockers, 'item')} not ready yet` : '', unreadable, h.errors ? `${plural(h.errors, 'source')} could not be checked` : '', projectBit].filter(Boolean);
-      return note(h.kind, 'info', `${plural(h.operations, 'change')} ready to apply`, `${bits.length ? `${bits.join(' · ')}. ` : ''}Nothing changes until you apply.`);
+      const title = h.byKind.replace === h.operations
+        ? `${plural(h.operations, 'replacement')} to review`
+        : `${plural(h.operations, 'change')} ready to apply`;
+      const action = h.byKind.replace ? 'Review the installed and proposed versions before replacing a copy.' : 'Nothing changes until you apply.';
+      return note(h.kind, 'info', title, `${bits.length ? `${bits.join(' · ')}. ` : ''}${action}`);
     }
     case 'unreadable':
       return note(h.kind, 'warn', unreadable, h.unreadable.some(u => !u.count)

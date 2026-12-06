@@ -142,6 +142,8 @@ Registry writes are revision-checked and atomic; native operations have a journa
 
 **Where projects live.** The registry holds the list (`registry.projects`, `{id, path}` for each). A project opened with **Open project file…** stays where it is, so a project in a folder of yours is yours to move or delete: it is not copied. Muro ships no project and reserves no id (owner decision of 2026-11-25): a new data directory lists none, and a project that an earlier Muro copied into `data/projects/` stays listed and is an ordinary project, removed or deleted like any other. The factory unpacks a file once for each content into `data/project-cache/<digest>/`, and a plugin made from a project installs from that folder. If the file changes after Sync checks it, use **Check for updates** before applying or exporting that version. Installing from Projects also makes all included variants immediately available in Sync. Applying the plan installs the plugin on the selected destinations.
 
+When a project file moves, the old row shows **File missing**. Choose **Locate file…** in that row, or open the `.mp` from its new location. Muro verifies the project identity and updates the saved path, the related Sync sources and their archive paths in one registry write. The plugin entries, harness selections and receipts stay attached. If the archive's bytes changed, the next source check verifies the new build before Sync can apply it.
+
 **The page.** The workspace of an open project is described under [The window](#the-window): it reads the project's inputs,
 decisions, records, runs and graph from `muro project info`, shows the simulator, and changes the project as
 [Changing a project](#changing-a-project) says. **Install via Sync…** carries the project file into the regular Sync workflow, where
@@ -341,12 +343,12 @@ For diagnostics, `Muro.exe --request ACTION '<json>'` runs one request through t
 Claude Code, Codex, OpenCode, Pi, Hermes and Antigravity CLI have separate installation contracts. DeepSeek is discoverable through Mukade but has no Muro plugin adapter. An unavailable command or failed inventory is shown as incomplete, never as an empty installation. Existing host permissions remain authoritative.
 
 On Antigravity CLI the harness's configuration folder is `.gemini\config` of a user folder (Add harness fills it in), and Muro
-runs `agy plugin list`, `install` and `uninstall` with `USERPROFILE` and `HOME` set to that user folder. `agy` replaces a
-plugin of the same name without asking, so a plan never installs over a copy Muro did not put there: it says so. Names
-that differ only in case are the same plugin to `agy` on Windows. To let Muro install there, remove that copy with
-`agy plugin uninstall <name>` and sync again; a Muro project installed from Projects takes the copy over instead. A
-plugin you turned off stays off after an update. (`muro install --harness antigravity --home` takes the user folder
-itself, not the configuration folder.)
+runs `agy plugin list`, `install` and `uninstall` with `USERPROFILE` and `HOME` set to that user folder. When a wanted
+plugin matches one unmanaged installed copy by its native name, Sync offers **Review replacement** with the installed
+and proposed versions. Confirming replaces the copy and assigns the verified installation to the plugin in your list.
+Continuous scan leaves these replacements for review and can apply the other changes. A competing claim or protected copy
+still blocks that plugin. Names that differ only in case are the same plugin to `agy` on Windows. A plugin you turned off
+stays off after an update. Pass the user folder to `muro install --harness antigravity --home`.
 
 AI adaptation currently requires Claude Code for its budgeted execution. Codex does not expose an equivalent dollar-budget flag, so the app does not pretend to enforce one. Claude's budget is checked by the host between turns, not a strict prepaid ceiling. Adaptation jobs have a 30-minute deadline; the AI runs of a project have their own, 120 minutes. On Windows their subprocess trees are attached to a kill-on-close job object. Cancellation leaves the registry unchanged unless validated output has already been recorded. Native install commands can have host-specific effects; inspect the plan and resulting activity.
 

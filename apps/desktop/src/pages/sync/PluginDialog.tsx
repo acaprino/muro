@@ -545,7 +545,10 @@ export function PluginDialog({ pluginId, open, onOpenChange, restoreFocusTo }: P
     );
   } else if (ui.view === 'remove') {
     title = `Remove ${label} from your list?`;
-    description = 'It stays installed where it is. On a harness set to uninstall what is not in your list, the next sync plans its removal and asks you to confirm it.';
+    const automaticRemoval = snapshot?.registry.settings.auto_sync && snapshot.registry.settings.auto_remove_unlisted;
+    description = automaticRemoval
+      ? 'This removes the entry from Sync. The continuous scan applies each harness’s policy for unlisted plugins.'
+      : 'This removes the entry from Sync. On harnesses set to uninstall unlisted plugins, Review shows the removals to confirm.';
     body = <React.Fragment key="remove">{fault ? <RefusalLine>{fault.text}</RefusalLine> : null}</React.Fragment>;
     footer = (
       <React.Fragment key="remove">

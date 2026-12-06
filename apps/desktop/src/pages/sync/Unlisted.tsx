@@ -66,7 +66,7 @@ export function Unlisted() {
   const latest = React.useRef(snapshot);
   latest.current = snapshot;
   const note = React.useId();
-  const items = snapshot ? unlisted(snapshot) : [];
+  const items = snapshot ? unlisted(snapshot, plan) : [];
   if (!snapshot || !items.length) return null;
   const mode = exclusiveMode(snapshot.registry.targets);
   const policy = autoSyncPolicy(snapshot.registry.settings);

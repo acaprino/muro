@@ -318,6 +318,7 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
     if (!fresh) return;
     const [operation] = fresh.operations;
     if (!fresh.blockers.length && fresh.operations.length === 1 && operation?.kind === shown.kind
+      && !operation.replaces_existing
       && (operation.from_version || '') === (shown.from || '') && (operation.to_version || '') === (shown.to || '')
       && (shownBuild === undefined || operation.artifact?.digest === shownBuild)) {
       await applyPlan(fresh, 'confirm', { plugin_id: pluginId, target_id: targetId });

@@ -117,7 +117,7 @@ pub fn request_with_progress(
             snapshot(data_dir, &registry, &receipts, false)
         }
         "save_plugin" | "select_plugin_target" | "remove_plugin" | "save_target" | "remove_target" | "settings" | "set_removal_policy"
-        | "save_projects" | "remove_project" => {
+        | "save_projects" | "relocate_project" | "remove_project" => {
             revision(&registry, &payload)?;
             // The receipt written for an adopted installation, until the registry is saved.
             let mut adopted = None;
@@ -279,6 +279,12 @@ pub fn request_with_progress(
                 }
                 "save_projects" => {
                     registry["projects"] = projects::validate_list(&payload["projects"])?;
+                }
+                "relocate_project" => {
+                    let key = str_field(&payload, "id")?;
+                    let path = str_field(&payload, "path")?;
+                    let digest = str_field(&payload, "digest")?;
+                    projects::relocate(&mut registry, key, path, digest)?;
                 }
                 "remove_project" => {
                     let key = str_field(&payload, "id")?;
@@ -1763,6 +1769,22 @@ fn record_target_overlaps(
     }
 }
 
+/// A single unowned Antigravity copy may be replaced after review. Keep other
+/// owners, protected copies and ambiguous native names out of this path.
+fn antigravity_replacement<'a>(installed: &'a [Value], native_id: &str, key: &str) -> Option<&'a Value> {
+    let mut matching = installed.iter().filter(|entry| {
+        entry["id"].as_str().is_some_and(|id| native::id_key("antigravity", id) == key)
+    });
+    let copy = matching.next()?;
+    (matching.next().is_none()
+        && (cfg!(windows) || copy["id"] == native_id)
+        && copy["registry_id"].is_null()
+        && copy["managed"] != true
+        && copy["removal_protected"] != true
+        && copy["present"] != false)
+        .then_some(copy)
+}
+
 fn plan(
     root: &Path,
     reg: &Value,
@@ -1870,18 +1892,31 @@ fn plan(
                 let native_id = str_field(&artifact, "native_id")?;
                 let key = native::id_key(h, native_id);
                 owners.entry(key.clone()).or_default().insert(pid);
-                if installed.iter().any(|i| {
-                    // agy replaces a plugin of the same name without a word, so every plan protects a copy that is not this plugin's.
+                let owned = installed.iter().find(|i| i["registry_id"] == pid && i["component"] == artifact["component"]);
+                let replacement = if h == "antigravity" && owned.is_none() {
+                    antigravity_replacement(installed, native_id, &key)
+                } else {
+                    None
+                };
+                if replacement.is_none() && installed.iter().any(|i| {
                     (selected_plugin == Some(pid) || h == "antigravity" || (h == "hermes" && (hermes_pair || i["component"] == native::HERMES_MCP))) &&
                     i["id"].as_str().is_some_and(|id| native::id_key(h, id) == key) && (i["registry_id"] != pid || i["component"] != artifact["component"])
                 }) {
                     protected_installs.insert(key);
                 }
-                let previous = installed.iter().find(|i| i["registry_id"] == pid && i["component"] == artifact["component"]);
-                let receipt = receipt_for(receipts, tid, pid, artifact["component"].as_str()).unwrap_or(&Value::Null);
+                let previous = owned.or(replacement);
+                let receipt = if replacement.is_some() {
+                    &Value::Null
+                } else {
+                    receipt_for(receipts, tid, pid, artifact["component"].as_str()).unwrap_or(&Value::Null)
+                };
                 desired_native.push(artifact["native_id"].clone());
                 if let Some(old) = previous { desired_native.push(old["id"].clone()); }
-                if let Some(op) = install_operation(target, plugin, inv, &artifact, previous, receipt, repairing) {
+                if let Some(mut op) = install_operation(target, plugin, inv, &artifact, previous, receipt, repairing) {
+                    if replacement.is_some() {
+                        op["replaces_existing"] = json!(true);
+                        op["reason"] = json!("An installed copy already uses this name on Antigravity CLI");
+                    }
                     ops.push(op);
                 }
             }
@@ -2091,6 +2126,7 @@ fn applied_snapshot(
     receipts: &Value,
     left_out: Option<&[Value]>,
     skipped_removals: usize,
+    skipped_replacements: usize,
     applied: usize,
 ) -> Result<Value> {
     let mut result = snapshot(root, reg, receipts, false)?;
@@ -2098,10 +2134,11 @@ fn applied_snapshot(
         result["left_out"] = json!(left_out);
     }
     result["skipped_removals"] = json!(skipped_removals);
+    result["skipped_replacements"] = json!(skipped_replacements);
     result["applied"] = json!(applied);
     Ok(result)
 }
-/// Which automatic-sync toggle governs a planned operation.
+/// Which automatic-sync toggle governs a planned operation, or whether it needs review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoCategory {
     /// Installing a newly selected plugin, updating to a newer version/build, or reinstalling.
@@ -2110,11 +2147,15 @@ pub enum AutoCategory {
     Restore,
     /// Removing an unlisted plugin or a broken marketplace that uninstalls plugins.
     Remove,
+    /// Replacing an unowned copy requires explicit confirmation.
+    Replacement,
 }
 
 /// Classifies a planned operation for granular automatic-sync filtering.
 pub fn auto_category(op: &Value) -> AutoCategory {
-    if uninstalls(op) {
+    if op["replaces_existing"] == true {
+        AutoCategory::Replacement
+    } else if uninstalls(op) {
         AutoCategory::Remove
     } else if op["kind"] == "activate"
         || op["kind"] == "remove-marketplace"
@@ -2440,6 +2481,10 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         Value::Null => false,
         v => v.as_bool().context("skip_removals must be a boolean")?,
     };
+    let skip_replacements = match &payload["skip_replacements"] {
+        Value::Null => false,
+        v => v.as_bool().context("skip_replacements must be a boolean")?,
+    };
     let skip_install_update = match &payload["skip_install_update"] {
         Value::Null => false,
         v => v.as_bool().context("skip_install_update must be a boolean")?,
@@ -2460,6 +2505,12 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         "Plan has blockers; resolve them before applying"
     );
     let ops = plan["operations"].as_array().context("operations")?;
+    let replacements = ops.iter().filter(|op| auto_category(op) == AutoCategory::Replacement).count();
+    ensure!(
+        skip_replacements || replacements == 0
+            || payload["confirm_replacements"].as_u64() == Some(replacements as u64),
+        "Review and confirm the replacement of {replacements} existing Antigravity installations"
+    );
     // A plan that uninstalls runs only when the request names how many plugins it uninstalls:
     // a caller that has not read the plan, or does not know the field, removes nothing.
     // `confirm_removals` counts the operations; the refusal says how many plugins they take away.
@@ -2477,12 +2528,14 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         "This plan uninstalls {plugins} {noun}; review it and confirm the removals"
     );
     let skipped = if skip_removals { removals } else { 0 };
+    let skipped_replacements = if skip_replacements { replacements } else { 0 };
     let executed: Vec<&Value> = ops
         .iter()
         .filter(|o| match auto_category(o) {
             AutoCategory::InstallUpdate => !skip_install_update,
             AutoCategory::Restore => !skip_restore,
             AutoCategory::Remove => !skip_removals,
+            AutoCategory::Replacement => !skip_replacements,
         })
         .collect();
     if executed.is_empty() {
@@ -2492,6 +2545,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             receipts,
             allow_blocked.then_some(left_out.as_slice()),
             skipped,
+            skipped_replacements,
             0,
         );
     }
@@ -2672,7 +2726,8 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         bail!("{message}");
     }
     let mut result = applied_snapshot(root, reg, receipts,
-        (allow_blocked || !all_left_out.is_empty()).then_some(all_left_out.as_slice()), skipped, done.len())?;
+        (allow_blocked || !all_left_out.is_empty()).then_some(all_left_out.as_slice()),
+        skipped, skipped_replacements, done.len())?;
     result["status"] = json!(status);
     result["failures"] = json!(deferred);
     Ok(result)
@@ -3044,7 +3099,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_category_maps_install_restore_and_removal_operations() {
+    fn auto_category_maps_install_restore_removal_and_reviewed_replacement_operations() {
         assert_eq!(
             auto_category(&json!({"kind":"install","reason":"Missing desired distribution"})),
             AutoCategory::InstallUpdate
@@ -3052,6 +3107,10 @@ mod tests {
         assert_eq!(
             auto_category(&json!({"kind":"update","reason":"Reconcile desired artifact"})),
             AutoCategory::InstallUpdate
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"update","replaces_existing":true})),
+            AutoCategory::Replacement
         );
         assert_eq!(
             auto_category(&json!({"kind":"activate","reason":"Reconcile desired artifact"})),

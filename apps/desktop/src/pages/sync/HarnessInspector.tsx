@@ -3,7 +3,7 @@ import { Button, Cell, Checkbox, Cluster, Column, Heading, Icon, Input, Select, 
 import { Dialog, FormField, Note, SettingRow } from '@acaprino/sigrid/components';
 import { OverlayInspector } from '../../OverlayInspector.tsx';
 import type { InstalledPlugin, Snapshot, Target } from '../../types.ts';
-import { filesMissing, harnessNames, harnessState, inList, stamp } from '../../model.ts';
+import { currentPlan, filesMissing, harnessNames, harnessState, inList, replacementFor, stamp } from '../../model.ts';
 import { useNotify } from '@acaprino/imago';
 import { useRegistry } from '../../state/registry.tsx';
 import { message, plural } from '../../words.ts';
@@ -124,6 +124,8 @@ function CheckRow({ id, label, help, checked, onChange }: { id: string; label: s
 
 /** What a harness holds, as the snapshot's inventory says it: in the list or not, and a way to add what is not. */
 function InstalledHere({ snapshot, target, adding, error, note, noteRef, onAdd }: { snapshot: Snapshot; target: Target; adding: string | null; error: string | null; note: string | null; noteRef: React.RefObject<HTMLParagraphElement | null>; onAdd(installed: InstalledPlugin): void }) {
+  const { plan } = useSync();
+  const checked = currentPlan(snapshot, plan);
   const inventory = snapshot.inventory.find(i => i.target_id === target.id);
   const plugins = inventory?.plugins ?? [];
   return (
@@ -134,12 +136,14 @@ function InstalledHere({ snapshot, target, adding, error, note, noteRef, onAdd }
       {plugins.length ? (
         <Column as="ul" gap="xs">
           {plugins.map(p => {
-            const listed = inList(snapshot, target, p), addable = !listed && listable(p), key = `${target.id}:${p.id}`;
+            const replacing = !!replacementFor(checked, target.id, p.id);
+            const listed = inList(snapshot, target, p), addable = !replacing && !listed && listable(p), key = `${target.id}:${p.id}`;
+            const state = replacing ? 'Review replacement in Sync' : listed ? 'in your list' : 'not in your list';
             return (
               <li key={p.id}>
                 <SettingRow
                   label={<Text variant="strong" truncate>{p.name}</Text>}
-                  description={<Text pre>{`${p.version} · ${listed ? 'in your list' : 'not in your list'}${filesMissing(p)}${listed || addable ? '' : `. ${NO_FOLDER}`}`}</Text>}
+                  description={<Text pre>{`${p.version} · ${state}${filesMissing(p)}${replacing || listed || addable ? '' : `. ${NO_FOLDER}`}`}</Text>}
                   control={addable ? <Button variant="outline" size="sm" aria-label={`Add to my list: ${p.name}`} loading={adding === key} loadingText="Adding…" disabled={adding !== null && adding !== key} onClick={() => onAdd(p)}><Icon name="plus" />Add to my list</Button> : undefined}
                 />
               </li>

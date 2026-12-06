@@ -243,6 +243,7 @@ fn check_and_apply(data: &Path, apply: bool, automatic: bool, check: Value) -> R
             AutoCategory::InstallUpdate => auto_install_update,
             AutoCategory::Restore => auto_restore,
             AutoCategory::Remove => auto_remove_unlisted,
+            AutoCategory::Replacement => false,
         })
         .count();
     let (applied, pending, blockers, remaining_removals) = if apply && eligible > 0 {
@@ -252,6 +253,7 @@ fn check_and_apply(data: &Path, apply: bool, automatic: bool, check: Value) -> R
             "skip_install_update": !auto_install_update,
             "skip_restore": !auto_restore,
             "skip_removals": !auto_remove_unlisted,
+            "skip_replacements": true,
         });
         if auto_remove_unlisted && removals > 0 {
             payload["confirm_removals"] = json!(removals);

@@ -36,7 +36,7 @@ export interface SurfaceWarning { target_id:string; installed_skills?:number; ex
 /** `installed_since`: the counts were dropped because a plugin was installed on its own since the last full check (the list did not change). */
 export interface SyncStatus { last_check:string|null; last_sync:string|null; revision:number|null; pending:number|null; blockers:number|null; errors:number|null; plan?:Plan|null; observation?:string; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[]; installed_since?:boolean; targets:Record<string,SyncTimes> }
 /** Apply adds a verified count, its outcome, deferred changes and blockers, and the number of removals skipped by request. */
-export interface Snapshot { registry:Registry; inventory:Inventory[]; activity:Activity[]; sync:SyncStatus; jobs?:Job[]; data_dir?:string; custom_instructions?:InstructionState[]; applied?:number; status?:'complete'|'partial'|'failed'; failures?:string[]; left_out?:string[]; skipped_removals?:number }
+export interface Snapshot { registry:Registry; inventory:Inventory[]; activity:Activity[]; sync:SyncStatus; jobs?:Job[]; data_dir?:string; custom_instructions?:InstructionState[]; applied?:number; status?:'complete'|'partial'|'failed'; failures?:string[]; left_out?:string[]; skipped_removals?:number; skipped_replacements?:number }
 /** What `mcp_status`, `install_mcp` and `remove_mcp` answer for a harness: whether the runtime registers Muro's MCP server there (`supported`: Claude Code and Codex), whether the harness has an
  * entry by Muro's name (`registered`), and whether that entry starts this Muro (`current`; false for one that starts another copy, moved or updated elsewhere). */
 export interface McpStatus { target_id:string; supported:boolean; registered:boolean; current:boolean }
@@ -44,7 +44,7 @@ export interface Discovered { harness:string; name:string; executable:string; ve
 /** `present` is on a removal, and only when the entry it removes has no files (false); a removal without it uninstalls a real copy. */
 /** `kind` "remove-marketplace" takes a marketplace the harness cannot load out of the harness: `name` is the marketplace, `reason` what is wrong with it, `plugins` the ids of the plugins configured from it, which go with it; it has no plugin of the list (`plugin_id` is empty). */
 /** `native_id` is on a removal: the harness's own id of what it uninstalls. */
-export interface Operation { target_id:string; plugin_id:string; name:string; kind:string; from_version:string; to_version:string; reason:string; present?:boolean; plugins?:string[]; native_id?:string; artifact?:{digest:string} }
+export interface Operation { target_id:string; plugin_id:string; name:string; kind:string; from_version:string; to_version:string; reason:string; present?:boolean; plugins?:string[]; native_id?:string; previous_id?:string|null; replaces_existing?:boolean; artifact?:{digest:string} }
 /** `blocked` holds the same blockers by the pair they hold back (harness and plugin, with the service's reason); absent in a plan stored before the field existed. A blocker of a whole harness (one that cannot be read) is not in it. */
 export interface Blocked { target_id:string; plugin_id:string; reason:string }
 export interface Plan { id:string; revision:number; operations:Operation[]; blockers:string[]; blocked?:Blocked[]; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[] }
@@ -65,7 +65,7 @@ export type ActivityFilter = 'all'|'sync'|'ai'|'problems';
 /** `project.json` of a project file. */
 export interface ProjectMeta { schema:number; name:string; slug:string; version:string; author:string; created:string; changed:string; repository:{url:string;branch:string;tag_prefix:string}|null; builtin:boolean }
 /** What the action `projects` returns for each listed project: its id and file, then what `muro project info` knows in short (a count the runtime does not send is absent), or `error` when the file is missing or invalid. */
-export interface ProjectSummary extends ProjectFile { project?:ProjectMeta; plugin?:{name:string;slug:string;version:string}; inputs?:number; capabilities?:number; entries?:number; examples?:number; records?:number; runs?:number; digest?:string; built_with_muro?:string|null; muro_version?:string|null; export_harnesses?:string[]; error?:string }
+export interface ProjectSummary extends ProjectFile { project?:ProjectMeta; plugin?:{name:string;slug:string;version:string}; inputs?:number; capabilities?:number; entries?:number; examples?:number; records?:number; runs?:number; digest?:string; built_with_muro?:string|null; muro_version?:string|null; export_harnesses?:string[]; error?:string; missing?:boolean; relocated?:boolean }
 export type DecisionForm = 'capability'|'always-on'|'hook'|'mcp-server'|'package-tool'|'command'|'dropped';
 export interface ProjectInput { id:string; url:string|null; pin:string; release:string|null; commit:string|null; license:string|null; paths:string[]; became:Record<DecisionForm,number> }
 export interface ProjectDecision { source:string; content:string; form:DecisionForm; targets:string[]; reason:string }

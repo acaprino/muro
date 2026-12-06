@@ -964,8 +964,7 @@ pub fn install(
             None,
         )?;
     } else if h == "antigravity" {
-        // agy copies the folder itself and replaces a plugin of the same name without a word (agy 1.5.19): the
-        // plan never asks it to over a copy that is not Muro's.
+        // agy replaces a same-name copy directly. The plan requires review for an unowned copy.
         let installed = run(target, &["plugin".into(), "install".into(), artifact.to_string_lossy().into_owned()]);
         if let Err(error) = installed {
             if !moved_aside_refused(&error) {
