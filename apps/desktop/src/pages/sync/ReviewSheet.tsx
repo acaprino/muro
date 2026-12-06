@@ -15,6 +15,7 @@ import type { Operation, Review } from '../../types.ts';
 import { removalLabel, removals } from '../../model.ts';
 import { plural } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
+import { RefusalLine } from '../project/write/HarmonizeDialog.tsx';
 import { useSync } from './useSync.tsx';
 import { reasonOf, WARNINGS_TITLE, type Choice } from './words.ts';
 
@@ -103,6 +104,7 @@ export function ReviewSheet() {
       footer={footer}
     >
       <Column gap="lg" data-review-sheet="">
+        {review.refusal ? <RefusalLine>{review.refusal}</RefusalLine> : null}
         {groups.map((g, i) => (
           <Column key={g.id} as="section" aria-labelledby={`${uid}-group-${i}`}>
             <Heading size="small" id={`${uid}-group-${i}`}>{g.name}</Heading>
