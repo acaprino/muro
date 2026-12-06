@@ -473,7 +473,7 @@ try {
     .filter(event => event.action === 'sync' && event.status === 'complete').length;
   const completedBeforeReinstall = await completedSyncs();
   await confirmReinstall.click();
-  await slow.page.getByText('That did not complete: Registry revision changed; calculate a new plan', { exact: true }).waitFor();
+  await reinstall.getByText('Registry revision changed; calculate a new plan', { exact: true }).waitFor();
   await confirmReinstall.waitFor();
   assert.equal(await completedSyncs(), completedBeforeReinstall, 'the refused reinstall ran without fresh confirmation');
   await confirmReinstall.click();

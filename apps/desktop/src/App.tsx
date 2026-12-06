@@ -44,6 +44,7 @@ function StatusLine({ snapshot, onSync }: { snapshot: Snapshot | null; onSync: b
     : !onSync && sync.checking ? 'Checking…'
     : !onSync && sync.resolvingSources.length ? `Checking ${plural(sync.resolvingSources.length, 'plugin source')}…`
     : !onSync && sync.busy ? 'Preparing sync…'
+    : !onSync && sync.review?.refusal ? 'Sync needs another review'
     : !onSync && sync.review ? 'Review ready in Sync'
     : backgroundSync === 'syncing' ? 'Background sync…' : backgroundSync === 'checking' ? 'Background check…' : null;
   const said = snapshot && onSync && noteShown(noteOf(snapshot, sync.plan, { checking: sync.checking, progress: sync.progress }));

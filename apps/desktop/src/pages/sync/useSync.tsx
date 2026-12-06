@@ -21,7 +21,7 @@ export interface ReviewOptions {
   /** The plugin that plan is for alone (a reinstall of one plugin): the sheet names it. */
   pluginId?: string;
 }
-type ApplyScope = Omit<Review, 'plan'>;
+type ApplyScope = Pick<Review, 'target_id' | 'plugin_id' | 'reinstall'>;
 
 export interface SyncApi {
   /** The latest whole plan for the current snapshot, including background observations. */
@@ -52,7 +52,7 @@ export interface SyncApi {
   resolveOne(pluginId: string): Promise<void>;
   /** Dismisses the review before an apply starts. */
   closeReview(): void;
-  /** Closes the review and applies its plan in the background. A notice reports the result. Never rejects. */
+  /** Closes the review and applies its plan in the background. A fresh scoped review reports a refusal in place. Never rejects. */
   apply(options?: ApplyOptions): Promise<void>;
   /** Apply all: a fresh plan, applied at once only when it is the plan the note showed and holds no blocker and no removal; otherwise the sheet opens, so nothing the person has not seen is applied. */
   applyAll(): Promise<void>;
@@ -257,20 +257,21 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
     show(null);
   }, [show]);
 
-  const refreshAfterRefusal = React.useCallback(async (scope?: ApplyScope): Promise<void> => {
+  const refreshAfterRefusal = React.useCallback(async (refusal: string, scope?: ApplyScope): Promise<boolean> => {
     hold(null);
     try { adopt(await send.current<Snapshot>('snapshot'), { replan: false }); }
     catch { /* the next focus or tick of the window reads it again */ }
     if (!scope || (!scope.target_id && !scope.reinstall)) {
       void make(true);
-      return;
+      return false;
     }
     const plan = scope.target_id && scope.plugin_id
       ? await pluginPlan(scope.plugin_id, scope.target_id)
       : await send.current<Plan>('plan', scope.reinstall
         ? { reinstall: scope.reinstall, plugin_id: scope.reinstall }
         : { target_id: scope.target_id });
-    show({ ...scope, plan });
+    show({ ...scope, plan, refusal });
+    return true;
   }, [adopt, hold, make, pluginPlan, show]);
 
   const applyPlan = React.useCallback(async (planned: Plan, choice: Choice, scope?: ApplyScope): Promise<void> => {
@@ -284,8 +285,9 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
         try { answer = await send.current<Snapshot>('apply', sent.payload); }
         catch (e) {
           setProgress(null);
-          try { await refreshAfterRefusal(scope); }
-          catch (refreshError) {
+          try {
+            if (await refreshAfterRefusal(message(e), scope)) return;
+          } catch (refreshError) {
             throw new Error(`${message(e)}. Could not refresh the review: ${message(refreshError)}`);
           }
           throw e;
