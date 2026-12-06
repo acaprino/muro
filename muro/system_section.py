@@ -25,8 +25,10 @@ _REMINDER_SHOWN = 6
 WORKING_DIRECTORY = (
     "Work in the current checkout. Reuse its dependencies and valid build outputs, and run checks scoped to the task. "
     "If the user explicitly requests an isolated checkout, use a Git worktree. "
-    "Use one directory in system temp only when a tool needs scratch files. Remove the files you created when the "
-    "task ends or fails. The coordinator's state directory is reserved for its own metadata."
+    "For that request, reuse the worktree already assigned to this task. If a new worktree is needed, use the host's native "
+    "Git worktree tool when available, or run `git worktree add` if the host has no such tool. "
+    "Use one directory in system temp only when a tool needs scratch files. When the task ends or fails, remove only "
+    "the scratch files you created in that directory. The coordinator's state directory is reserved for its own metadata."
 )
 
 

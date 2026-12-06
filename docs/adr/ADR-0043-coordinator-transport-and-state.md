@@ -82,7 +82,10 @@ nothing was removed or renamed.
 
 The host works in the current checkout and reuses its installed dependencies and valid build outputs. When the user
 explicitly requests an isolated checkout, the host uses a Git worktree. A task creates one directory in system temp only
-if a tool needs scratch files and removes the files it created when the task ends.
+if a tool needs scratch files. When the task ends or fails, the host removes only the scratch files it created in that directory.
+
+For an isolation request, the host reuses the Git worktree already assigned to the task. If it needs a new worktree, it
+creates one with its native Git worktree tool when available, falling back to `git worktree add` when it lacks that tool.
 
 By default, the coordinator stores its metadata under `workflow-state/` in the current worktree's Git metadata directory.
 For a directory without Git, it uses a per-user workflow state directory under system temp. The project identity, plugin slug and existing

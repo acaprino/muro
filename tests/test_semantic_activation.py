@@ -106,7 +106,13 @@ def test_prepare_trigger_eval_exposes_only_outer_surface_and_hides_expectations(
     assert len(ctx_doc["cases"]) == 5
     assert "# Muro system: Pressroom" in prompt
     assert "Work in the current checkout." in prompt
-    assert "If the user explicitly requests an isolated checkout, use a Git worktree." in prompt
+    assert (
+        "If the user explicitly requests an isolated checkout, use a Git worktree. "
+        "For that request, reuse the worktree already assigned to this task. "
+        "If a new worktree is needed, use the host's native Git worktree tool when available, "
+        "or run `git worktree add` if the host has no such tool."
+    ) in prompt
+    assert "remove only the scratch files you created in that directory" in prompt
     assert "pressroom-stories" in prompt and "pressroom-scroll" in prompt and "pressroom-desk" in prompt
     # Never leaks internal capability bodies, router table, private rationale, or expected answers.
     assert "## Output handoff" not in prompt
