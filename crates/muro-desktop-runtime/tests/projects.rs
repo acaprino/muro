@@ -204,6 +204,59 @@ fn another_file_with_the_same_slug_is_refused_and_so_is_anything_that_is_not_a_p
     assert_eq!(home.registry()["projects"].as_array().unwrap().len(), 1, "nothing refused was listed");
 }
 
+#[test]
+fn reopening_a_moved_project_keeps_its_sync_plugin_and_install_receipt() {
+    let home = Home::new();
+    home.target("oc", "opencode", true);
+    home.target("pi-main", "pi", true);
+    let (file, digest) = built(&home, "demo", &["opencode", "pi"]);
+    home.call("install_project", json!({"id":"demo","targets":["oc","pi-main"]})).unwrap();
+    let plan = home.call("plan", json!({"target_id":"oc"})).unwrap();
+    let applied = home.call("apply", json!({"plan_id":plan["id"]})).unwrap();
+    assert_eq!(applied["applied"], 1, "{applied}");
+    home.call("save_plugin", json!({"revision":home.registry()["revision"],"plugin":{
+        "id":"local-source","name":"Local source","source":file,"policy":"head",
+        "pinned_version":"","targets":[],"distributions":[]
+    }})).unwrap();
+    home.call("resolve", json!({"id":"local-source"})).unwrap();
+    let receipts = home.data.join("receipts.json");
+    let before = fs::read(&receipts).unwrap();
+
+    let moved = home.files.join("moved").join("demo.mp");
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    fs::rename(&file, &moved).unwrap();
+    let listed = home.call("projects", json!({})).unwrap();
+    assert_eq!(listed[0]["missing"], true, "{listed}");
+    home.call("check", json!({})).unwrap();
+    let error = home.plugin("demo")["project_source_error"].clone();
+    assert!(error.as_str().unwrap().contains("The project file is missing"), "{error}");
+
+    let wrong = error_of(home.call("open_project", json!({"path":moved,"expected_id":"another"})));
+    assert!(wrong.contains("Choose the project file for another"), "{wrong}");
+    let opened = home.call("open_project", json!({"path":moved,"expected_id":"demo"})).unwrap();
+    assert_eq!(opened["id"], "demo");
+    assert_eq!(opened["path"], json!(moved));
+    assert_eq!(opened["digest"], json!(digest));
+    let current = home.registry();
+    assert_eq!(current["projects"], json!([{"id":"demo","path":moved}]));
+    assert_eq!(current["plugins"].as_array().unwrap().len(), 2);
+    let attached = &current["plugins"][0];
+    assert_eq!(attached["id"], "demo");
+    assert_eq!(attached["project"], "demo");
+    assert_eq!(attached["targets"], json!(["oc", "pi-main"]));
+    assert_eq!(attached["source"], json!(moved));
+    assert_eq!(attached["resolved_project"]["path"], json!(moved.canonicalize().unwrap()));
+    let direct = home.plugin("local-source");
+    assert_eq!(direct["source"], json!(moved));
+    assert_eq!(direct["resolved_project"]["path"], attached["resolved_project"]["path"]);
+    assert_eq!(direct["targets"], json!([]));
+    assert_eq!(fs::read(&receipts).unwrap(), before);
+
+    let next = home.call("plan", json!({"target_id":"oc"})).unwrap();
+    assert_eq!(next["blockers"], json!([]), "{next}");
+    assert_eq!(next["operations"], json!([]), "{next}");
+}
+
 // --- installing ---------------------------------------------------------------------------------
 
 fn built(home: &Home, name: &str, kinds: &[&str]) -> (PathBuf, String) {

@@ -100,9 +100,14 @@ fn request_with_progress(
             }
             Ok(snapshot)
         }
-        _ => muro_registry::service::request_with_progress(data, action, payload, Some(&|settings, file| {
-            factory::Factory::from_settings(settings)?.verified_build(file, &projects::cache_dir(data))
-        }), progress),
+        _ => muro_registry::service::request_with_project_versions(
+            data, action, payload,
+            Some(&|settings, file| {
+                factory::Factory::from_settings(settings)?.verified_build(file, &projects::cache_dir(data))
+            }),
+            Some(&|settings, file| factory::Factory::from_settings(settings)?.project_version(file)),
+            progress,
+        ),
     }
 }
 
@@ -243,6 +248,7 @@ fn check_and_apply(data: &Path, apply: bool, automatic: bool, check: Value) -> R
             AutoCategory::InstallUpdate => auto_install_update,
             AutoCategory::Restore => auto_restore,
             AutoCategory::Remove => auto_remove_unlisted,
+            AutoCategory::Replacement => false,
         })
         .count();
     let (applied, pending, blockers, remaining_removals) = if apply && eligible > 0 {
@@ -252,11 +258,12 @@ fn check_and_apply(data: &Path, apply: bool, automatic: bool, check: Value) -> R
             "skip_install_update": !auto_install_update,
             "skip_restore": !auto_restore,
             "skip_removals": !auto_remove_unlisted,
+            "skip_replacements": true,
         });
         if auto_remove_unlisted && removals > 0 {
             payload["confirm_removals"] = json!(removals);
         }
-        let result = muro_registry::service::request(data, "apply", payload)?;
+        let result = request(data, "apply", payload)?;
         let applied = result["applied"].as_u64().context("Applied operation count missing")? as usize;
         let pending = result["sync"]["pending"].as_u64().map_or(operations.saturating_sub(applied), |n| n as usize);
         let remaining_removals = result["sync"]["plan"]["operations"].as_array()

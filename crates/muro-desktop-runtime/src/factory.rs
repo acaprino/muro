@@ -76,6 +76,13 @@ impl Factory {
         serde_json::from_str(done.stdout.trim()).with_context(|| format!("{what} did not print JSON"))
     }
 
+    /// Read the declared archive version without opening the build.
+    pub fn project_version(&self, file: &Path) -> Result<muro_registry::projects::ProjectVersion> {
+        let args = ["project".into(), "version".into(), file.to_string_lossy().into_owned()];
+        let info = self.json(&args, "Reading the project's version", &|| false, READ_LIMIT)?;
+        serde_json::from_value(info).context("The factory gave no project version")
+    }
+
     /// The pinned release in the cache and its version come from the very snapshot the factory checked.
     pub fn verified_build(&self, file: &Path, cache: &Path) -> Result<VerifiedBuild> {
         let args = vec!["project".to_owned(), "verify".into(), file.to_string_lossy().into_owned(),

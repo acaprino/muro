@@ -1,5 +1,6 @@
 """`muro project extract`: the built plugin of one harness, from a project file into a folder (ADR-0035)."""
 import json
+import zipfile
 
 import pytest
 
@@ -26,6 +27,22 @@ def mp(tmp_path_factory, upstream, cache):
 
 def files(folder):
     return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file())
+
+
+def test_project_version_reads_only_manifest_members(mp, capsys, monkeypatch):
+    opened = []
+    original = zipfile.ZipFile.open
+
+    def open_manifest(archive, member, *args, **kwargs):
+        name = member.filename if isinstance(member, zipfile.ZipInfo) else member
+        assert name in {"mimetype", "sources.json", f"release/{SLUG}/sources.json"}
+        opened.append(name)
+        return original(archive, member, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", open_manifest)
+    assert main(["project", "version", str(mp)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"slug": SLUG, "version": "0.1.0"}
+    assert opened == ["mimetype", "sources.json", f"release/{SLUG}/sources.json"]
 
 
 def test_export_uses_the_archive_version_sync_checked(tmp_path, mp, capsys):

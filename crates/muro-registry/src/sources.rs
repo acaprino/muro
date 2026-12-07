@@ -2,6 +2,7 @@ use crate::{native, projects, storage::*};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -303,16 +304,19 @@ enum Found {
 }
 /// The plugin of harness `h` in `source`, looked for as Muro and the harness look for it: the
 /// layout of a Muro build (`adapters/<harness>`), else the harness's manifest at the root, else the
-/// one folder the harness's marketplace at the root lists. The structures of different harnesses
-/// live side by side in one source. A marketplace that lists more than one plugin is not chosen
-/// from: the person points the source at one (`missing` says how), unless plugins share a folder,
-/// which no source can point at. A source with none of them is looked at one folder down for a Muro
-/// build (`in_a_folder`).
+/// one folder the harness's marketplace at the root lists. A source with none of those is looked
+/// at one folder down for a Muro build, then in local marketplace folders for OpenCode and
+/// Antigravity. Several matching folders require an explicit choice.
 fn find(h: &str, source: &Path) -> Result<Found> {
-    match at_the_root(h, source)? {
-        Found::None => in_a_folder(h, source),
-        found => Ok(found),
+    let root = at_the_root(h, source)?;
+    if !matches!(root, Found::None) {
+        return Ok(root);
     }
+    let nested = in_a_folder(h, source)?;
+    if matches!(nested, Found::None) && matches!(h, "opencode" | "antigravity") {
+        return in_listed_plugin_folders(h, source);
+    }
+    Ok(nested)
 }
 /// A Muro build published in a folder of its repository (`<folder>/adapters/<harness>`, as
 /// a package's own repository holds it in a folder of its name): the address of the repository is then enough, for
@@ -348,47 +352,21 @@ fn at_the_root(h: &str, source: &Path) -> Result<Found> {
             Err(_) => Found::None,
         });
     }
-    if let Ok((_, version)) = native::identity(h, source) {
-        let declared = match h {
-            "opencode" | "pi" => read(&source.join("package.json"))?.get(h).is_some(),
-            // `plugin.json` is a name many tools use: it is agy's only with a version and something agy loads beside it.
-            "antigravity" => {
-                !version.is_empty()
-                    && ["skills", "rules", "hooks.json", "mcp_config.json"].iter().any(|part| source.join(part).exists())
-            }
-            _ => true,
-        };
-        if declared {
-            return Ok(Found::One(source.to_path_buf(), None));
-        }
+    if is_native_root(h, source)? {
+        return Ok(Found::One(source.to_path_buf(), None));
     }
-    let Some(file) = native::marketplace(h).map(|m| source.join(m)) else {
-        return Ok(Found::None);
-    };
-    if !file.is_file() {
-        return Ok(Found::None);
-    }
-    let document =
-        read(&file).with_context(|| format!("Invalid marketplace {}", file.display()))?;
     let base = source.canonicalize()?;
-    let plugin_root = document["metadata"]["pluginRoot"].as_str();
-    let mut listed: Vec<(PathBuf, Value)> = vec![];
-    for entry in document["plugins"].as_array().into_iter().flatten() {
-        let Some(dir) =
-            local_source(h, &entry["source"], plugin_root).and_then(|r| inside(&base, &r))
-        else {
-            continue;
-        };
+    let manifest = native::manifest(h)?;
+    let mut listed = marketplace_entries(h, &base)?;
+    listed.retain(|(dir, entry)| {
         // Claude Code installs a folder without a manifest: the entry is then its manifest.
         let bare = h == "claude-code"
-            && !dir.join(native::manifest(h)?).exists()
+            && !dir.join(manifest).exists()
             && entry["name"]
                 .as_str()
                 .is_some_and(|n| native::valid_name(h, n));
-        if bare || native::identity(h, &dir).is_ok() {
-            listed.push((dir, entry.clone()));
-        }
-    }
+        bare || native::identity(h, dir).is_ok()
+    });
     // Plugins that name one folder cannot be told apart by pointing the source at it.
     let shared: Vec<String> = listed
         .iter()
@@ -409,6 +387,91 @@ fn at_the_root(h: &str, source: &Path) -> Result<Found> {
             Found::One(dir, Some(entry))
         }
         _ => Found::Many(listed.iter().map(|(f, _)| relative(&base, f)).collect()),
+    })
+}
+
+fn is_native_root(h: &str, source: &Path) -> Result<bool> {
+    let Ok((_, version)) = native::identity(h, source) else {
+        return Ok(false);
+    };
+    Ok(match h {
+        "pi" => read(&source.join("package.json"))?.get(h).is_some(),
+        "opencode" => declares_opencode(source, &read(&source.join("package.json"))?),
+        // `plugin.json` is shared with other hosts. Check for something agy loads as well.
+        "antigravity" => {
+            !version.is_empty()
+                && ["skills", "rules", "hooks.json", "mcp_config.json"]
+                    .iter()
+                    .any(|part| source.join(part).exists())
+        }
+        _ => true,
+    })
+}
+
+fn declares_opencode(source: &Path, package: &Value) -> bool {
+    if package.get("opencode").is_some() {
+        return true;
+    }
+    let exports = &package["exports"];
+    let Some(entry) = exports["./server"]
+        .as_str()
+        .or_else(|| exports["."].as_str())
+        .filter(|entry| entry.starts_with("./"))
+    else {
+        return false;
+    };
+    // Other packages also export servers. An OpenCode entry point or SDK identifies this host.
+    let names_opencode = Path::new(entry).file_stem().and_then(|s| s.to_str()) == Some("opencode");
+    let uses_sdk = ["dependencies", "peerDependencies", "devDependencies"]
+        .iter()
+        .any(|key| package[*key]["@opencode/plugin"].is_string());
+    (names_opencode || uses_sdk)
+        && source
+            .canonicalize()
+            .ok()
+            .and_then(|base| inside(&base, entry))
+            .is_some_and(|path| path.is_file())
+}
+
+fn marketplace_entries(h: &str, base: &Path) -> Result<Vec<(PathBuf, Value)>> {
+    let Some(file) = native::marketplace(h)
+        .map(|m| base.join(m))
+        .filter(|file| file.is_file())
+    else {
+        return Ok(vec![]);
+    };
+    let document = read(&file).with_context(|| format!("Invalid marketplace {}", file.display()))?;
+    let plugin_root = document["metadata"]["pluginRoot"].as_str();
+    Ok(document["plugins"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let relative = local_source(h, &entry["source"], plugin_root)?;
+            let folder = inside(base, &relative).filter(|path| path.is_dir())?;
+            Some((folder, entry.clone()))
+        })
+        .collect())
+}
+
+fn in_listed_plugin_folders(h: &str, source: &Path) -> Result<Found> {
+    let base = source.canonicalize()?;
+    let folders: BTreeSet<_> = ["claude-code", "codex"]
+        .into_iter()
+        .filter_map(|market| marketplace_entries(market, &base).ok())
+        .flatten()
+        .map(|(folder, _)| folder)
+        .collect();
+    let mut matches = vec![];
+    for folder in folders {
+        if is_native_root(h, &folder)? {
+            matches.push(folder);
+        }
+    }
+    Ok(match matches.len() {
+        0 => Found::None,
+        1 => Found::One(matches.remove(0), None),
+        _ => Found::Many(matches.iter().map(|dir| relative(&base, dir)).collect()),
     })
 }
 /// `folder`, a folder of `base`, written relative to it with `/` separators.
@@ -462,8 +525,7 @@ fn local_source(h: &str, source: &Value, plugin_root: Option<&str>) -> Option<St
         _ => None,
     }
 }
-/// The folder `relative` names inside `base` (canonical), or nothing when it leaves it, is not
-/// there or is not a folder.
+/// The existing path `relative` names inside `base` (canonical).
 fn inside(base: &Path, relative: &str) -> Option<PathBuf> {
     let path = Path::new(relative);
     if !path
@@ -472,8 +534,8 @@ fn inside(base: &Path, relative: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let dir = base.join(path).canonicalize().ok()?;
-    (dir.starts_with(base) && dir.is_dir()).then_some(dir)
+    let resolved = base.join(path).canonicalize().ok()?;
+    resolved.starts_with(base).then_some(resolved)
 }
 /// `source` narrowed to `folder`, a folder of what it resolves to.
 fn narrowed(source: &str, folder: &str) -> String {
@@ -527,6 +589,7 @@ pub fn missing(plugin: &Value, h: &str) -> String {
     let folder = format!("<folder>/adapters/{h}");
     let looked: Vec<&str> = [
         native::manifest(h).ok(),
+        (h == "codex").then_some("plugin.json"),
         native::marketplace(h),
         Some(adapters.as_str()),
         Some(folder.as_str()),
@@ -582,7 +645,37 @@ pub fn resolve_with_projects(
     settings: &Value,
     read_project: &projects::ProjectReader<'_>,
 ) -> Result<Value> {
+    resolve_with_project_versions(root, plugin, settings, read_project, None)
+}
+
+pub(crate) fn resolve_with_project_versions(
+    root: &Path,
+    plugin: &Value,
+    settings: &Value,
+    read_project: &projects::ProjectReader<'_>,
+    version_check: Option<(&projects::ProjectVersionReader<'_>, bool)>,
+) -> Result<Value> {
     let (selected, mut revision, mut version) = checkout(root, plugin)?;
+    if let Some((read_version, already_installed)) = version_check
+        && selected.is_file()
+        && let Some(previous) = plugin["resolved_source"].as_str().map(Path::new)
+        && previous.is_dir()
+        && let Some(slug) = previous.file_name().and_then(|name| name.to_str())
+    {
+        let archive = &plugin["resolved_project"];
+        let same_version = already_installed
+            && read_version(settings, &selected).is_ok_and(|declared| {
+                declared.slug == slug && archive["version"] == declared.version
+            });
+        // A pending operation can reuse verified builds only from the same archive bytes.
+        // Planning still checks the adapter it prepares against its recorded digest.
+        let same_archive = !already_installed
+            && archive["path"].as_str().is_some_and(|path| Path::new(path) == selected.as_path())
+            && projects::file_digest(&selected).is_ok_and(|digest| archive["digest"] == digest);
+        if same_version || same_archive {
+            return Ok(plugin.clone());
+        }
+    }
     let mut next = plugin.clone();
     let entry = next.as_object_mut().context("Expected a plugin")?;
     entry.remove("project_source_error");
@@ -962,6 +1055,74 @@ mod tests {
             r#"{"name":"y","version":"0.3.0"}"#,
         );
         assert_eq!(found(s), [dist("codex", "sub/y", "0.3.0")]);
+    }
+    #[test]
+    fn a_marketplace_plugin_folder_can_hold_builds_for_several_harnesses() {
+        let t = tempfile::tempdir().unwrap();
+        let s = t.path();
+        let folder = s.join("plugins/example");
+        put(
+            &s.join("package.json"),
+            r#"{"name":"library","version":"9.0.0","exports":{"./server":"./server.mjs"}}"#,
+        );
+        put(&s.join("server.mjs"), "export const server = {};");
+        put(
+            &s.join(".claude-plugin/marketplace.json"),
+            r#"{"name":"m","plugins":[{"name":"example","source":"./plugins/example"}]}"#,
+        );
+        put(
+            &s.join(".agents/plugins/marketplace.json"),
+            r#"{"name":"m","plugins":[{"name":"example","source":{"source":"local","path":"./plugins/example"}}]}"#,
+        );
+        put(
+            &folder.join(".claude-plugin/plugin.json"),
+            r#"{"name":"example","version":"1.2.3"}"#,
+        );
+        put(
+            &folder.join("plugin.json"),
+            r#"{"name":"example","version":"1.2.3","extensions":{"com.openai":{}}}"#,
+        );
+        put(&folder.join("skills/example/SKILL.md"), "Example skill");
+        put(
+            &folder.join("package.json"),
+            r#"{"name":"example-plugin","version":"1.2.3","exports":{".":"./opencode.mjs","./server":"./opencode.mjs"}}"#,
+        );
+        put(
+            &folder.join("opencode.mjs"),
+            "export default { id: 'example', setup() {} };",
+        );
+        assert_eq!(
+            found(s),
+            ["claude-code", "codex", "opencode", "antigravity"].map(|h| dist(
+                h,
+                "plugins/example",
+                "1.2.3"
+            )),
+        );
+    }
+    #[test]
+    fn several_marketplace_folders_with_native_builds_require_an_explicit_choice() {
+        let t = tempfile::tempdir().unwrap();
+        let s = t.path();
+        put(
+            &s.join(".claude-plugin/marketplace.json"),
+            r#"{"name":"m","plugins":[{"name":"first","source":"./plugins/first"},{"name":"second","source":"./plugins/second"}]}"#,
+        );
+        for name in ["first", "second"] {
+            let folder = s.join("plugins").join(name);
+            put(
+                &folder.join("plugin.json"),
+                &json!({"name":name,"version":"1.0.0"}).to_string(),
+            );
+            put(&folder.join("skills/example/SKILL.md"), "Example skill");
+        }
+        let plugin = json!({"source":"owner/repo","resolved_source":s});
+        let reason = missing(&plugin, "antigravity");
+        assert!(
+            reason.contains("owner/repo#plugins/first or owner/repo#plugins/second"),
+            "{reason}"
+        );
+        assert!(found(s).is_empty());
     }
     #[test]
     fn the_structures_of_several_harnesses_live_side_by_side_in_one_source() {

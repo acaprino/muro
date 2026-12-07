@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "muro-desktop"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "anyhow",
  "imago-shell",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "muro-desktop-runtime"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "anyhow",
  "fs2",

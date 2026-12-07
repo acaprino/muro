@@ -2304,6 +2304,74 @@ fn an_update_that_leaves_the_old_same_version_files_keeps_the_old_receipt() {
 }
 
 #[test]
+fn stable_check_reads_versions_and_verifies_only_the_release_that_needs_installing() {
+    use std::cell::Cell;
+    use muro_registry::{
+        projects::{ProjectVersion, VerifiedBuild, file_digest},
+        service::request_with_project_versions,
+    };
+
+    let (temp, root, profile, releases) = fixture();
+    target(&root, &profile);
+    let archive = temp.path().join("example.mp");
+    fs::write(&archive, "1.0.0 first build").unwrap();
+    request(&root, "save_plugin", json!({
+        "revision":revision_of(&root),
+        "plugin":{"id":"example","name":"Example","source":archive,"policy":"stable",
+                  "pinned_version":"","targets":["oc"],"distributions":[]}
+    })).unwrap();
+    let verified = Cell::new(0);
+    let probes = Cell::new(0);
+    let version = |file: &Path| -> anyhow::Result<String> {
+        Ok(fs::read_to_string(file)?.split_once(' ').unwrap().0.to_owned())
+    };
+    let verify = |_: &Value, file: &Path| -> anyhow::Result<VerifiedBuild> {
+        verified.set(verified.get() + 1);
+        let version = version(file)?;
+        let release = releases.join(&version).join("example");
+        let adapter = release.join("adapters/opencode");
+        fs::create_dir_all(&adapter)?;
+        fs::write(adapter.join("INSTALL.md"), "Install example")?;
+        fs::write(adapter.join("package.json"), json!({"name":"example","version":&version}).to_string())?;
+        Ok(VerifiedBuild { release, digest: file_digest(file)?, version })
+    };
+    let probe = |_: &Value, file: &Path| -> anyhow::Result<ProjectVersion> {
+        probes.set(probes.get() + 1);
+        Ok(ProjectVersion { slug:"example".into(), version:version(file)? })
+    };
+    let check = || request_with_project_versions(
+        &root, "check", json!({}), Some(&verify), Some(&probe), None,
+    ).unwrap();
+
+    let first = check();
+    assert_eq!(verified.get(), 1);
+    assert_eq!(kinds_of(&first["plan"]), ["install"]);
+    request(&root, "apply", json!({"plan_id":first["plan"]["id"]})).unwrap();
+
+    fs::write(&archive, "1.0.0 different bytes at the same declared version").unwrap();
+    fs::write(releases.join("1.0.0/example/adapters/opencode/INSTALL.md"), "changed cache").unwrap();
+    let current = check();
+    assert_eq!(probes.get(), 1);
+    assert_eq!(verified.get(), 1);
+    assert_eq!(current["plan"]["blockers"], json!([]));
+    assert_eq!(current["plan"]["operations"], json!([]));
+
+    fs::write(&archive, "1.1.0 released update").unwrap();
+    let update = check();
+    assert_eq!(probes.get(), 2);
+    assert_eq!(verified.get(), 2);
+    assert_eq!(kinds_of(&update["plan"]), ["update"]);
+    assert_eq!(update["plan"]["operations"][0]["to_version"], "1.1.0");
+    request(&root, "apply", json!({"plan_id":update["plan"]["id"]})).unwrap();
+
+    fs::write(profile.join("opencode.json"), r#"{"plugins":[]}"#).unwrap();
+    let restore = check();
+    assert_eq!(verified.get(), 2);
+    assert_eq!(kinds_of(&restore["plan"]), ["install"]);
+    assert_eq!(restore["plan"]["operations"][0]["to_version"], "1.1.0");
+}
+
+#[test]
 fn a_codex_adapter_inside_a_project_file_installs_through_sync() {
     use std::process::Command;
     use muro_registry::{projects::VerifiedBuild, service::request_with_projects};
@@ -2357,6 +2425,48 @@ fn a_codex_adapter_inside_a_project_file_installs_through_sync() {
     assert_eq!(repair["blockers"], json!([]), "{repair}");
     request(&data, "apply", json!({"plan_id":repair["id"]})).unwrap();
     assert!(fs::read_to_string(installed.join("INSTALL.md")).unwrap().contains("codex-check"));
+}
+
+#[test]
+fn a_locked_codex_cache_does_not_skip_other_reviewed_removals() {
+    let exe = env!("CARGO_BIN_EXE_fake-codex");
+    let (temp, root, profile, _) = fixture();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,"executable":exe,"exclusive":true,"enabled":true
+    }})).unwrap();
+    for name in ["locked", "ready"] {
+        let artifact = temp.path().join(name);
+        let manifest = artifact.join(".codex-plugin");
+        fs::create_dir_all(&manifest).unwrap();
+        fs::write(manifest.join("plugin.json"), json!({"name":name,"version":"1.0.0"}).to_string()).unwrap();
+        request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{
+            "id":name,"name":name,"source":artifact,"policy":"pinned","pinned_version":"1.0.0",
+            "targets":["codex"],"distributions":[{"harness":"codex","path":artifact,"version":"1.0.0"}]
+        }})).unwrap();
+    }
+    let install = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(request(&root, "apply", confirmed(&install)).unwrap()["applied"], 2);
+    for name in ["locked", "ready"] {
+        request(&root, "remove_plugin", json!({"revision":revision_of(&root),"id":name})).unwrap();
+    }
+    let plan = request(&root, "plan", json!({})).unwrap();
+    let ops = plan["operations"].as_array().unwrap();
+    let names: Vec<_> = ops.iter().map(|op| op["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["locked", "ready"], "{plan}");
+    assert_eq!(kinds_of(&plan), ["remove", "remove"], "{plan}");
+    let refusal = profile.join("refuse-remove");
+    fs::create_dir(&refusal).unwrap();
+    fs::write(refusal.join("locked@muro-locked"), "failed to remove existing plugin cache entry (os error 32)").unwrap();
+
+    let result = request(&root, "apply", confirmed(&plan)).unwrap();
+    assert_eq!((result["status"].as_str(), result["applied"].as_u64()), (Some("partial"), Some(1)), "{result}");
+    assert_eq!(result["failures"].as_array().unwrap().len(), 1, "{result}");
+    assert!(result["failures"][0].as_str().unwrap().contains("locked: Harness command failed"));
+    let plugins = result["inventory"][0]["plugins"].as_array().unwrap();
+    assert_eq!(plugins.len(), 1, "{plugins:?}");
+    assert_eq!(plugins[0]["id"], "locked@muro-locked");
+    assert!(profile.join("plugins/cache/muro-locked/locked").is_dir());
+    assert!(!profile.join("plugins/cache/muro-ready/ready").exists());
 }
 
 // Owner, 2026-11-25, "Muro deve funzionare": on the owner's computer one configured marketplace whose
@@ -2419,13 +2529,23 @@ fn codex_is_read_and_written_beside_a_marketplace_whose_folder_is_gone() {
     assert_eq!(ids(&snapshot(&r)), ["keep@lost"], "nothing changed");
 
     // The install can succeed while a locked member keeps its broken marketplace in place.
-    fs::write(p.join("refuse-remove"), "").unwrap();
+    let sharing_violation = "failed to remove existing plugin cache entry: Impossibile accedere al file. (os error 32)";
+    fs::write(p.join("refuse-remove"), sharing_violation).unwrap();
     let partial = request(&r, "apply", json!({"plan_id":plan["id"],"confirm_removals":1})).unwrap();
     assert_eq!(partial["status"], "partial");
     assert_eq!(partial["applied"], 1);
-    assert!(partial["failures"].to_string().contains("plugin files are locked"));
+    let recovery = "Plugin files are in use on Codex. Close the apps using them, then review and retry. See Activity for details.";
+    assert_eq!(partial["failure_summary"], recovery);
+    assert!(partial["failures"].to_string().contains(sharing_violation));
     assert_eq!(partial["inventory"][0]["warnings"], warning);
     assert!(p.join("plugins/cache/lost/keep").exists());
+
+    let retry = request(&r, "plan", json!({})).unwrap();
+    let failed = request(&r, "apply", json!({"plan_id":retry["id"],"confirm_removals":1})).unwrap_err();
+    let summary = &failed.downcast_ref::<muro_registry::service::ApplyFailure>().unwrap().summary;
+    assert_eq!(summary, &format!("0 changes applied. 1 left out. {recovery}"));
+    assert!(failed.to_string().contains(sharing_violation));
+    assert!(snapshot(&r)["activity"].to_string().contains(sharing_violation));
 
     fs::remove_file(p.join("refuse-remove")).unwrap();
     let retry = request(&r, "plan", json!({})).unwrap();
@@ -2592,7 +2712,11 @@ fn antigravity_that_cannot_read_its_manifest_is_not_an_empty_harness() {
 }
 
 fn antigravity_plugin(root: &Path, adapter: &Path, version: &str) {
-    request(root, "save_plugin", json!({"revision":revision_of(root),"plugin":{"id":"demo","name":"Demo","source":adapter,
+    antigravity_plugin_as(root, adapter, "demo", "Demo", version);
+}
+
+fn antigravity_plugin_as(root: &Path, adapter: &Path, id: &str, name: &str, version: &str) {
+    request(root, "save_plugin", json!({"revision":revision_of(root),"plugin":{"id":id,"name":name,"source":adapter,
         "policy":"pinned","pinned_version":version,"targets":["agy"],
         "distributions":[{"harness":"antigravity","path":adapter,"version":version}]}}))
     .unwrap();
@@ -2745,19 +2869,80 @@ fn antigravity_says_which_sessions_hold_a_plugin_and_waits_for_them() {
     assert_eq!(holds, json!({}));
 }
 
-// agy replaces a plugin of the same name without a word (agy 1.5.19), so Muro must not ask it to.
+// agy overwrites another installation of the same name without prompting (agy 1.5.19).
 #[test]
-fn antigravity_never_replaces_a_copy_that_is_not_muros() {
+fn replacing_an_unmanaged_antigravity_copy_requires_confirmation_and_records_the_desired_owner() {
+    let (temp, root, config, adapter) = antigravity_fixture();
+    let theirs = config.join("plugins").join("demo");
+    adapter_at(&theirs, "demo", "0.9.0");
+    antigravity_target(&root, &config, false);
+    antigravity_plugin_as(&root, &adapter, "wanted", "Wanted", "1.0.0");
+    let scoped = request(&root, "plan", json!({"target_id":"agy","plugin_id":"wanted"})).unwrap();
+    assert_eq!(scoped["blockers"], json!([]), "{scoped}");
+    assert_eq!(kinds_of(&scoped), ["update"], "{scoped}");
+    let operation = &scoped["operations"][0];
+    assert_eq!(operation["plugin_id"], "wanted");
+    assert_eq!(operation["previous_id"], "demo");
+    assert_eq!(operation["from_version"], "0.9.0");
+    assert_eq!(operation["to_version"], "1.0.0");
+    assert_eq!(operation["replaces_existing"], true);
+
+    let other = temp.path().join("independent");
+    adapter_at(&other, "independent", "1.0.0");
+    antigravity_plugin_as(&root, &other, "independent", "Independent", "1.0.0");
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["blockers"], json!([]), "{plan}");
+    let operations = plan["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 2, "{plan}");
+    assert_eq!(operations.iter().filter(|op| op["replaces_existing"] == true).count(), 1, "{plan}");
+    assert!(operations.iter().any(|op| op["plugin_id"] == "independent" && op["kind"] == "install"), "{plan}");
+    let independent = config.join("plugins").join("independent");
+    let manifest = theirs.join("plugin.json");
+    let original = fs::read(&manifest).unwrap();
+    for payload in [json!({"plan_id":plan["id"]}), json!({"plan_id":plan["id"],"confirm_replacements":2})] {
+        let error = request(&root, "apply", payload).unwrap_err().to_string();
+        assert!(error.contains("confirm") && error.contains("replac"), "{error}");
+        assert_eq!(fs::read(&manifest).unwrap(), original);
+        assert!(!independent.exists());
+        assert!(!root.join("receipts.json").exists());
+        assert!(!root.join("journal.json").exists());
+    }
+    let skipped = request(&root, "apply", json!({"plan_id":plan["id"],"skip_replacements":true})).unwrap();
+    assert_eq!(skipped["applied"], 1, "{skipped}");
+    assert_eq!(skipped["sync"]["pending"], 1, "{skipped}");
+    assert_eq!(fs::read(&manifest).unwrap(), original);
+    assert!(independent.join("plugin.json").is_file());
+    let after_skip = receipts(&root);
+    let all = after_skip.as_object().unwrap();
+    assert_eq!(all.len(), 1, "{after_skip}");
+    assert_eq!(all.values().next().unwrap()["plugin_id"], "independent");
+
+    let remaining = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&remaining), ["update"], "{remaining}");
+    assert_eq!(remaining["operations"][0]["replaces_existing"], true);
+    let applied = request(&root, "apply", json!({"plan_id":remaining["id"],"confirm_replacements":1})).unwrap();
+    assert_eq!(applied["applied"], 1, "{applied}");
+    let entry = applied["inventory"][0]["plugins"].as_array().unwrap().iter()
+        .find(|entry| entry["id"] == "demo").unwrap();
+    assert_eq!(entry["version"], "1.0.0");
+    assert_eq!(entry["registry_id"], "wanted");
+    let written = receipts(&root);
+    let all = written.as_object().unwrap();
+    assert_eq!(all.len(), 2, "{written}");
+    let receipt = all.values().find(|receipt| receipt["native_id"] == "demo").unwrap();
+    assert_eq!(receipt["target_id"], "agy");
+    assert_eq!(receipt["plugin_id"], "wanted");
+    assert_eq!(receipt["version"], "1.0.0");
+    nothing_planned(&root);
+}
+
+#[test]
+fn an_antigravity_copy_can_still_be_taken_over_before_sync() {
     let (_t, root, config, adapter) = antigravity_fixture();
     let theirs = config.join("plugins").join("demo");
     adapter_at(&theirs, "demo", "9.0.0");
     antigravity_target(&root, &config, false);
     antigravity_plugin(&root, &adapter, "1.0.0");
-    let plan = request(&root, "plan", json!({})).unwrap();
-    assert_eq!(plan["operations"], json!([]), "{plan}");
-    assert!(plan["blockers"][0].as_str().unwrap().contains("native installation demo already belongs to another plugin"), "{plan}");
-    assert!(fs::read_to_string(theirs.join("plugin.json")).unwrap().contains("9.0.0"));
-    // Taken over, it is the plugin's: the next plan replaces it.
     request(&root, "take_over", json!({"revision":revision_of(&root),"plugin_id":"demo","target_id":"agy","name":"demo"})).unwrap();
     apply_planned(&root, &["update"]);
     assert!(fs::read_to_string(theirs.join("plugin.json")).unwrap().contains("1.0.0"));
@@ -2825,15 +3010,24 @@ fn an_antigravity_plugin_named_like_a_folder_is_not_uninstalled() {
 // agy makes a plugin's name a folder, and Windows compares folder names without case: installing `demo` replaced a
 // hand-installed `Demo` (probed, agy 1.5.20).
 #[test]
-fn antigravity_never_replaces_a_copy_whose_name_differs_only_in_case() {
+fn a_case_only_antigravity_name_match_requires_confirmation_on_windows_and_is_blocked_elsewhere() {
     let (_t, root, config, adapter) = antigravity_fixture();
     let theirs = config.join("plugins").join("Demo");
     adapter_at(&theirs, "Demo", "9.0.0");
     antigravity_target(&root, &config, false);
     antigravity_plugin(&root, &adapter, "1.0.0");
     let plan = request(&root, "plan", json!({})).unwrap();
-    assert_eq!(plan["operations"], json!([]), "{plan}");
-    assert!(plan["blockers"][0].as_str().unwrap().contains("already belongs to another plugin"), "{plan}");
+    if cfg!(windows) {
+        assert_eq!(plan["blockers"], json!([]), "{plan}");
+        assert_eq!(kinds_of(&plan), ["update"], "{plan}");
+        assert_eq!(plan["operations"][0]["previous_id"], "Demo");
+        assert_eq!(plan["operations"][0]["replaces_existing"], true);
+        let error = request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap_err().to_string();
+        assert!(error.contains("confirm") && error.contains("replac"), "{error}");
+    } else {
+        assert_eq!(plan["operations"], json!([]), "{plan}");
+        assert!(plan["blockers"][0].as_str().unwrap().contains("already belongs to another plugin"), "{plan}");
+    }
     assert!(fs::read_to_string(theirs.join("plugin.json")).unwrap().contains("9.0.0"));
 }
 
@@ -2857,17 +3051,37 @@ fn an_antigravity_name_that_changes_only_in_case_is_not_uninstalled_after_the_up
 #[test]
 fn listed_plugins_whose_antigravity_names_differ_only_in_case_are_both_held_back() {
     let (temp, root, config, adapter) = antigravity_fixture();
+    adapter_at(&config.join("plugins").join("demo"), "demo", "9.0.0");
     antigravity_target(&root, &config, false);
     antigravity_plugin(&root, &adapter, "1.0.0");
     let other = temp.path().join("other");
     adapter_at(&other, "DEMO", "1.0.0");
-    request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{"id":"other","name":"Other","source":other,
-        "policy":"pinned","pinned_version":"1.0.0","targets":["agy"],
-        "distributions":[{"harness":"antigravity","path":other,"version":"1.0.0"}]}}))
-    .unwrap();
-    let plan = request(&root, "plan", json!({})).unwrap();
+    antigravity_plugin_as(&root, &other, "other", "Other", "1.0.0");
+    for scope in [json!({}), json!({"target_id":"agy","plugin_id":"demo"})] {
+        let plan = request(&root, "plan", scope).unwrap();
+        assert_eq!(plan["operations"], json!([]), "{plan}");
+        assert_eq!(plan["blocked"].as_array().unwrap().len(), 2, "{plan}");
+    }
+}
+
+#[test]
+fn antigravity_blocks_replacement_of_a_copy_managed_for_another_plugin() {
+    let (temp, root, config, adapter) = antigravity_fixture();
+    antigravity_target(&root, &config, false);
+    antigravity_plugin(&root, &adapter, "1.0.0");
+    apply_planned(&root, &["install"]);
+    let before = receipts(&root);
+
+    // The existing receipt still claims demo when its owner prepares a differently named build.
+    adapter_at(&adapter, "renamed", "1.1.0");
+    antigravity_plugin(&root, &adapter, "1.1.0");
+    let other = temp.path().join("other");
+    adapter_at(&other, "demo", "2.0.0");
+    antigravity_plugin_as(&root, &other, "other", "Other", "2.0.0");
+    let plan = request(&root, "plan", json!({"target_id":"agy","plugin_id":"other"})).unwrap();
     assert_eq!(plan["operations"], json!([]), "{plan}");
-    assert_eq!(plan["blocked"].as_array().unwrap().len(), 2, "{plan}");
+    assert!(plan["blockers"][0].as_str().unwrap().contains("already belongs to another plugin"), "{plan}");
+    assert_eq!(receipts(&root), before);
 }
 
 #[test]

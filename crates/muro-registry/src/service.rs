@@ -8,6 +8,22 @@ use std::{fs, path::Path};
 /// How a request that met another writer starts its error: the text a client looks for to try
 /// again. The refusal comes before the request did anything, so trying again is safe.
 pub const BUSY: &str = "Registry is busy";
+
+/// All attempted changes were left out. The desktop uses the summary for its notice.
+#[derive(Debug)]
+pub struct ApplyFailure {
+    pub summary: String,
+    detail: String,
+}
+
+impl std::fmt::Display for ApplyFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
+impl std::error::Error for ApplyFailure {}
+
 /// The events of the activity log that are kept: the oldest go first.
 const ACTIVITY_LIMIT: usize = 500;
 const DISPLAY_SNAPSHOT: &str = "display-snapshot.json";
@@ -66,6 +82,18 @@ pub fn request_with_progress(
     data_dir: &Path, action: &str, payload: Value, reader: Option<&projects::ProjectReader<'_>>,
     progress: Option<&dyn Fn(Value)>,
 ) -> Result<Value> {
+    request_with_project_versions(data_dir, action, payload, reader, None, progress)
+}
+
+/// The desktop supplies a manifest-only reader for already installed stable releases.
+pub fn request_with_project_versions(
+    data_dir: &Path,
+    action: &str,
+    payload: Value,
+    reader: Option<&projects::ProjectReader<'_>>,
+    read_version: Option<&projects::ProjectVersionReader<'_>>,
+    progress: Option<&dyn Fn(Value)>,
+) -> Result<Value> {
     // Display reads can use the last complete observation while a writer is active.
     if action == "status" {
         ensure_registry_folder(data_dir)?;
@@ -117,7 +145,7 @@ pub fn request_with_progress(
             snapshot(data_dir, &registry, &receipts, false)
         }
         "save_plugin" | "select_plugin_target" | "remove_plugin" | "save_target" | "remove_target" | "settings" | "set_removal_policy"
-        | "save_projects" | "remove_project" => {
+        | "save_projects" | "relocate_project" | "remove_project" => {
             revision(&registry, &payload)?;
             // The receipt written for an adopted installation, until the registry is saved.
             let mut adopted = None;
@@ -280,6 +308,12 @@ pub fn request_with_progress(
                 "save_projects" => {
                     registry["projects"] = projects::validate_list(&payload["projects"])?;
                 }
+                "relocate_project" => {
+                    let key = str_field(&payload, "id")?;
+                    let path = str_field(&payload, "path")?;
+                    let digest = str_field(&payload, "digest")?;
+                    projects::relocate(&mut registry, key, path, digest)?;
+                }
                 "remove_project" => {
                     let key = str_field(&payload, "id")?;
                     id(key)?;
@@ -318,11 +352,15 @@ pub fn request_with_progress(
             data_dir,
             &registry,
             &receipts,
-            payload["reinstall"].as_str(),
-            only_target(&payload)?,
-            payload.get("plugin_id").filter(|id| !id.is_null())
-                .map(|id| id.as_str().context("plugin_id must be a string")).transpose()?,
+            (
+                only_target(&payload)?,
+                payload.get("plugin_id").filter(|id| !id.is_null())
+                    .map(|id| id.as_str().context("plugin_id must be a string")).transpose()?,
+                payload["reinstall"].as_str(),
+            ),
             None,
+            None,
+            reader,
         ),
         "check" => {
             let only = only_target(&payload)?;
@@ -337,12 +375,24 @@ pub fn request_with_progress(
                     && selected.as_ref().is_none_or(|ids| plugin["id"].as_str()
                         .is_some_and(|id| ids.contains(id))))
                 .collect();
+            let observed = if read_version.is_some() && plugins.iter().any(|(_, plugin)| stable_archive(plugin)) {
+                let targets = planned_targets(&registry, only)?;
+                Some(scan_inventories(data_dir, &targets, &receipts)?)
+            } else {
+                None
+            };
             let total = plugins.len();
             for (position, (index, plugin)) in plugins.into_iter().enumerate() {
                 if let Some(report) = progress {
                     report(json!({"phase":"source","index":position + 1,"total":total,"name":plugin["name"]}));
                 }
-                match resolve_plugin(data_dir, &registry, plugin, reader) {
+                let probe = read_version.filter(|_| stable_archive(plugin)).map(|version| {
+                    let installed = observed.as_ref().is_some_and(|seen| {
+                        targets_have_archive_version(data_dir, &registry, plugin, &receipts, seen, only)
+                    });
+                    (version, installed)
+                });
+                match resolve_plugin_with_version(data_dir, &registry, plugin, reader, probe) {
                     Ok(resolved) => registry["plugins"][index] = resolved,
                     Err(e) => {
                         remember_archive_error(&mut registry["plugins"][index], &e);
@@ -367,8 +417,8 @@ pub fn request_with_progress(
                     .find(|p| p["id"] == e["plugin_id"])
                     .is_none_or(|p| !p["project_source_error"].is_string())
             }).filter_map(|error| error["plugin_id"].as_str().map(str::to_owned)).collect();
-            let plan = check_plan(data_dir, &registry, &receipts, None, only, None,
-                Some((selected.as_ref(), &unanswered)))?;
+            let plan = check_plan(data_dir, &registry, &receipts, (only, None, None),
+                Some((selected.as_ref(), &unanswered)), observed, reader)?;
             if errors.is_empty() {
                 log(
                     data_dir,
@@ -402,7 +452,7 @@ pub fn request_with_progress(
                 json!({"snapshot":snapshot(data_dir, &registry, &receipts, false)?,"plan":plan,"errors":errors}),
             )
         }
-        "apply" => apply(data_dir, &registry, &mut receipts, &payload),
+        "apply" => apply(data_dir, &registry, &mut receipts, &payload, reader),
         "recover_sync" => recover_sync(data_dir, &registry, &mut receipts),
         "resolve" => {
             let key = str_field(&payload, "id")?;
@@ -414,7 +464,14 @@ pub fn request_with_progress(
                 .position(|p| p["id"] == key)
                 .context("Plugin not found")?;
             let plugin = registry["plugins"][index].clone();
-            let resolved = match resolve_plugin(data_dir, &registry, &plugin, reader) {
+            let probe = if let Some(version) = read_version.filter(|_| stable_archive(&plugin)) {
+                let observed = inventories(data_dir, &registry, &receipts, false)?;
+                targets_have_archive_version(data_dir, &registry, &plugin, &receipts, &observed, None)
+                    .then_some((version, true))
+            } else {
+                None
+            };
+            let resolved = match resolve_plugin_with_version(data_dir, &registry, &plugin, reader, probe) {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     if remember_archive_error(&mut registry["plugins"][index], &error) {
@@ -423,13 +480,15 @@ pub fn request_with_progress(
                     return Err(error);
                 }
             };
-            registry["plugins"][index] = resolved;
-            save_registry(data_dir, &mut registry)?;
+            if plugin != resolved {
+                registry["plugins"][index] = resolved;
+                save_registry(data_dir, &mut registry)?;
+            }
             log(
                 data_dir,
                 "resolve",
                 "complete",
-                "The source answered and its build for each harness was read.",
+                "The source answered and Muro checked its available versions.",
             )?;
             snapshot(data_dir, &registry, &receipts, false)
         }
@@ -495,6 +554,16 @@ pub fn request_with_progress(
 fn resolve_plugin(
     data: &Path, registry: &Value, plugin: &Value, reader: Option<&projects::ProjectReader<'_>>,
 ) -> Result<Value> {
+    resolve_plugin_with_version(data, registry, plugin, reader, None)
+}
+
+fn resolve_plugin_with_version(
+    data: &Path,
+    registry: &Value,
+    plugin: &Value,
+    reader: Option<&projects::ProjectReader<'_>>,
+    version_check: Option<(&projects::ProjectVersionReader<'_>, bool)>,
+) -> Result<Value> {
     // Older project rows pointed at an unpack folder, sometimes without any recorded build.
     // Their listed archive is authoritative, regardless of which targets were selected.
     let mut rebound;
@@ -511,7 +580,12 @@ fn resolve_plugin(
     } else {
         plugin
     };
-    sources::resolve_with_projects(data, input, &registry["settings"], reader.unwrap_or(&projects::no_factory))
+    let reader = reader.unwrap_or(&projects::no_factory);
+    if version_check.is_some() {
+        sources::resolve_with_project_versions(data, input, &registry["settings"], reader, version_check)
+    } else {
+        sources::resolve_with_projects(data, input, &registry["settings"], reader)
+    }
 }
 
 /// Publish the verified archive and the user's target selection in one registry revision.
@@ -1171,11 +1245,19 @@ fn prepare(root: &Path, plugin: &Value, h: &str) -> Result<Value> {
         .with_context(|| sources::missing(plugin, h))?;
     let custom_digest = instructions::ensure_distribution(root, plugin, d)?;
     let source = Path::new(str_field(d, "path")?);
+    let expected = d["project_digest"].as_str().map(|_| {
+        d["project_artifact_digest"].as_str().context("Check for updates to verify the project adapter again")
+    }).transpose()?;
+    if !source.is_dir() {
+        ensure!(expected.is_none(), ProjectAdapterChanged);
+        bail!("Distribution not found: {}", source.display());
+    }
+    let canonical_source = source.canonicalize()?;
     ensure!(
-        source.is_dir(),
-        "Distribution not found: {}",
-        source.display()
+        !root.canonicalize()?.starts_with(&canonical_source),
+        "Distribution cannot contain the registry data directory"
     );
+    let project_digest = expected.map(|digest| checked_adapter_digest(source, digest)).transpose()?;
     let (name, version) = native::distribution_identity(h, source, d)?;
     if plugin["policy"] == "pinned" {
         if plugin["upstream_revision"].is_string() && plugin["upstream_version"] != "local" {
@@ -1194,28 +1276,38 @@ fn prepare(root: &Path, plugin: &Value, h: &str) -> Result<Value> {
             );
         }
     }
-    let canonical_source = source.canonicalize()?;
-    ensure!(
-        !root.canonicalize()?.starts_with(&canonical_source),
-        "Distribution cannot contain the registry data directory"
-    );
     if d["origin"] == "muro" {
         ensure!(
             d["source_revision"] == plugin["upstream_revision"],
             "AI adaptation is stale; regenerate for the current source revision"
         );
     }
-    let expected = d["project_digest"].as_str().map(|_| {
-        d["project_artifact_digest"].as_str().context("Check for updates to verify the project adapter again")
-    }).transpose()?;
-    cache_artifact(root, source, h, str_field(plugin, "id")?, &name, &version, &custom_digest, expected)
+    let digest = match project_digest {
+        Some(digest) => digest,
+        None => tree_hash(source)?,
+    };
+    cache_artifact(root, source, h, str_field(plugin, "id")?, &name, &version, &custom_digest, &digest)
 }
 
-fn cache_artifact(root: &Path, source: &Path, h: &str, plugin_id: &str, name: &str, version: &str, custom_digest: &str, expected: Option<&str>) -> Result<Value> {
-    let digest = tree_hash(source)?;
-    ensure!(expected.is_none_or(|expected| expected == digest),
-        "Project adapter differs from its verified archive. Check for updates before applying");
-    let artifact = root.join("artifacts").join(&digest).join("plugin");
+#[derive(Debug)]
+struct ProjectAdapterChanged;
+
+impl std::fmt::Display for ProjectAdapterChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Project adapter differs from its verified archive. Check for updates before applying")
+    }
+}
+
+impl std::error::Error for ProjectAdapterChanged {}
+
+fn checked_adapter_digest(source: &Path, expected: &str) -> Result<String> {
+    let digest = tree_hash(source).context(ProjectAdapterChanged)?;
+    ensure!(digest == expected, ProjectAdapterChanged);
+    Ok(digest)
+}
+
+fn cache_artifact(root: &Path, source: &Path, h: &str, plugin_id: &str, name: &str, version: &str, custom_digest: &str, digest: &str) -> Result<Value> {
+    let artifact = root.join("artifacts").join(digest).join("plugin");
     if artifact.exists() {
         ensure!(
             tree_hash(&artifact)? == digest,
@@ -1265,20 +1357,83 @@ fn install_artifacts(root: &Path, plugin: &Value, h: &str, receipts: &Value, tid
         let main = &artifacts[0];
         let source = Path::new(str_field(main, "source")?).parent().context("Hermes adapter parent")?.join(native::HERMES_MCP);
         let expected = distribution["project_companion_digest"].as_str();
-        ensure!(source.try_exists()? == expected.is_some(),
-            "Hermes MCP adapter differs from its verified archive. Check for updates before applying");
-        if expected.is_some() {
+        ensure!(source.try_exists()? == expected.is_some(), ProjectAdapterChanged);
+        if let Some(expected) = expected {
+            let digest = checked_adapter_digest(&source, expected)?;
             let version = str_field(main, "version")?;
             let record = json!({"component":native::HERMES_MCP,"version":version});
             let (name, _) = native::distribution_identity(h, &source, &record)?;
             ensure!(name == format!("{}-mcp", str_field(main, "name")?), "The Hermes MCP package belongs to another plugin");
-            let mut server = cache_artifact(root, &source, h, pid, &name, version, str_field(main, "custom_instructions_digest")?, expected)?;
+            let mut server = cache_artifact(root, &source, h, pid, &name, version, str_field(main, "custom_instructions_digest")?, &digest)?;
             server["component"] = json!(native::HERMES_MCP);
             artifacts.push(server);
         }
     }
     Ok(artifacts)
 }
+
+fn stable_archive(plugin: &Value) -> bool {
+    plugin["policy"] == "stable"
+        && plugin["resolved_project"]["version"].is_string()
+        && plugin["project_source_error"].is_null()
+}
+
+fn targets_have_archive_version(
+    root: &Path, registry: &Value, plugin: &Value, receipts: &Value, observed: &Value, only: Option<&str>,
+) -> bool {
+    stable_archive(plugin) && registry["targets"].as_array().into_iter().flatten()
+        .filter(|target| target["enabled"] == true
+            && only.is_none_or(|id| target["id"] == id)
+            && plugin["targets"].as_array().is_some_and(|ids| ids.contains(&target["id"])))
+        .all(|target| observed.as_array().into_iter().flatten()
+            .find(|inventory| inventory["target_id"] == target["id"])
+            .and_then(|inventory| installed_stable_artifact(root, target, plugin, inventory, receipts))
+            .is_some())
+}
+
+/// A current stable installation already has a verified receipt. Only reuse its metadata when
+/// the same native identity and version need no operation. An operation always prepares its bytes.
+fn installed_stable_artifact(
+    root: &Path, target: &Value, plugin: &Value, inventory: &Value, receipts: &Value,
+) -> Option<Value> {
+    if plugin["policy"] != "stable" || !plugin["project_source_error"].is_null() || inventory["complete"] != true {
+        return None;
+    }
+    let (harness, tid, pid) = (target["harness"].as_str()?, target["id"].as_str()?, plugin["id"].as_str()?);
+    let build = plugin["distributions"].as_array()?.iter().find(|d| d["harness"] == harness)?;
+    if build["origin"] != "native" || (harness == "hermes" && (build["project_companion_digest"].is_string()
+        || receipt_for(receipts, tid, pid, Some(native::HERMES_MCP)).is_some()))
+    {
+        return None;
+    }
+    let receipt = receipt_for(receipts, tid, pid, None)?;
+    if receipt["adopted"] == true || receipt["unverified"] == true || receipt["version"] != build["version"] {
+        return None;
+    }
+    let previous = inventory["plugins"].as_array()?.iter().find(|row| row["registry_id"] == pid
+        && row["component"].is_null() && row["id"] == receipt["native_id"])?;
+    if previous["version"] != build["version"] || previous["path"].as_str()
+        .is_some_and(|path| !path.is_empty() && !Path::new(path).is_dir())
+    {
+        return None;
+    }
+    let digest = receipt["digest"].as_str()?;
+    let path = Path::new(receipt["path"].as_str()?);
+    let source = Path::new(build["path"].as_str()?);
+    if !path.is_dir() || !path.canonicalize().ok()?.starts_with(root.join("artifacts").canonicalize().ok()?) {
+        return None;
+    }
+    let (name, version) = native::distribution_identity(harness, source, build).ok()?;
+    let native_id = native::native_id(harness, pid, &name, path).ok()?;
+    let custom = instructions::ensure_distribution(root, plugin, build).ok()?;
+    if receipt["name"] != name || receipt["native_id"] != native_id || receipt["custom_instructions_digest"] != custom {
+        return None;
+    }
+    let artifact = json!({"path":path,"version":version,"name":name,"digest":digest,"native_id":native_id});
+    install_operation(target, plugin, inventory, &artifact, Some(previous), receipt, false)
+        .is_none().then_some(artifact)
+}
+
 /// The installation must contain the planned bytes. The tree hash excludes Git's bookkeeping.
 fn installed_files_match(entry: &Value, artifact: &Value) -> bool {
     let Some(path) = entry["path"].as_str().filter(|p| !p.is_empty()) else { return false };
@@ -1329,10 +1484,10 @@ fn check_plan(
     root: &Path,
     reg: &Value,
     receipts: &Value,
-    reinstall: Option<&str>,
-    only: Option<&str>,
-    plugin_id: Option<&str>,
+    (only, plugin_id, reinstall): (Option<&str>, Option<&str>, Option<&str>),
     sources: Option<(Option<&BTreeSet<String>>, &[String])>,
+    observed: Option<Value>,
+    reader: Option<&projects::ProjectReader<'_>>,
 ) -> Result<Value> {
     if let Some(pid) = plugin_id {
         // A reinstall of one plugin may name no harness: it covers every harness the plugin is on.
@@ -1351,7 +1506,7 @@ fn check_plan(
     }
     // Compare all desired native identities on this harness before narrowing the saved operations.
     // Otherwise two plugins that claim the same installation could both pass the scoped check.
-    let mut plan = plan(root, reg, receipts, reinstall, only, plugin_id, None)?;
+    let mut plan = plan(root, reg, receipts, (only, plugin_id, reinstall), observed, reader)?;
     if let Some(pid) = plugin_id {
         plan["operations"].as_array_mut().context("operations")?.retain(|op|
             op["plugin_id"] == pid && matches!(op["kind"].as_str(), Some("install" | "activate" | "update" | "reinstall")));
@@ -1763,14 +1918,29 @@ fn record_target_overlaps(
     }
 }
 
+/// A single unowned Antigravity copy may be replaced after review. Keep other
+/// owners, protected copies and ambiguous native names out of this path.
+fn antigravity_replacement<'a>(installed: &'a [Value], native_id: &str, key: &str) -> Option<&'a Value> {
+    let mut matching = installed.iter().filter(|entry| {
+        entry["id"].as_str().is_some_and(|id| native::id_key("antigravity", id) == key)
+    });
+    let copy = matching.next()?;
+    (matching.next().is_none()
+        && (cfg!(windows) || copy["id"] == native_id)
+        && copy["registry_id"].is_null()
+        && copy["managed"] != true
+        && copy["removal_protected"] != true
+        && copy["present"] != false)
+        .then_some(copy)
+}
+
 fn plan(
     root: &Path,
     reg: &Value,
     receipts: &Value,
-    reinstall: Option<&str>,
-    only_target: Option<&str>,
-    selected_plugin: Option<&str>,
+    (only_target, selected_plugin, reinstall): (Option<&str>, Option<&str>, Option<&str>),
     observed: Option<Value>,
+    reader: Option<&projects::ProjectReader<'_>>,
 ) -> Result<Value> {
     let targets = planned_targets(reg, only_target)?;
     let instruction_bindings = instructions::bindings(root, reg)?;
@@ -1780,7 +1950,7 @@ fn plan(
     };
     // A record that cannot be read holds nothing back: the plan tries again.
     let held = holds::read(root).unwrap_or_default();
-    let currency = projects::Currency::new(reg);
+    let currency = projects::Currency::new(reg, reader);
     let mut ops: Vec<Value> = vec![];
     let mut blockers = vec![];
     // The same blockers, by the pair they hold back (`target_id`, `plugin_id`, `reason`), so a cell can say
@@ -1834,8 +2004,25 @@ fn plan(
             let repairing = reinstall == Some(pid);
             let retained = repairing && receipt_for(receipts, tid, pid, None)
                 .is_some_and(|receipt| receipt["adopted"] != true && receipt["unverified"] != true);
-            let prepared = (if retained { Ok(()) } else { currency.check(plugin, h) })
-                .and_then(|()| install_artifacts(root, plugin, h, receipts, tid, repairing));
+            let current = (!repairing).then(|| installed_stable_artifact(root, target, plugin, inv, receipts)).flatten();
+            let version_is_current = current.is_some();
+            let prepared = if let Some(artifact) = current {
+                Ok(vec![artifact])
+            } else {
+                (if retained { Ok(()) } else { currency.check(plugin, h) }).and_then(|()| {
+                    let prepare = || install_artifacts(root, plugin, h, receipts, tid, repairing);
+                    let prepared = prepare();
+                    if prepared.as_ref().is_err_and(|error| error.is::<ProjectAdapterChanged>())
+                        && let Some(repair) = currency.reverify(plugin)
+                    {
+                        let rebuilt = repair?;
+                        ensure!(plugin["resolved_project"]["digest"] == rebuilt.digest,
+                            "The .mp source changed: check for updates before applying");
+                        return prepare();
+                    }
+                    prepared
+                })
+            };
             let artifacts = match prepared {
                 Ok(artifacts) => artifacts,
                 Err(e) => {
@@ -1870,18 +2057,33 @@ fn plan(
                 let native_id = str_field(&artifact, "native_id")?;
                 let key = native::id_key(h, native_id);
                 owners.entry(key.clone()).or_default().insert(pid);
-                if installed.iter().any(|i| {
-                    // agy replaces a plugin of the same name without a word, so every plan protects a copy that is not this plugin's.
+                let owned = installed.iter().find(|i| i["registry_id"] == pid && i["component"] == artifact["component"]);
+                let replacement = if h == "antigravity" && owned.is_none() {
+                    antigravity_replacement(installed, native_id, &key)
+                } else {
+                    None
+                };
+                if replacement.is_none() && installed.iter().any(|i| {
                     (selected_plugin == Some(pid) || h == "antigravity" || (h == "hermes" && (hermes_pair || i["component"] == native::HERMES_MCP))) &&
                     i["id"].as_str().is_some_and(|id| native::id_key(h, id) == key) && (i["registry_id"] != pid || i["component"] != artifact["component"])
                 }) {
                     protected_installs.insert(key);
                 }
-                let previous = installed.iter().find(|i| i["registry_id"] == pid && i["component"] == artifact["component"]);
-                let receipt = receipt_for(receipts, tid, pid, artifact["component"].as_str()).unwrap_or(&Value::Null);
+                let previous = owned.or(replacement);
+                let receipt = if replacement.is_some() {
+                    &Value::Null
+                } else {
+                    receipt_for(receipts, tid, pid, artifact["component"].as_str()).unwrap_or(&Value::Null)
+                };
                 desired_native.push(artifact["native_id"].clone());
                 if let Some(old) = previous { desired_native.push(old["id"].clone()); }
-                if let Some(op) = install_operation(target, plugin, inv, &artifact, previous, receipt, repairing) {
+                if !version_is_current
+                    && let Some(mut op) = install_operation(target, plugin, inv, &artifact, previous, receipt, repairing)
+                {
+                    if replacement.is_some() {
+                        op["replaces_existing"] = json!(true);
+                        op["reason"] = json!("An installed copy already uses this name on Antigravity CLI");
+                    }
                     ops.push(op);
                 }
             }
@@ -2091,6 +2293,7 @@ fn applied_snapshot(
     receipts: &Value,
     left_out: Option<&[Value]>,
     skipped_removals: usize,
+    skipped_replacements: usize,
     applied: usize,
 ) -> Result<Value> {
     let mut result = snapshot(root, reg, receipts, false)?;
@@ -2098,10 +2301,11 @@ fn applied_snapshot(
         result["left_out"] = json!(left_out);
     }
     result["skipped_removals"] = json!(skipped_removals);
+    result["skipped_replacements"] = json!(skipped_replacements);
     result["applied"] = json!(applied);
     Ok(result)
 }
-/// Which automatic-sync toggle governs a planned operation.
+/// Which automatic-sync toggle governs a planned operation, or whether it needs review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoCategory {
     /// Installing a newly selected plugin, updating to a newer version/build, or reinstalling.
@@ -2110,11 +2314,15 @@ pub enum AutoCategory {
     Restore,
     /// Removing an unlisted plugin or a broken marketplace that uninstalls plugins.
     Remove,
+    /// Replacing an unowned copy requires explicit confirmation.
+    Replacement,
 }
 
 /// Classifies a planned operation for granular automatic-sync filtering.
 pub fn auto_category(op: &Value) -> AutoCategory {
-    if uninstalls(op) {
+    if op["replaces_existing"] == true {
+        AutoCategory::Replacement
+    } else if uninstalls(op) {
         AutoCategory::Remove
     } else if op["kind"] == "activate"
         || op["kind"] == "remove-marketplace"
@@ -2426,7 +2634,53 @@ fn put_install_receipt(receipts: &mut Value, op: &Value, native_id: &str, name: 
     Ok(key)
 }
 
-fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Result<Value> {
+fn apply_failure_summary(in_use: &BTreeSet<String>) -> String {
+    let details = "See Activity for details.";
+    let Some(first) = in_use.first() else {
+        return details.to_owned();
+    };
+    let harnesses = match in_use.len() {
+        1 => first.to_owned(),
+        2 => format!("{first} and {}", in_use.last().unwrap()),
+        n => format!("{first} and {} more harnesses", n - 1),
+    };
+    format!("Plugin files are in use on {harnesses}. Close the apps using them, then review and retry. {details}")
+}
+
+/// Keep the stale-source guard for removals. A stable no-op may carry an older archive
+/// digest after a version-only check, so prove that today's archive still offers that build.
+fn verify_removal_sources(
+    root: &Path,
+    reg: &Value,
+    receipts: &Value,
+    currency: &projects::Currency<'_>,
+    target: &Value,
+    inventory: &Value,
+) -> Result<()> {
+    let harness = str_field(target, "harness")?;
+    for plugin in reg["plugins"].as_array().context("plugins")?.iter().filter(|plugin|
+        plugin["targets"].as_array().is_some_and(|ids| ids.contains(&target["id"])))
+    {
+        let Err(stale) = currency.check(plugin, harness) else { continue };
+        let Some(artifact) = installed_stable_artifact(root, target, plugin, inventory, receipts) else {
+            return Err(stale);
+        };
+        let Some(verified) = currency.reverify(plugin) else { return Err(stale) };
+        let verified = verified.with_context(|| stale.to_string())?;
+        let adapter = verified.release.join("adapters").join(harness);
+        ensure!(verified.matches_checked_version(plugin)
+            && adapter.join("INSTALL.md").is_file()
+            && native::distribution_identity(harness, &adapter, &artifact)
+                .is_ok_and(|(name, version)| artifact["name"] == name && artifact["version"] == version),
+            "{stale:#}");
+    }
+    Ok(())
+}
+
+fn apply(
+    root: &Path, reg: &Value, receipts: &mut Value, payload: &Value,
+    reader: Option<&projects::ProjectReader<'_>>,
+) -> Result<Value> {
     let pid = str_field(payload, "plan_id")?;
     id(pid)?;
     // With `allow_blocked` the operations that are ready run and the blockers are reported
@@ -2439,6 +2693,10 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
     let skip_removals = match &payload["skip_removals"] {
         Value::Null => false,
         v => v.as_bool().context("skip_removals must be a boolean")?,
+    };
+    let skip_replacements = match &payload["skip_replacements"] {
+        Value::Null => false,
+        v => v.as_bool().context("skip_replacements must be a boolean")?,
     };
     let skip_install_update = match &payload["skip_install_update"] {
         Value::Null => false,
@@ -2460,6 +2718,12 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         "Plan has blockers; resolve them before applying"
     );
     let ops = plan["operations"].as_array().context("operations")?;
+    let replacements = ops.iter().filter(|op| auto_category(op) == AutoCategory::Replacement).count();
+    ensure!(
+        skip_replacements || replacements == 0
+            || payload["confirm_replacements"].as_u64() == Some(replacements as u64),
+        "Review and confirm the replacement of {replacements} existing Antigravity installations"
+    );
     // A plan that uninstalls runs only when the request names how many plugins it uninstalls:
     // a caller that has not read the plan, or does not know the field, removes nothing.
     // `confirm_removals` counts the operations; the refusal says how many plugins they take away.
@@ -2477,12 +2741,14 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         "This plan uninstalls {plugins} {noun}; review it and confirm the removals"
     );
     let skipped = if skip_removals { removals } else { 0 };
+    let skipped_replacements = if skip_replacements { replacements } else { 0 };
     let executed: Vec<&Value> = ops
         .iter()
         .filter(|o| match auto_category(o) {
             AutoCategory::InstallUpdate => !skip_install_update,
             AutoCategory::Restore => !skip_restore,
             AutoCategory::Remove => !skip_removals,
+            AutoCategory::Replacement => !skip_replacements,
         })
         .collect();
     if executed.is_empty() {
@@ -2492,6 +2758,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             receipts,
             allow_blocked.then_some(left_out.as_slice()),
             skipped,
+            skipped_replacements,
             0,
         );
     }
@@ -2524,7 +2791,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         ensure!(hash(&invs) == str_field(&plan, "inventory_hash")?,
             "Installed inventory changed; calculate a new plan");
     }
-    let currency = projects::Currency::new(reg);
+    let currency = projects::Currency::new(reg, reader);
     for target in &changed {
         let target_id = str_field(target, "id")?;
         if blocked_targets.contains_key(target_id) { continue; }
@@ -2541,11 +2808,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             if operations.iter().any(|op| uninstalls(op)) {
                 ensure!(!plan["blocked"].as_array().into_iter().flatten().any(|entry| entry["target_id"] == target_id),
                     "A wanted plugin is blocked; calculate a new plan before uninstalling");
-                for plugin in reg["plugins"].as_array().context("plugins")?.iter().filter(|plugin|
-                    plugin["targets"].as_array().is_some_and(|ids| ids.contains(&target["id"])))
-                {
-                    currency.check(plugin, str_field(target, "harness")?)?;
-                }
+                verify_removal_sources(root, reg, receipts, &currency, target, inventory)?;
             }
             for op in operations {
                 verify_operation_inputs(root, reg, &currency, target, op)?;
@@ -2581,6 +2844,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
     let journal = root.join("journal.json");
     let mut done = vec![];
     let mut deferred = vec![];
+    let mut in_use = BTreeSet::new();
     let mut busy_targets = BTreeSet::new();
     let mut refresh = BTreeSet::new();
     for &op in &executed {
@@ -2616,10 +2880,16 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             refresh.insert(target_id);
             let reason = format!("{error:#}");
             deferred.push(json!(format!("{subject}: {reason}")));
+            let files_in_use = native::files_in_use(&error);
+            if files_in_use {
+                in_use.insert(text(&target["name"]));
+            }
             if let Some(busy) = error.downcast_ref::<native::InUse>() {
                 let _ = holds::record(root, op, busy);
                 busy_targets.insert(target_id);
-            } else {
+            } else if !(files_in_use && target["harness"] == "codex" && op["kind"] == "remove") {
+                // A Codex cache removal affects a single native ID. Sharing violations can
+                // leave that copy pending while the remaining reviewed removals run.
                 blocked_targets.insert(target_id, format!("An earlier change on this target failed. {reason}"));
             }
             write(&journal, &json!({"plan_id":pid,"status":"running","completed":done,"blockers":left_out,"left_out":deferred}))?;
@@ -2661,7 +2931,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         // read during preflight. Reuse those observations when publishing remaining work.
         let publish = (|| {
             let observed = enabled_observations(reg, &inventories(root, reg, receipts, false)?)?;
-            let remaining = self::plan(root, reg, receipts, None, None, None, Some(observed))?;
+            let remaining = self::plan(root, reg, receipts, (None, None, None), Some(observed), reader)?;
             persist_plan(root, reg, &remaining, (None, None, None), None)
         })();
         if let Err(error) = publish {
@@ -2669,12 +2939,18 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         }
     }
     if done.is_empty() && !allow_blocked {
-        bail!("{message}");
+        let recovery = apply_failure_summary(&in_use);
+        let summary = format!("0 changes applied. {} left out. {recovery}", all_left_out.len());
+        return Err(ApplyFailure { summary, detail: message }.into());
     }
     let mut result = applied_snapshot(root, reg, receipts,
-        (allow_blocked || !all_left_out.is_empty()).then_some(all_left_out.as_slice()), skipped, done.len())?;
+        (allow_blocked || !all_left_out.is_empty()).then_some(all_left_out.as_slice()),
+        skipped, skipped_replacements, done.len())?;
     result["status"] = json!(status);
     result["failures"] = json!(deferred);
+    if !deferred.is_empty() {
+        result["failure_summary"] = json!(apply_failure_summary(&in_use));
+    }
     Ok(result)
 }
 fn maintenance(root: &Path, reg: &Value, receipts: &Value, p: &Value) -> Result<Value> {
@@ -3044,7 +3320,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_category_maps_install_restore_and_removal_operations() {
+    fn auto_category_maps_install_restore_removal_and_reviewed_replacement_operations() {
         assert_eq!(
             auto_category(&json!({"kind":"install","reason":"Missing desired distribution"})),
             AutoCategory::InstallUpdate
@@ -3052,6 +3328,10 @@ mod tests {
         assert_eq!(
             auto_category(&json!({"kind":"update","reason":"Reconcile desired artifact"})),
             AutoCategory::InstallUpdate
+        );
+        assert_eq!(
+            auto_category(&json!({"kind":"update","replaces_existing":true})),
+            AutoCategory::Replacement
         );
         assert_eq!(
             auto_category(&json!({"kind":"activate","reason":"Reconcile desired artifact"})),

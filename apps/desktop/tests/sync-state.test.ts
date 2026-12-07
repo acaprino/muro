@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appliedMessage, applyRequest, checkedLine, chipOf, executedOf, nameList, noteOf, noteShown, reasonOf, timesLine } from '../src/pages/sync/words.ts';
+import { cellState, mustReview, unlisted } from '../src/model.ts';
 import type { SyncHeadline } from '../src/model.ts';
 import type { Operation, Plan, Plugin, Snapshot, Target } from '../src/types.ts';
 
@@ -74,6 +75,27 @@ test('blockers and removals together: allow_blocked and the removal choice both 
   assert.deepEqual(applyRequest(p, 'skip')!.payload, { plan_id: 'plan-1', allow_blocked: true, skip_removals: true });
 });
 
+test('Antigravity replacement goes through review while other changes can run', () => {
+  const replacement = { ...op('update'), replaces_existing: true, previous_id: 'pkg' };
+  const install = op('install', 'Other', 'other');
+  const p = plan([replacement, install]);
+  assert.equal(mustReview(p, p), true, 'a visible replacement still needs confirmation');
+  assert.deepEqual(applyRequest(p, 'confirm')?.payload, { plan_id: 'plan-1', confirm_replacements: 1 });
+  assert.deepEqual(applyRequest(p, 'skip'), {
+    payload: { plan_id: 'plan-1', skip_replacements: true },
+    progress: { names: 'Other', total: 1 },
+  });
+  assert.equal(applyRequest(plan([replacement]), 'skip'), null);
+  assert.equal(appliedMessage(p, { applied: 1, skipped_replacements: 1 }), '1 change applied. 1 replacement left for review.');
+
+  const agy = { ...target('t1', 'Antigravity CLI'), harness: 'antigravity' };
+  const s = snapshot(recorded(), [agy]);
+  s.inventory[0]!.plugins[0]!.managed = false;
+  assert.deepEqual(cellState(plugin, agy, s, p), { kind: 'replace', from: '1', to: '2' });
+  assert.equal(unlisted(s).length, 1, 'show the installed copy until a current plan shows the replacement');
+  assert.deepEqual(unlisted(s, p), [], 'the action for the installed copy is in its plugin row');
+});
+
 test('what an apply says: the changes applied, the removals left out and the blockers left out', () => {
   assert.equal(appliedMessage(plan([op('install')]), {}), '1 change applied.');
   assert.equal(appliedMessage(plan([op('install'), op('update')]), { skipped_removals: 0 }), '2 changes applied.');
@@ -86,7 +108,15 @@ test('what an apply says: the changes applied, the removals left out and the blo
     applied: 1,
     left_out: ['Antigravity plugin in use'],
     failures: ['Antigravity plugin in use'],
-  }), '1 change applied. 1 left out. Antigravity plugin in use');
+  }), '1 change applied. 1 left out. See Activity for details.');
+});
+
+test('a sync notice shows the recovery step once and leaves command output in Activity', () => {
+  const commandError = 'Harness command failed: Impossibile accedere al file. (os error 32)\nCaused by: a long diagnostic';
+  const failures = Array<string>(8).fill(commandError);
+  const failure_summary = 'Plugin files are in use on Antigravity CLI and Codex CLI. Close the apps using them, then review and retry. See Activity for details.';
+  assert.equal(appliedMessage(plan([]), { applied: 0, left_out: failures, failures, failure_summary }),
+    `0 changes applied. 8 left out. ${failure_summary}`);
 });
 
 // ---------- the note ----------

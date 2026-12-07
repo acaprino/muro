@@ -76,7 +76,9 @@ fn failed(id: &str, path: &str, error: &str) -> Value {
 /// or the reason it cannot be read. A file that is gone is not worth a factory run.
 fn summary(factory: &Factory, data: &Path, id: &str, path: &str) -> Result<Value> {
     if !Path::new(path).is_file() {
-        return Ok(failed(id, path, &missing(path)));
+        let mut shown = failed(id, path, &missing(path));
+        shown["missing"] = json!(!Path::new(path).try_exists()?);
+        return Ok(shown);
     }
     let read = factory.project_info(Path::new(path), &cache_dir(data), true)?;
     if let Some(error) = read["error"].as_str() {
@@ -147,8 +149,8 @@ fn discard_unpack(data: &Path, registry: &Value, file: &Path) {
 
 /// `open_project {path}`: a project file from anywhere. The factory reads it first; a file that is not a
 /// project is refused with its reason and listed nowhere. The project is listed under its plugin's slug,
-/// where it is (it is not copied). Opened again, it is the same entry; another file with the same slug is
-/// refused, since a plugin of that name is one project.
+/// where it is. Opening the same slug from a new path rebinds a missing file.
+/// Two present files of the same slug still conflict.
 pub fn open(data: &Path, payload: &Value) -> Result<Value> {
     open_with_registry_wait(data, payload, Duration::ZERO)
 }
@@ -171,6 +173,10 @@ pub(crate) fn open_with_registry_wait(data: &Path, payload: &Value, wait: Durati
         bail!("{error}");
     }
     let slug = read["plugin"]["slug"].as_str().context("The project names no plugin")?.to_owned();
+    if let Some(expected) = payload.get("expected_id") {
+        let expected = expected.as_str().context("Choose the id of the project to locate")?;
+        ensure!(expected == slug, "This file contains {slug}. Choose the project file for {expected}.");
+    }
     let mut shown = read;
     crate::cli::retry_while_busy(wait, Duration::from_millis(250), || update(data, |current| {
         let items = listed(current);
@@ -180,10 +186,14 @@ pub(crate) fn open_with_registry_wait(data: &Path, payload: &Value, wait: Durati
             return Ok(None);
         }
         if let Some(taken) = items.iter().find(|p| p["id"] == slug.as_str()) {
-            bail!(
-                "A project for {slug} is already listed: remove it from the list first, or open that one ({})",
-                taken["path"].as_str().unwrap_or("")
-            );
+            let old = taken["path"].as_str().context("A project needs a path")?;
+            ensure!(!Path::new(old).try_exists()?,
+                "A project for {slug} is already listed: remove it from the list first, or open that one ({old})");
+            let digest = shown["digest"].as_str().context("The factory gave no project digest")?.to_owned();
+            shown["id"] = json!(slug);
+            shown["path"] = json!(path);
+            shown["relocated"] = json!(true);
+            return Ok(Some(("relocate_project", json!({"id":slug,"path":path,"digest":digest}))));
         }
         shown["id"] = json!(slug);
         shown["path"] = json!(path);
@@ -250,7 +260,20 @@ pub fn extract_plugin(data: &Path, payload: &Value) -> Result<Value> {
                 "The checked plugin changed. Reopen Export to choose its current version.");
         ensure!(archive["harnesses"].as_array().is_some_and(|kinds| kinds.contains(&payload["harness"])),
                 "This project file has no export for the selected harness");
-        extract_file(data, &current["settings"], Path::new(path), payload, Some(digest))
+        let path = Path::new(path);
+        // Stable Sync checks remember the last verified build when only the archive bytes change.
+        let refreshed;
+        let digest = if plugin["policy"] == "stable" && list::file_digest(path)? != digest {
+            let verified = Factory::from_settings(&current["settings"])?
+                .verified_build(path, &cache_dir(data))?;
+            ensure!(verified.matches_checked_version(plugin),
+                "The project file changed. Check for updates in Sync before exporting it.");
+            refreshed = verified.digest;
+            refreshed.as_str()
+        } else {
+            digest
+        };
+        extract_file(data, &current["settings"], path, payload, Some(digest))
     })
 }
 

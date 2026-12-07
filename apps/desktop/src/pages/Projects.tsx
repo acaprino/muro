@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Badge, Button, Cluster, Column, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Heading, Icon, Page, Split, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '@acaprino/sigrid/primitives';
 import { Dialog, Empty } from '@acaprino/sigrid/components';
-import type { ProjectInfo, ProjectSummary, Snapshot } from '../types.ts';
+import type { ProjectFile, ProjectInfo, ProjectSummary, Snapshot } from '../types.ts';
 import { useRegistry } from '../state/registry.tsx';
 import { useProject } from '../state/useProject.tsx';
 import { useFocusKept, useNotify } from '@acaprino/imago';
@@ -16,8 +16,9 @@ import { useJobs } from './project/write/useJobs.tsx';
 import { countsOf } from './project/lines.ts';
 
 const fileOf = (path: string): string => path.split(/[\\/]/).pop() || path;
-/** The ids of a list of projects, in one order, as one string to compare. */
-const idsOf = (projects: readonly { id: string }[]): string => projects.map(p => p.id).sort().join('\n');
+/** The saved list changes when a project's id or its archive path changes. */
+const filesKey = (projects: readonly ProjectFile[]): string =>
+  projects.map(p => JSON.stringify([p.id, p.path])).sort().join('\n');
 
 /** The Projects tab: the list of project files, and the workspace of the open one. The list reads `projects`, a project `project {id}`; a file is added through the
  * shell's file dialog (`pick_file`, then `open_project`) and taken off the list with `remove_project` (the entry only, never the file). A new project is made by an AI run
@@ -33,7 +34,7 @@ export function Projects() {
   const { settled } = useJobs();
   const { cache } = project;
   // The projects the registry lists: another window or the tray that adds or takes away a file moves them.
-  const ids = idsOf(snapshot?.registry.projects ?? []);
+  const ids = filesKey(snapshot?.registry.projects ?? []);
   // The list the window last read, while nothing moved since: coming back to the tab reads nothing (each summary is a Python process).
   const kept = cache.list;
   const lastListRead = React.useRef<{ settled: number; ids: string } | null>(kept ? { settled: kept.settled, ids: kept.ids } : null);
@@ -60,7 +61,7 @@ export function Projects() {
   // Keep the last list ready for Back. A job or edit invalidates its summaries, but those reads
   // can wait until the list is visible instead of delaying the open project's own refresh.
   // The registry's projects moved since the last reading and the list does not show them as they are now: read again, once for each such move.
-  const shown = list ? idsOf(list) : null;
+  const shown = list ? filesKey(list) : null;
   React.useEffect(() => {
     const at = lastListRead.current;
     if (openId === null && (at?.settled !== settled || (at.ids !== ids && shown !== ids))) void loadList();
@@ -97,7 +98,7 @@ function ProjectList({ list, error, loadList, showOpened }: {
   const notify = useNotify();
   const { blocked, running } = useJobs();
   const [noPicker, setNoPicker] = React.useState(false);
-  const [opening, setOpening] = React.useState(false);
+  const [opening, setOpening] = React.useState<{ projectId?: string } | null>(null);
   const [making, setMaking] = React.useState(false);
   const [removal, setRemoval] = React.useState<{ open: boolean; target: ProjectSummary | null }>({ open: false, target: null });
   const [removing, setRemoving] = React.useState(false);
@@ -111,8 +112,8 @@ function ProjectList({ list, error, loadList, showOpened }: {
   // One AI run goes at a time: while one does, a new project is not offered, and the button says why.
   const busy = busyReason(running);
 
-  async function openFile(): Promise<void> {
-    setOpening(true);
+  async function openFile(expected?: ProjectSummary): Promise<void> {
+    setOpening({ projectId: expected?.id });
     try {
       let path: string | null;
       try { path = await pickProjectFile(request); }
@@ -123,12 +124,15 @@ function ProjectList({ list, error, loadList, showOpened }: {
         return;
       }
       if (!path) return;
-      const added = await request<ProjectSummary>('open_project', { path });
-      if (!latest.current?.registry.projects?.some(project => project.id === added.id)) void reload();
+      const added = await request<ProjectSummary>('open_project', { path, ...(expected ? { expected_id: expected.id } : {}) });
+      const alreadyListed = latest.current?.registry.projects?.some(project => project.id === added.id);
+      if (added.relocated || !alreadyListed) void reload();
       await showOpened(added);
-      notify(`${nameOf(added)} added to your list.`);
+      if (added.relocated) notify(`${nameOf(added)} linked to its new location.`);
+      else if (!alreadyListed) notify(`${nameOf(added)} added to your list.`);
+      if (expected) heading.current?.focus();
     } catch (e) { notify(message(e), { kind: 'error' }); }
-    finally { setOpening(false); }
+    finally { setOpening(null); }
   }
 
   /** The entry goes, never the file. A save the service refuses because the registry moved behind the page's back is sent once more with the revision read again. */
@@ -150,7 +154,8 @@ function ProjectList({ list, error, loadList, showOpened }: {
   // state, and the head keeps only the other way in: each button once on the page.
   const empty = list !== null && !list.length;
   const newProject = <Button ref={newButton} disabled={busy !== null} disabledReason={busy ?? undefined} onClick={() => setMaking(true)}><Icon name="plus" />New project…</Button>;
-  const openButton = noPicker ? null : <Button variant="outline" loading={opening} loadingText="Opening the project file…" onClick={() => void openFile()}>Open project file…</Button>;
+  const openButton = noPicker ? null : <Button variant="outline" loading={opening !== null && !opening.projectId}
+    disabled={!!opening?.projectId} loadingText="Opening the project file…" onClick={() => void openFile()}>Open project file…</Button>;
   let body: React.ReactNode;
   if (list === null && error) body = <Empty title="Projects could not be read" description={error} action={<Button variant="outline" onClick={() => void loadList()}>Try again</Button>} />;
   else if (list === null) body = <Text as="p" variant="muted" role="status">Reading the projects…</Text>;
@@ -170,6 +175,11 @@ function ProjectList({ list, error, loadList, showOpened }: {
             p={p}
             busyReason={blocked(p.id)}
             deleteReason={blocked(p.id)}
+            locate={p.missing && !noPicker ? (
+              <Button variant="outline" size="sm" aria-label={`Locate file for ${nameOf(p)}`}
+                loading={opening?.projectId === p.id} disabled={opening !== null && opening.projectId !== p.id}
+                onClick={() => void openFile(p)}>Locate file…</Button>
+            ) : null}
             onOpen={() => project.open(p.id)}
             onRebuild={() => setRebuilding({ open: true, target: p })}
             onRemove={() => setRemoval({ open: true, target: p })}
@@ -209,7 +219,8 @@ function ProjectList({ list, error, loadList, showOpened }: {
         open={removal.open}
         onOpenChange={open => { if (!open && !removing) setRemoval(r => ({ ...r, open: false })); }}
         title={asked ? `Remove ${nameOf(asked)} from your list?` : 'Remove from your list?'}
-        description={asked ? `Only the entry goes: the file stays where it is (${asked.path}) and you can open it again.${installed ? ' Its installed plugin stays as it is; Sync shows it as changed until the project is in your list again.' : ''}` : undefined}
+        description={asked?.missing ? 'Remove the saved path from Projects. Sync manages the installed plugin separately.'
+          : asked ? `Only the entry goes: the file stays where it is (${asked.path}) and you can open it again.${installed ? ' Its installed plugin stays as it is; Sync shows it as changed until the project is in your list again.' : ''}` : undefined}
         footer={asked ? (
           <>
             <Button variant="outline" disabled={removing} onClick={() => setRemoval(r => ({ ...r, open: false }))}>Cancel</Button>
@@ -233,7 +244,7 @@ function ProjectList({ list, error, loadList, showOpened }: {
 /** One project file of the list: its name (which opens it), its version, its file and what it holds; or, for a file that cannot be read, why. What takes it away
  * ("Remove from list…", "Delete…") is in its More menu, not beside its name as the row's only buttons. "Delete…" is off while an AI run is changing the project
  * (`deleteReason` says why). */
-function ProjectRow({ p, busyReason: busy, deleteReason, onOpen, onRebuild, onRemove, onDelete }: { p: ProjectSummary; busyReason: string | null; deleteReason: string | null; onOpen: () => void; onRebuild: () => void; onRemove: () => void; onDelete: () => void }) {
+function ProjectRow({ p, busyReason: busy, deleteReason, locate, onOpen, onRebuild, onRemove, onDelete }: { p: ProjectSummary; busyReason: string | null; deleteReason: string | null; locate: React.ReactNode; onOpen: () => void; onRebuild: () => void; onRemove: () => void; onDelete: () => void }) {
   const name = nameOf(p), counts = countsOf(p);
   const upgrade = !p.error ? exporterUpgrade(p) : null;
   return (
@@ -246,15 +257,16 @@ function ProjectRow({ p, busyReason: busy, deleteReason, onOpen, onRebuild, onRe
               : <Button variant="link" size="inline" onClick={onOpen}><Text truncate>{name}</Text></Button>}
             {!p.error && p.plugin?.version ? <Text variant="note">{p.plugin.version}</Text> : null}
             {!p.error && upgrade?.builtWith ? <Text variant="note">· Muro {upgrade.builtWith}</Text> : null}
-            {p.error ? <Badge tone="danger">Cannot be read</Badge> : null}
+            {p.error ? <Badge tone="danger">{p.missing ? 'File missing' : 'Cannot be read'}</Badge> : null}
             {upgrade?.needed ? <Badge tone="warning" title={`Re-export with ${upgrade.current ? `Muro ${upgrade.current}` : 'this Muro'} without AI or cost`}>Exporter update</Badge> : null}
           </Cluster>
           <Text variant="note" mono truncate title={p.path}>{p.path}</Text>
-          {p.error ? <Text tone="danger">{p.error}</Text> : counts ? <Text variant="note">{counts}</Text> : null}
+          {p.missing ? null : p.error ? <Text tone="danger">{p.error}</Text> : counts ? <Text variant="note">{counts}</Text> : null}
         </Column>
       </TableCell>
       <TableCell align="end">
         <Cluster justify="end" wrap={false}>
+          {locate}
           {upgrade?.needed && p.digest ? (
             <GatedButton off={busy} variant="outline" size="sm" onClick={onRebuild}><Icon name="refresh" />Rebuild (no AI)</GatedButton>
           ) : null}
@@ -267,7 +279,7 @@ function ProjectRow({ p, busyReason: busy, deleteReason, onOpen, onRebuild, onRe
                 <DropdownMenuItem disabled={busy !== null} title={busy ?? undefined} onSelect={onRebuild}><Icon name="refresh" />Rebuild (no AI)…</DropdownMenuItem>
               ) : null}
               <DropdownMenuItem onSelect={onRemove}><Icon name="minus" />Remove from list…</DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" disabled={deleteReason !== null} title={deleteReason ?? undefined} onSelect={onDelete}><Icon name="delete" />Delete…</DropdownMenuItem>
+              {p.missing ? null : <DropdownMenuItem variant="destructive" disabled={deleteReason !== null} title={deleteReason ?? undefined} onSelect={onDelete}><Icon name="delete" />Delete…</DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
         </Cluster>

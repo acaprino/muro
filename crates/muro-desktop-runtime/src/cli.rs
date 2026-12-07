@@ -257,8 +257,9 @@ impl Client {
                         let result = if value["ok"] == true {
                             Ok(value["result"].clone())
                         } else {
-                            Err(value["error"]
+                            Err(value["error_summary"]
                                 .as_str()
+                                .or_else(|| value["error"].as_str())
                                 .unwrap_or("CLI request failed")
                                 .into())
                         };
@@ -387,7 +388,13 @@ pub fn serve(data: &Path) -> Result<()> {
                 });
             let value = match response {
                 Ok(value) => json!({"id":id,"ok":true,"result":value}),
-                Err(error) => json!({"id":id,"ok":false,"error":format!("{error:#}")}),
+                Err(error) => {
+                    let mut reply = json!({"id":id,"ok":false,"error":format!("{error:#}")});
+                    if let Some(failed) = error.downcast_ref::<muro_registry::service::ApplyFailure>() {
+                        reply["error_summary"] = json!(failed.summary);
+                    }
+                    reply
+                }
             };
             emit(value);
         }));

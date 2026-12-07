@@ -36,7 +36,7 @@ export function pluginState(plugin:Plugin,snapshot:Snapshot):PluginStatus {
 /** `unavailable`: the plugin has no version for the harness of the target (its source ships none and nothing was adapted), so there is nothing to install there; `reason`, when the plan
  * says it, is why. `adapt-again`: its build for that harness was made without the custom instructions it has now (`from`: 'never' when no build of it was adapted by Muro). `blocked`: the current
  * plan holds it back, with the service's reason. `disabled`: installed and turned off in the harness. */
-export type CellKind = 'ok'|'install'|'update'|'reinstall'|'activate'|'remove'|'unavailable'|'adapt-again'|'blocked'|'disabled'|'source-error'|'changes'|'unscanned'|'unknown'|'paused'|'none';
+export type CellKind = 'ok'|'install'|'update'|'replace'|'reinstall'|'activate'|'remove'|'unavailable'|'adapt-again'|'blocked'|'disabled'|'source-error'|'changes'|'unscanned'|'unknown'|'paused'|'none';
 export interface CellStatus { kind:CellKind; from?:string; to?:string; reason?:string; count?:number }
 const cell=(kind:CellKind,from?:string,to?:string):CellStatus=>({kind,...(from?{from}:{}),...(to?{to}:{})});
 /** The operation kinds the service plans: each one is a change waiting to be applied. */
@@ -49,6 +49,7 @@ export function cellState(plugin:Plugin,target:Target,snapshot:Snapshot,plan:Pla
   const operations=currentPlan(snapshot,plan)?.operations.filter(o=>o.target_id===target.id&&o.plugin_id===plugin.id);
   if(operations && operations.length > 1) return {kind:'changes',count:operations.length};
   const op=operations?.[0];
+  if(op?.replaces_existing) return cell('replace',op.from_version,op.to_version);
   if(op) return CHANGES.has(op.kind)?cell(op.kind as CellKind,op.from_version,op.to_version):cell('unknown');
   if(!wantedHere) return cell('none');
   const instructions=instructionsOf(plugin,snapshot);
@@ -101,7 +102,10 @@ export function syncSummary(snapshot:Snapshot,plan:Plan|null):SyncSummary {
   const checked=currentPlan(snapshot,plan),record=checked?null:recorded(snapshot);
   if(!checked&&!record) return empty(snapshot.sync.last_check&&snapshot.sync.revision!==snapshot.registry.revision?(snapshot.sync.installed_since?'installed':'changed'):'not-checked');
   const byKind:Record<string,number>={};
-  for(const o of checked?.operations??[]) byKind[o.kind]=(byKind[o.kind]||0)+1;
+  for(const o of checked?.operations??[]) {
+    const kind=o.replaces_existing?'replace':o.kind;
+    byKind[kind]=(byKind[kind]||0)+1;
+  }
   const archivedErrors=snapshot.registry.plugins.filter(p=>p.project_source_error && snapshot.registry.targets.some(t=>t.enabled&&p.targets.includes(t.id))).length;
   const operations=checked?checked.operations.length:record!.pending!,blockers=checked?checked.blockers.length:record!.blockers??0,errors=snapshot.sync.errors??0;
   return {kind:operations?'changes':blockers?'blocked':'ok',operations,blockers,errors,projects:archivedErrors,byKind};
@@ -122,11 +126,12 @@ export function harnessWarnings(snapshot:Snapshot):{target:Target;message:string
 /** Whether two plans ask for the same operations on the same builds, in any order. */
 export function sameOperations(a:Plan|null,b:Plan|null):boolean {
   if(!a||!b||a.operations.length!==b.operations.length) return false;
-  const key=(o:Operation)=>JSON.stringify([o.target_id,o.plugin_id,o.name,o.kind,o.from_version,o.to_version,o.artifact?.digest]),left=a.operations.map(key).sort(),right=b.operations.map(key).sort();
+  const key=(o:Operation)=>JSON.stringify([o.target_id,o.plugin_id,o.name,o.kind,o.from_version,o.to_version,o.artifact?.digest,o.previous_id,o.replaces_existing===true]),left=a.operations.map(key).sort(),right=b.operations.map(key).sort();
   return left.every((k,i)=>k===right[i]);
 }
 /** Whether an operation uninstalls plugins: a `remove`, or a broken marketplace that takes plugins with it (the service's `uninstalls`). It waits for the person's confirmation. */
 export const uninstalls=(o:Operation):boolean=>o.kind==='remove'||(o.kind==='remove-marketplace'&&!!o.plugins?.length);
+export const replacementCount=(plan:Plan):number=>plan.operations.filter(o=>o.replaces_existing).length;
 /** What a plan removes: `total` is its operations that uninstall (the number `confirm_removals` names); `missing` of them clear a record whose files are gone (`present === false`: an operation without the field is a real uninstall), `uninstall` is the plugins the others take away (a broken marketplace takes all of its own). */
 export function removals(plan:Plan):{total:number;uninstall:number;missing:number} {
  const gone=plan.operations.filter(uninstalls),missing=gone.filter(o=>o.kind==='remove'&&o.present===false).length;
@@ -139,18 +144,34 @@ export function removalLabel(plan:Plan):string {
  if(!total) return `Apply ${plural(plan.operations.length,'change')}`;
  return uninstall&&missing?`Apply, uninstall ${uninstall} and clear ${missing} without files`:missing?`Apply and clear ${plural(missing,'record')} without files`:`Apply and uninstall ${plural(uninstall,'plugin')}`;
 }
-/** The body of `apply` for a stored plan. A plan with removals sends `confirm_removals` (their number: the person read it) when the choice is `confirm`, or `skip_removals` when it is `skip`; a plan without removals sends neither. `allow_blocked` goes with blockers. */
+/** The reviewed plan carries the exact counts of operations the person confirmed or chose to skip. */
 export function applyPayload(plan:Plan,choice:'confirm'|'skip'):Record<string,unknown> {
  const {total}=removals(plan);
- return {plan_id:plan.id,...(plan.blockers.length?{allow_blocked:true}:{}),...(total?choice==='skip'?{skip_removals:true}:{confirm_removals:total}:{})};
+ const replacements=replacementCount(plan);
+ return {
+   plan_id:plan.id,
+   ...(plan.blockers.length?{allow_blocked:true}:{}),
+   ...(total?(choice==='skip'?{skip_removals:true}:{confirm_removals:total}):{}),
+   ...(replacements?(choice==='skip'?{skip_replacements:true}:{confirm_replacements:replacements}):{}),
+ };
 }
 /** What the notice says after an apply: the changes it applied, and the removals it left out (`skipped`, from the service's answer). */
 export const appliedNotice=(applied:number,skipped=0):string=>`${plural(applied,'change')} applied.${skipped?` ${plural(skipped,'removal')} left out.`:''}`;
 /** Whether Apply all must open the review sheet instead of applying: a fresh plan that has blockers, nothing to do, a removal or a broken marketplace to take out of a harness (the sheet names what goes with it), or is not what was shown, was not seen as it is. A removal is never applied without the person's confirmation in the sheet. */
-export const mustReview=(shown:Plan|null,fresh:Plan):boolean=>!!fresh.blockers.length||!fresh.operations.length||removals(fresh).total>0||fresh.operations.some(o=>o.kind==='remove-marketplace')||!sameOperations(shown,fresh);
-/** Removable plugins outside the list on enabled harnesses that were read completely. `index` is their place in the inventory. */
-export function unlisted(snapshot:Snapshot):{target:Target;plugin:InstalledPlugin;index:number}[] {
-  return snapshot.registry.targets.filter(t=>t.enabled).flatMap(target=>{const inventory=snapshot.inventory.find(i=>i.target_id===target.id);return inventory?.complete?inventory.plugins.map((plugin,index)=>({target,plugin,index})).filter(u=>!u.plugin.removal_protected&&!inList(snapshot,target,u.plugin)):[];});
+export const mustReview=(shown:Plan|null,fresh:Plan):boolean=>!!fresh.blockers.length||!fresh.operations.length||removals(fresh).total>0||fresh.operations.some(o=>o.kind==='remove-marketplace'||o.replaces_existing)||!sameOperations(shown,fresh);
+/** The current plan places the replacement action next to the desired plugin. */
+export const replacementFor=(plan:Plan|null,targetId:string,nativeId:string):Operation|undefined=>
+  plan?.operations.find(o=>o.replaces_existing&&o.target_id===targetId&&o.previous_id===nativeId);
+/** The installed copy with a pending replacement can be reviewed from its managed row in Sync. */
+export function unlisted(snapshot:Snapshot,plan:Plan|null=null):{target:Target;plugin:InstalledPlugin;index:number}[] {
+  const checked=currentPlan(snapshot,plan);
+  return snapshot.registry.targets.filter(t=>t.enabled).flatMap(target=>{
+    const inventory=snapshot.inventory.find(i=>i.target_id===target.id);
+    if(!inventory?.complete) return [];
+    return inventory.plugins.map((plugin,index)=>({target,plugin,index})).filter(({plugin})=>
+      !plugin.removal_protected&&!inList(snapshot,target,plugin)
+      &&!replacementFor(checked,target.id,plugin.id));
+  });
 }
 /** What "Uninstall, asking first" does to one plugin outside the list, as far as a plan of this revision says: `planned` when the plan removes it (it waits for the review sheet's confirmation),
  * `held` when the plan removes nothing on that harness because something there is not ready (a harness with a blocker gets no removal), `unchecked` with no plan of this revision. */

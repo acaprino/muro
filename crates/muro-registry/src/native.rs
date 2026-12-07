@@ -154,6 +154,16 @@ impl std::fmt::Display for InUse {
     }
 }
 impl std::error::Error for InUse {}
+
+/// A sharing violation from a native command, including an Antigravity replacement already
+/// recognized above. The Windows error number survives translation of the command output.
+pub fn files_in_use(error: &anyhow::Error) -> bool {
+    error.is::<InUse>() || error.chain().any(|cause| {
+        let message = cause.to_string();
+        message.starts_with(REFUSED) && message.contains("(os error 32)")
+    })
+}
+
 /// Why a plan holds `plugin` back: the sessions that had it in use at the last try are still running.
 pub fn held(plugin: &str, sessions: &[Session]) -> String {
     if sessions.is_empty() {
@@ -709,11 +719,20 @@ pub fn valid_name(h: &str, name: &str) -> bool {
         || matches!(h, "pi" | "opencode")
 }
 pub fn identity(h: &str, artifact: &Path) -> Result<(String, String)> {
-    let manifest = manifest(h)?;
+    let manifest = artifact.join(manifest(h)?);
     let v: Value = if h == "hermes" {
-        serde_yaml::from_slice(&fs::read(artifact.join(manifest))?)?
+        serde_yaml::from_slice(&fs::read(manifest)?)?
+    } else if h == "codex"
+        && let Ok(portable) = read(&artifact.join("plugin.json"))
+        && (portable["extensions"]["com.openai"].is_object()
+            || portable["$schema"].as_str().is_some_and(|schema| {
+                schema.starts_with("https://agent-plugins.org/schemas/")
+                    && schema.ends_with("/plugin.schema.json")
+            }))
+    {
+        portable
     } else {
-        read(&artifact.join(manifest))?
+        read(&manifest)?
     };
     let name = str_field(&v, "name")?.to_owned();
     ensure!(valid_name(h, &name), "Invalid native plugin name");
@@ -964,8 +983,7 @@ pub fn install(
             None,
         )?;
     } else if h == "antigravity" {
-        // agy copies the folder itself and replaces a plugin of the same name without a word (agy 1.5.19): the
-        // plan never asks it to over a copy that is not Muro's.
+        // agy replaces a same-name copy directly. The plan requires review for an unowned copy.
         let installed = run(target, &["plugin".into(), "install".into(), artifact.to_string_lossy().into_owned()]);
         if let Err(error) = installed {
             if !moved_aside_refused(&error) {

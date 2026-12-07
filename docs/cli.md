@@ -496,6 +496,9 @@ release's `sources.json` plugin slug and version and its capability ids must equ
 built from it" and what differs; a project with no release has nothing to disagree with. The desktop runs it
 before it installs a project's plugin.
 
+`muro project version FILE.mp` reads the plugin slug and build version from the archive manifests for
+update discovery, without unpacking the project.
+
 `muro project verify FILE.mp --build-info [--cache DIR]` requires a built release. It checks that
 release and returns `{"verified": true, "digest": "...", "slug": "...", "version": "..."}`.
 The digest identifies the complete archive and the version identifies its plugin. This is the check

@@ -12,7 +12,7 @@ import { focusContent } from '@acaprino/imago';
 import { Badge, Button, Cluster, Column, Heading, Icon, Text } from '@acaprino/sigrid/primitives';
 import { Dialog } from '@acaprino/sigrid/components';
 import type { Operation, Review } from '../../types.ts';
-import { removalLabel, removals } from '../../model.ts';
+import { removalLabel, removals, replacementCount } from '../../model.ts';
 import { plural } from '../../words.ts';
 import { useRegistry } from '../../state/registry.tsx';
 import { RefusalLine } from '../project/write/HarmonizeDialog.tsx';
@@ -20,12 +20,14 @@ import { useSync } from './useSync.tsx';
 import { reasonOf, WARNINGS_TITLE, type Choice } from './words.ts';
 
 const KINDS: Record<string, string> = { install: 'Install', update: 'Update', reinstall: 'Reinstall', activate: 'Activate', remove: 'Remove', 'remove-marketplace': 'Remove' };
+const kindOf = (o: Operation): string => o.replaces_existing ? 'Replace' : KINDS[o.kind] ?? o.kind;
 /** What an operation changes: a plugin by its name; a marketplace the harness cannot load, said as such. */
 const subjectOf = (o: Operation): string => (o.kind === 'remove-marketplace' ? `The broken marketplace ${o.name}` : o.name);
 /** The versions an operation moves between, whether the entry it removes has its files, and why the service planned it. */
 const detailOf = (o: Operation): string => {
   if (o.kind === 'remove-marketplace') return [o.reason, o.plugins?.length ? `With it: ${o.plugins.join(', ')}` : ''].filter(Boolean).join(' · ');
-  const versions = o.kind === 'remove' ? o.from_version : o.kind === 'update' ? `${o.from_version} → ${o.to_version}` : o.to_version;
+  const versions = o.kind === 'remove' ? o.from_version : (o.kind === 'update' || o.replaces_existing)
+    ? `${o.from_version || 'Version unknown'} → ${o.to_version}` : o.to_version;
   return [versions, o.present === false ? 'files missing' : '', reasonOf(o)].filter(Boolean).join(' · ');
 };
 /** What the removals of a plan do, beside its buttons. */
@@ -46,6 +48,8 @@ export function ReviewSheet() {
   if (!review) return null;
 
   const plan = review.plan, ops = plan.operations, gone = removals(plan);
+  const replacements = replacementCount(plan);
+  const needsConfirmation = gone.total + replacements;
   const targets = snapshot?.registry.targets ?? [];
   const scope = review.target_id ? targets.find(t => t.id === review.target_id)?.name ?? 'this harness' : null;
   const plugin = review.plugin_id ? snapshot?.registry.plugins.find(p => p.id === review.plugin_id)?.name ?? review.plugin_id : null;
@@ -64,24 +68,31 @@ export function ReviewSheet() {
     confirmed.current = review;
     void sync.apply({ choice });
   };
+  let confirmLabel = removalLabel(plan);
+  if (replacements) {
+    const copies = plural(replacements, 'installed copy', 'installed copies');
+    if (gone.total) confirmLabel = `${confirmLabel} and replace ${copies}`;
+    else confirmLabel = `${replacements === ops.length ? 'Replace' : 'Apply and replace'} ${copies}`;
+  }
+  if (plugin && ops.length === 1) confirmLabel = `${kindOf(ops[0]!)} ${plugin}`;
   const footer = (
     // Three buttons whose words count what they do: they wrap where the panel has no room for them on one line.
     <Cluster justify="end">
       <Button variant="outline" onClick={() => sync.closeReview()}>{ops.length ? 'Cancel' : 'Close'}</Button>
-      {gone.total > 0 && ops.length > gone.total ? (
+      {needsConfirmation > 0 && ops.length > needsConfirmation ? (
         <Button variant="outline" disabled={sync.busy} onClick={() => apply('skip')}>
-          Apply without uninstalling
+          {replacements ? 'Apply other changes' : 'Apply without uninstalling'}
         </Button>
       ) : null}
       {ops.length ? (
         <Button
           variant={gone.uninstall > 0 ? 'destructive' : 'default'}
-          autoFocus={gone.total === 0}
-          data-autofocus={gone.total === 0 ? '' : undefined}
+          autoFocus={needsConfirmation === 0}
+          data-autofocus={needsConfirmation === 0 ? '' : undefined}
           disabled={sync.busy}
           onClick={() => apply('confirm')}
         >
-          {plugin && ops.length === 1 ? `${KINDS[ops[0]!.kind] ?? 'Apply'} ${plugin}` : removalLabel(plan)}
+          {confirmLabel}
         </Button>
       ) : null}
     </Cluster>
@@ -111,7 +122,7 @@ export function ReviewSheet() {
             <Column as="ul" gap="md">
               {g.ops.map((o, k) => (
                 <Cluster key={`${o.plugin_id}-${o.kind}-${k}`} as="li" data-operation={o.kind} gap="md" align="start" wrap={false}>
-                  <Badge tone={o.kind === 'remove' || o.kind === 'remove-marketplace' ? 'danger' : 'info'}>{KINDS[o.kind] ?? o.kind}</Badge>
+                  <Badge tone={o.kind === 'remove' || o.kind === 'remove-marketplace' ? 'danger' : o.replaces_existing ? 'warning' : 'info'}>{kindOf(o)}</Badge>
                   <Column gap="xs">
                     <Text variant="strong" truncate>{subjectOf(o)}</Text>
                     <Text variant="note" pre>{detailOf(o)}</Text>

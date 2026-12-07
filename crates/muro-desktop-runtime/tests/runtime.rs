@@ -1246,6 +1246,31 @@ fn continuous_watcher_fingerprint_detects_local_harness_and_project_changes_and_
 }
 
 #[test]
+fn claude_session_writes_do_not_trigger_plugin_sync() {
+    use muro_desktop_runtime::watch::Fingerprint;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let plugins = root.join("plugins");
+    fs::create_dir(&plugins).unwrap();
+    let registry = json!({"targets":[{"harness":"claude-code","enabled":true,"root":root}]});
+    let fingerprint = || Fingerprint::from_registry(&registry).harnesses;
+    let before = fingerprint();
+    for folder in ["projects", "backups", "cache"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    fs::write(root.join("history.jsonl"), b"new session activity").unwrap();
+    fs::write(root.join("cache/model-catalog"), b"model metadata").unwrap();
+    assert_eq!(fingerprint(), before);
+
+    fs::write(plugins.join("installed_plugins.json"), b"{}").unwrap();
+    let installed = fingerprint();
+    assert_ne!(installed, before);
+    fs::write(root.join("settings.json"), b"{}").unwrap();
+    assert_ne!(fingerprint(), installed);
+}
+
+#[test]
 fn an_automatic_request_obeys_a_pause_saved_before_its_check() {
     let registry = Registry::new();
     let profile = registry.harness("oc", "{}");

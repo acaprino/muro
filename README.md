@@ -77,6 +77,7 @@ Muro can stay in the notification area and keep your harnesses in line without a
 
 Every plugin follows an update policy: latest stable release, a pinned version or the latest commit. **Check now** reads every plugin's source, records the upstream version and revision, and takes the native build the source publishes for each harness; **Check for updates** in a plugin's dialog does the same for that one plugin. Sync then installs the new version.
 
+- A repository marketplace can point to one folder that contains native builds for several harnesses. The [desktop reference](docs/desktop.md#registry-workflow) describes how Muro finds each build.
 - The *Version* column shows what the source offers (for a pinned plugin, its pinned version), and each harness cell shows what is installed there, or the change that is waiting, such as **Update 0.3.0 → 0.4.0**.
 - **Plan a reinstall**, under **More** in a plugin's panel, puts back the last verified build, not whatever the source holds today.
 - **Settings → Maintenance** verifies the stored builds and deletes the ones nothing uses.
