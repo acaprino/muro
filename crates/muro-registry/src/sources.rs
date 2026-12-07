@@ -645,7 +645,37 @@ pub fn resolve_with_projects(
     settings: &Value,
     read_project: &projects::ProjectReader<'_>,
 ) -> Result<Value> {
+    resolve_with_project_versions(root, plugin, settings, read_project, None)
+}
+
+pub(crate) fn resolve_with_project_versions(
+    root: &Path,
+    plugin: &Value,
+    settings: &Value,
+    read_project: &projects::ProjectReader<'_>,
+    version_check: Option<(&projects::ProjectVersionReader<'_>, bool)>,
+) -> Result<Value> {
     let (selected, mut revision, mut version) = checkout(root, plugin)?;
+    if let Some((read_version, already_installed)) = version_check
+        && selected.is_file()
+        && let Some(previous) = plugin["resolved_source"].as_str().map(Path::new)
+        && previous.is_dir()
+        && let Some(slug) = previous.file_name().and_then(|name| name.to_str())
+    {
+        let archive = &plugin["resolved_project"];
+        let same_version = already_installed
+            && read_version(settings, &selected).is_ok_and(|declared| {
+                declared.slug == slug && archive["version"] == declared.version
+            });
+        // A pending operation can reuse verified builds only from the same archive bytes.
+        // Planning still checks the adapter it prepares against its recorded digest.
+        let same_archive = !already_installed
+            && archive["path"].as_str().is_some_and(|path| Path::new(path) == selected.as_path())
+            && projects::file_digest(&selected).is_ok_and(|digest| archive["digest"] == digest);
+        if same_version || same_archive {
+            return Ok(plugin.clone());
+        }
+    }
     let mut next = plugin.clone();
     let entry = next.as_object_mut().context("Expected a plugin")?;
     entry.remove("project_source_error");

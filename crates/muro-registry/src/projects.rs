@@ -22,6 +22,15 @@ pub struct VerifiedBuild {
 
 pub type ProjectReader<'a> = dyn Fn(&Value, &Path) -> Result<VerifiedBuild> + 'a;
 
+/// Identity read directly from the archive manifests for version comparison.
+#[derive(serde::Deserialize)]
+pub struct ProjectVersion {
+    pub slug: String,
+    pub version: String,
+}
+
+pub type ProjectVersionReader<'a> = dyn Fn(&Value, &Path) -> Result<ProjectVersion> + 'a;
+
 pub(crate) fn no_factory(_: &Value, _: &Path) -> Result<VerifiedBuild> {
     bail!("Reading a .mp plugin source requires the Muro factory")
 }

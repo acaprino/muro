@@ -644,6 +644,34 @@ def verify(mp: Path, cache_root: Path) -> None:
     _verified_release(cached(mp, cache_root, verify_release=True))
 
 
+def _archive_plugin_manifest(archive: zipfile.ZipFile, name: str) -> dict[str, Any]:
+    try:
+        info = archive.getinfo(name)
+        if info.file_size > MAX_TEXT:
+            raise ValueError(f"{name} is larger than {_mib(MAX_TEXT)}")
+        plugin = json.loads(archive.read(info))["plugin"]
+    except (KeyError, TypeError, zipfile.BadZipFile, zlib.error) as error:
+        raise ValueError(f"Cannot read the plugin manifest {name}: {error}") from error
+    if not isinstance(plugin, dict):
+        raise ValueError(f"{name} plugin must be an object")
+    return plugin
+
+
+def declared_build_version(mp: Path) -> dict[str, str]:
+    """Read the identity declared by the two manifests for update discovery."""
+    with mp.open("rb") as handle, _open(handle) as archive:
+        _plan(archive)  # Check the directory of members without opening their contents.
+        plugin = _archive_plugin_manifest(archive, "sources.json")
+        errors = validate_plugin_identity(plugin)
+        if errors:
+            raise ValueError("Invalid plugin: " + "; ".join(errors))
+        slug, version = plugin["slug"], plugin["version"]
+        build = _archive_plugin_manifest(archive, f"release/{slug}/sources.json")
+        if (build.get("slug"), build.get("version")) != (slug, version):
+            raise ValueError(MISMATCH)
+    return {"slug": slug, "version": version}
+
+
 def verified_build(mp: Path, cache_root: Path) -> dict:
     """Identify the exact archive and checked build that Sync can use."""
     folder = cached(mp, cache_root, verify_release=True)

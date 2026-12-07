@@ -257,7 +257,7 @@ def _run_license_check(folder: Path) -> int:
 
 
 def _run_project(args: argparse.Namespace) -> int:
-    """`muro project pack|unpack|extract|info|verify|new|edit|commit|release`: the `.mp` file (muro/project.py,
+    """`muro project pack|unpack|extract|info|version|verify|new|edit|commit|release`: the `.mp` file (muro/project.py,
     muro/project_work.py, muro/project_release.py)."""
     from . import project
     try:
@@ -274,6 +274,8 @@ def _run_project(args: argparse.Namespace) -> int:
             folders = project.extract(args.mp, args.harness, args.out, args.cache or project.default_cache_root(),
                                       expect_digest=args.expect_digest)
             _print_json({"harness": args.harness, "folders": [str(folder) for folder in folders]})
+        elif args.project_command == "version":
+            _print_json(project.declared_build_version(args.mp))
         elif args.project_command == "verify":
             cache = args.cache or project.default_cache_root()
             if args.build_info:
@@ -668,7 +670,7 @@ def _modern_main(argv: list[str]) -> int:
                    help="Score Jump-1 trigger decisions against trigger-eval-cases.json")
     p = sub.add_parser("project", help="The .mp project file: one zip with a package, its inputs and its release")
     project_sub = p.add_subparsers(dest="project_command", required=True,
-                                   metavar="pack|unpack|extract|info|verify|new|edit|commit|release|simulate|simulate-prepare|simulate-check")
+                                   metavar="pack|unpack|extract|info|version|verify|new|edit|commit|release|simulate|simulate-prepare|simulate-check")
     p = project_sub.add_parser("pack", parents=[common],
                                help="Pack a package, its sources at their pins and a built release into a .mp")
     p.add_argument("--out", type=Path, required=True, help="The .mp file to write")
@@ -694,6 +696,8 @@ def _modern_main(argv: list[str]) -> int:
                         "an \"error\" in the JSON, with exit 0")
     p.add_argument("--cache", type=Path, metavar="DIR",
                    help="Where unpacked projects are kept (default: a per-user cache folder)")
+    p = project_sub.add_parser("version", help="Read the slug and version declared by an embedded build")
+    p.add_argument("mp", type=Path, help="The .mp file")
     p = project_sub.add_parser("verify", help="Check that the plugin a .mp carries was built from the package it "
                                               "carries (release slug, version and capability ids); exit 1 when not")
     p.add_argument("mp", type=Path, help="The .mp file")

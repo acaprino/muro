@@ -2304,6 +2304,74 @@ fn an_update_that_leaves_the_old_same_version_files_keeps_the_old_receipt() {
 }
 
 #[test]
+fn stable_check_reads_versions_and_verifies_only_the_release_that_needs_installing() {
+    use std::cell::Cell;
+    use muro_registry::{
+        projects::{ProjectVersion, VerifiedBuild, file_digest},
+        service::request_with_project_versions,
+    };
+
+    let (temp, root, profile, releases) = fixture();
+    target(&root, &profile);
+    let archive = temp.path().join("example.mp");
+    fs::write(&archive, "1.0.0 first build").unwrap();
+    request(&root, "save_plugin", json!({
+        "revision":revision_of(&root),
+        "plugin":{"id":"example","name":"Example","source":archive,"policy":"stable",
+                  "pinned_version":"","targets":["oc"],"distributions":[]}
+    })).unwrap();
+    let verified = Cell::new(0);
+    let probes = Cell::new(0);
+    let version = |file: &Path| -> anyhow::Result<String> {
+        Ok(fs::read_to_string(file)?.split_once(' ').unwrap().0.to_owned())
+    };
+    let verify = |_: &Value, file: &Path| -> anyhow::Result<VerifiedBuild> {
+        verified.set(verified.get() + 1);
+        let version = version(file)?;
+        let release = releases.join(&version).join("example");
+        let adapter = release.join("adapters/opencode");
+        fs::create_dir_all(&adapter)?;
+        fs::write(adapter.join("INSTALL.md"), "Install example")?;
+        fs::write(adapter.join("package.json"), json!({"name":"example","version":&version}).to_string())?;
+        Ok(VerifiedBuild { release, digest: file_digest(file)?, version })
+    };
+    let probe = |_: &Value, file: &Path| -> anyhow::Result<ProjectVersion> {
+        probes.set(probes.get() + 1);
+        Ok(ProjectVersion { slug:"example".into(), version:version(file)? })
+    };
+    let check = || request_with_project_versions(
+        &root, "check", json!({}), Some(&verify), Some(&probe), None,
+    ).unwrap();
+
+    let first = check();
+    assert_eq!(verified.get(), 1);
+    assert_eq!(kinds_of(&first["plan"]), ["install"]);
+    request(&root, "apply", json!({"plan_id":first["plan"]["id"]})).unwrap();
+
+    fs::write(&archive, "1.0.0 different bytes at the same declared version").unwrap();
+    fs::write(releases.join("1.0.0/example/adapters/opencode/INSTALL.md"), "changed cache").unwrap();
+    let current = check();
+    assert_eq!(probes.get(), 1);
+    assert_eq!(verified.get(), 1);
+    assert_eq!(current["plan"]["blockers"], json!([]));
+    assert_eq!(current["plan"]["operations"], json!([]));
+
+    fs::write(&archive, "1.1.0 released update").unwrap();
+    let update = check();
+    assert_eq!(probes.get(), 2);
+    assert_eq!(verified.get(), 2);
+    assert_eq!(kinds_of(&update["plan"]), ["update"]);
+    assert_eq!(update["plan"]["operations"][0]["to_version"], "1.1.0");
+    request(&root, "apply", json!({"plan_id":update["plan"]["id"]})).unwrap();
+
+    fs::write(profile.join("opencode.json"), r#"{"plugins":[]}"#).unwrap();
+    let restore = check();
+    assert_eq!(verified.get(), 2);
+    assert_eq!(kinds_of(&restore["plan"]), ["install"]);
+    assert_eq!(restore["plan"]["operations"][0]["to_version"], "1.1.0");
+}
+
+#[test]
 fn a_codex_adapter_inside_a_project_file_installs_through_sync() {
     use std::process::Command;
     use muro_registry::{projects::VerifiedBuild, service::request_with_projects};

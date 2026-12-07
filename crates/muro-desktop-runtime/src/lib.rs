@@ -100,9 +100,14 @@ fn request_with_progress(
             }
             Ok(snapshot)
         }
-        _ => muro_registry::service::request_with_progress(data, action, payload, Some(&|settings, file| {
-            factory::Factory::from_settings(settings)?.verified_build(file, &projects::cache_dir(data))
-        }), progress),
+        _ => muro_registry::service::request_with_project_versions(
+            data, action, payload,
+            Some(&|settings, file| {
+                factory::Factory::from_settings(settings)?.verified_build(file, &projects::cache_dir(data))
+            }),
+            Some(&|settings, file| factory::Factory::from_settings(settings)?.project_version(file)),
+            progress,
+        ),
     }
 }
 
