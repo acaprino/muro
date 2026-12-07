@@ -719,11 +719,20 @@ pub fn valid_name(h: &str, name: &str) -> bool {
         || matches!(h, "pi" | "opencode")
 }
 pub fn identity(h: &str, artifact: &Path) -> Result<(String, String)> {
-    let manifest = manifest(h)?;
+    let manifest = artifact.join(manifest(h)?);
     let v: Value = if h == "hermes" {
-        serde_yaml::from_slice(&fs::read(artifact.join(manifest))?)?
+        serde_yaml::from_slice(&fs::read(manifest)?)?
+    } else if h == "codex"
+        && let Ok(portable) = read(&artifact.join("plugin.json"))
+        && (portable["extensions"]["com.openai"].is_object()
+            || portable["$schema"].as_str().is_some_and(|schema| {
+                schema.starts_with("https://agent-plugins.org/schemas/")
+                    && schema.ends_with("/plugin.schema.json")
+            }))
+    {
+        portable
     } else {
-        read(&artifact.join(manifest))?
+        read(&manifest)?
     };
     let name = str_field(&v, "name")?.to_owned();
     ensure!(valid_name(h, &name), "Invalid native plugin name");

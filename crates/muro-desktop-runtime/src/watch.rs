@@ -13,14 +13,23 @@ use std::{
 /// Subdirectories inside a harness configuration root whose direct entries reflect plugin changes.
 const WATCHED_SUBDIRS: [&str; 5] = ["plugins", "skills", "extensions", "marketplaces", "cache"];
 
-fn harness_paths(registry: &Value) -> Vec<PathBuf> {
-    registry["targets"].as_array().into_iter().flatten()
+// Claude writes history, project state and model caches inside its configuration root during chats.
+const CLAUDE_PLUGIN_PATHS: &[&str] = &["plugins", "skills", "settings.json", "settings.local.json"];
+
+fn fingerprint_harnesses(registry: &Value) -> u64 {
+    let roots: BTreeSet<_> = registry["targets"].as_array().into_iter().flatten()
         .filter(|target| target["enabled"] == true)
-        .filter_map(|target| target["root"].as_str().filter(|path| !path.is_empty()))
-        .map(PathBuf::from)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+        .filter_map(|target| {
+            let root = target["root"].as_str().filter(|path| !path.is_empty())?;
+            Some((Path::new(root), target["harness"] == "claude-code"))
+        })
+        .collect();
+    let mut hasher = DefaultHasher::new();
+    for (root, claude) in roots {
+        root.hash(&mut hasher);
+        hash_entry(root, &mut hasher, true, claude.then_some(CLAUDE_PLUGIN_PATHS));
+    }
+    hasher.finish()
 }
 
 fn archive_path(plugin: &Value, registry: &Value) -> Option<PathBuf> {
@@ -56,7 +65,7 @@ fn fingerprint_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> u64 {
     let mut hasher = DefaultHasher::new();
     for path in paths {
         path.hash(&mut hasher);
-        hash_entry(path, &mut hasher, true);
+        hash_entry(path, &mut hasher, true, None);
     }
     hasher.finish()
 }
@@ -105,7 +114,7 @@ impl Fingerprint {
             .collect();
         Self {
             projects,
-            harnesses: fingerprint_paths(harness_paths(registry).iter().map(PathBuf::as_path)),
+            harnesses: fingerprint_harnesses(registry),
         }
     }
 }
@@ -139,7 +148,7 @@ fn hash_meta(meta: &fs::Metadata, hasher: &mut DefaultHasher) {
     }
 }
 
-fn hash_entry(path: &Path, hasher: &mut DefaultHasher, descend_subdirs: bool) {
+fn hash_entry(path: &Path, hasher: &mut DefaultHasher, descend_subdirs: bool, only: Option<&[&str]>) {
     let Ok(meta) = fs::metadata(path) else {
         0_u8.hash(hasher);
         return;
@@ -160,7 +169,9 @@ fn hash_entry(path: &Path, hasher: &mut DefaultHasher, descend_subdirs: bool) {
             let name = entry.file_name().to_string_lossy().into_owned();
             // Root session databases change during normal agent use. Plugin configuration is
             // read from the manifests and configuration files that the watcher still observes.
-            (!should_skip(&name) && !(descend_subdirs && session_database(&name)))
+            (!should_skip(&name)
+                && !(descend_subdirs && session_database(&name))
+                && only.is_none_or(|entries| entries.contains(&name.as_str())))
                 .then(|| (name, entry.path()))
         })
         .collect();
@@ -169,7 +180,7 @@ fn hash_entry(path: &Path, hasher: &mut DefaultHasher, descend_subdirs: bool) {
         name.hash(hasher);
         if let Ok(child_meta) = fs::metadata(&child) {
             if descend_subdirs && child_meta.is_dir() && WATCHED_SUBDIRS.contains(&name.as_str()) {
-                hash_entry(&child, hasher, false);
+                hash_entry(&child, hasher, false, None);
             } else {
                 hash_meta(&child_meta, hasher);
             }

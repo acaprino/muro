@@ -99,6 +99,11 @@ Marionette are read from `examples/marionette`.
 
 ## Implementation choices (not separately approved)
 
+- **Native builds can share a plugin folder.** Codex reads its portable
+  `plugin.json` as well as the compatibility manifest. When Antigravity or
+  OpenCode has no direct build, resolution checks the local folders named in
+  the repository's Claude Code and Codex marketplaces. Several matching
+  folders require the owner to choose a source path.
 - **Three plans, each leaving a working app.** (1) Shell and Sync: tabs, the
   Sync page, settings saved on change, start with Windows, the notification
   area. (2) Projects, read side: the project model, the `.mp` file, the views
