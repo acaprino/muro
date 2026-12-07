@@ -352,12 +352,15 @@ pub fn request_with_project_versions(
             data_dir,
             &registry,
             &receipts,
-            payload["reinstall"].as_str(),
-            only_target(&payload)?,
-            payload.get("plugin_id").filter(|id| !id.is_null())
-                .map(|id| id.as_str().context("plugin_id must be a string")).transpose()?,
+            (
+                only_target(&payload)?,
+                payload.get("plugin_id").filter(|id| !id.is_null())
+                    .map(|id| id.as_str().context("plugin_id must be a string")).transpose()?,
+                payload["reinstall"].as_str(),
+            ),
             None,
             None,
+            reader,
         ),
         "check" => {
             let only = only_target(&payload)?;
@@ -414,8 +417,8 @@ pub fn request_with_project_versions(
                     .find(|p| p["id"] == e["plugin_id"])
                     .is_none_or(|p| !p["project_source_error"].is_string())
             }).filter_map(|error| error["plugin_id"].as_str().map(str::to_owned)).collect();
-            let plan = check_plan(data_dir, &registry, &receipts, None, only, None,
-                Some((selected.as_ref(), &unanswered)), observed)?;
+            let plan = check_plan(data_dir, &registry, &receipts, (only, None, None),
+                Some((selected.as_ref(), &unanswered)), observed, reader)?;
             if errors.is_empty() {
                 log(
                     data_dir,
@@ -449,7 +452,7 @@ pub fn request_with_project_versions(
                 json!({"snapshot":snapshot(data_dir, &registry, &receipts, false)?,"plan":plan,"errors":errors}),
             )
         }
-        "apply" => apply(data_dir, &registry, &mut receipts, &payload),
+        "apply" => apply(data_dir, &registry, &mut receipts, &payload, reader),
         "recover_sync" => recover_sync(data_dir, &registry, &mut receipts),
         "resolve" => {
             let key = str_field(&payload, "id")?;
@@ -1242,11 +1245,19 @@ fn prepare(root: &Path, plugin: &Value, h: &str) -> Result<Value> {
         .with_context(|| sources::missing(plugin, h))?;
     let custom_digest = instructions::ensure_distribution(root, plugin, d)?;
     let source = Path::new(str_field(d, "path")?);
+    let expected = d["project_digest"].as_str().map(|_| {
+        d["project_artifact_digest"].as_str().context("Check for updates to verify the project adapter again")
+    }).transpose()?;
+    if !source.is_dir() {
+        ensure!(expected.is_none(), ProjectAdapterChanged);
+        bail!("Distribution not found: {}", source.display());
+    }
+    let canonical_source = source.canonicalize()?;
     ensure!(
-        source.is_dir(),
-        "Distribution not found: {}",
-        source.display()
+        !root.canonicalize()?.starts_with(&canonical_source),
+        "Distribution cannot contain the registry data directory"
     );
+    let project_digest = expected.map(|digest| checked_adapter_digest(source, digest)).transpose()?;
     let (name, version) = native::distribution_identity(h, source, d)?;
     if plugin["policy"] == "pinned" {
         if plugin["upstream_revision"].is_string() && plugin["upstream_version"] != "local" {
@@ -1265,28 +1276,38 @@ fn prepare(root: &Path, plugin: &Value, h: &str) -> Result<Value> {
             );
         }
     }
-    let canonical_source = source.canonicalize()?;
-    ensure!(
-        !root.canonicalize()?.starts_with(&canonical_source),
-        "Distribution cannot contain the registry data directory"
-    );
     if d["origin"] == "muro" {
         ensure!(
             d["source_revision"] == plugin["upstream_revision"],
             "AI adaptation is stale; regenerate for the current source revision"
         );
     }
-    let expected = d["project_digest"].as_str().map(|_| {
-        d["project_artifact_digest"].as_str().context("Check for updates to verify the project adapter again")
-    }).transpose()?;
-    cache_artifact(root, source, h, str_field(plugin, "id")?, &name, &version, &custom_digest, expected)
+    let digest = match project_digest {
+        Some(digest) => digest,
+        None => tree_hash(source)?,
+    };
+    cache_artifact(root, source, h, str_field(plugin, "id")?, &name, &version, &custom_digest, &digest)
 }
 
-fn cache_artifact(root: &Path, source: &Path, h: &str, plugin_id: &str, name: &str, version: &str, custom_digest: &str, expected: Option<&str>) -> Result<Value> {
-    let digest = tree_hash(source)?;
-    ensure!(expected.is_none_or(|expected| expected == digest),
-        "Project adapter differs from its verified archive. Check for updates before applying");
-    let artifact = root.join("artifacts").join(&digest).join("plugin");
+#[derive(Debug)]
+struct ProjectAdapterChanged;
+
+impl std::fmt::Display for ProjectAdapterChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Project adapter differs from its verified archive. Check for updates before applying")
+    }
+}
+
+impl std::error::Error for ProjectAdapterChanged {}
+
+fn checked_adapter_digest(source: &Path, expected: &str) -> Result<String> {
+    let digest = tree_hash(source).context(ProjectAdapterChanged)?;
+    ensure!(digest == expected, ProjectAdapterChanged);
+    Ok(digest)
+}
+
+fn cache_artifact(root: &Path, source: &Path, h: &str, plugin_id: &str, name: &str, version: &str, custom_digest: &str, digest: &str) -> Result<Value> {
+    let artifact = root.join("artifacts").join(digest).join("plugin");
     if artifact.exists() {
         ensure!(
             tree_hash(&artifact)? == digest,
@@ -1336,14 +1357,14 @@ fn install_artifacts(root: &Path, plugin: &Value, h: &str, receipts: &Value, tid
         let main = &artifacts[0];
         let source = Path::new(str_field(main, "source")?).parent().context("Hermes adapter parent")?.join(native::HERMES_MCP);
         let expected = distribution["project_companion_digest"].as_str();
-        ensure!(source.try_exists()? == expected.is_some(),
-            "Hermes MCP adapter differs from its verified archive. Check for updates before applying");
-        if expected.is_some() {
+        ensure!(source.try_exists()? == expected.is_some(), ProjectAdapterChanged);
+        if let Some(expected) = expected {
+            let digest = checked_adapter_digest(&source, expected)?;
             let version = str_field(main, "version")?;
             let record = json!({"component":native::HERMES_MCP,"version":version});
             let (name, _) = native::distribution_identity(h, &source, &record)?;
             ensure!(name == format!("{}-mcp", str_field(main, "name")?), "The Hermes MCP package belongs to another plugin");
-            let mut server = cache_artifact(root, &source, h, pid, &name, version, str_field(main, "custom_instructions_digest")?, expected)?;
+            let mut server = cache_artifact(root, &source, h, pid, &name, version, str_field(main, "custom_instructions_digest")?, &digest)?;
             server["component"] = json!(native::HERMES_MCP);
             artifacts.push(server);
         }
@@ -1463,11 +1484,10 @@ fn check_plan(
     root: &Path,
     reg: &Value,
     receipts: &Value,
-    reinstall: Option<&str>,
-    only: Option<&str>,
-    plugin_id: Option<&str>,
+    (only, plugin_id, reinstall): (Option<&str>, Option<&str>, Option<&str>),
     sources: Option<(Option<&BTreeSet<String>>, &[String])>,
     observed: Option<Value>,
+    reader: Option<&projects::ProjectReader<'_>>,
 ) -> Result<Value> {
     if let Some(pid) = plugin_id {
         // A reinstall of one plugin may name no harness: it covers every harness the plugin is on.
@@ -1486,7 +1506,7 @@ fn check_plan(
     }
     // Compare all desired native identities on this harness before narrowing the saved operations.
     // Otherwise two plugins that claim the same installation could both pass the scoped check.
-    let mut plan = plan(root, reg, receipts, reinstall, only, plugin_id, observed)?;
+    let mut plan = plan(root, reg, receipts, (only, plugin_id, reinstall), observed, reader)?;
     if let Some(pid) = plugin_id {
         plan["operations"].as_array_mut().context("operations")?.retain(|op|
             op["plugin_id"] == pid && matches!(op["kind"].as_str(), Some("install" | "activate" | "update" | "reinstall")));
@@ -1918,10 +1938,9 @@ fn plan(
     root: &Path,
     reg: &Value,
     receipts: &Value,
-    reinstall: Option<&str>,
-    only_target: Option<&str>,
-    selected_plugin: Option<&str>,
+    (only_target, selected_plugin, reinstall): (Option<&str>, Option<&str>, Option<&str>),
     observed: Option<Value>,
+    reader: Option<&projects::ProjectReader<'_>>,
 ) -> Result<Value> {
     let targets = planned_targets(reg, only_target)?;
     let instruction_bindings = instructions::bindings(root, reg)?;
@@ -1931,7 +1950,7 @@ fn plan(
     };
     // A record that cannot be read holds nothing back: the plan tries again.
     let held = holds::read(root).unwrap_or_default();
-    let currency = projects::Currency::new(reg);
+    let currency = projects::Currency::new(reg, reader);
     let mut ops: Vec<Value> = vec![];
     let mut blockers = vec![];
     // The same blockers, by the pair they hold back (`target_id`, `plugin_id`, `reason`), so a cell can say
@@ -1990,8 +2009,19 @@ fn plan(
             let prepared = if let Some(artifact) = current {
                 Ok(vec![artifact])
             } else {
-                (if retained { Ok(()) } else { currency.check(plugin, h) })
-                    .and_then(|()| install_artifacts(root, plugin, h, receipts, tid, repairing))
+                (if retained { Ok(()) } else { currency.check(plugin, h) }).and_then(|()| {
+                    let prepare = || install_artifacts(root, plugin, h, receipts, tid, repairing);
+                    let prepared = prepare();
+                    if prepared.as_ref().is_err_and(|error| error.is::<ProjectAdapterChanged>())
+                        && let Some(repair) = currency.reverify(plugin)
+                    {
+                        let rebuilt = repair?;
+                        ensure!(plugin["resolved_project"]["digest"] == rebuilt.digest,
+                            "The .mp source changed: check for updates before applying");
+                        return prepare();
+                    }
+                    prepared
+                })
             };
             let artifacts = match prepared {
                 Ok(artifacts) => artifacts,
@@ -2617,7 +2647,40 @@ fn apply_failure_summary(in_use: &BTreeSet<String>) -> String {
     format!("Plugin files are in use on {harnesses}. Close the apps using them, then review and retry. {details}")
 }
 
-fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Result<Value> {
+/// Keep the stale-source guard for removals. A stable no-op may carry an older archive
+/// digest after a version-only check, so prove that today's archive still offers that build.
+fn verify_removal_sources(
+    root: &Path,
+    reg: &Value,
+    receipts: &Value,
+    currency: &projects::Currency<'_>,
+    target: &Value,
+    inventory: &Value,
+) -> Result<()> {
+    let harness = str_field(target, "harness")?;
+    for plugin in reg["plugins"].as_array().context("plugins")?.iter().filter(|plugin|
+        plugin["targets"].as_array().is_some_and(|ids| ids.contains(&target["id"])))
+    {
+        let Err(stale) = currency.check(plugin, harness) else { continue };
+        let Some(artifact) = installed_stable_artifact(root, target, plugin, inventory, receipts) else {
+            return Err(stale);
+        };
+        let Some(verified) = currency.reverify(plugin) else { return Err(stale) };
+        let verified = verified.with_context(|| stale.to_string())?;
+        let adapter = verified.release.join("adapters").join(harness);
+        ensure!(verified.matches_checked_version(plugin)
+            && adapter.join("INSTALL.md").is_file()
+            && native::distribution_identity(harness, &adapter, &artifact)
+                .is_ok_and(|(name, version)| artifact["name"] == name && artifact["version"] == version),
+            "{stale:#}");
+    }
+    Ok(())
+}
+
+fn apply(
+    root: &Path, reg: &Value, receipts: &mut Value, payload: &Value,
+    reader: Option<&projects::ProjectReader<'_>>,
+) -> Result<Value> {
     let pid = str_field(payload, "plan_id")?;
     id(pid)?;
     // With `allow_blocked` the operations that are ready run and the blockers are reported
@@ -2728,7 +2791,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         ensure!(hash(&invs) == str_field(&plan, "inventory_hash")?,
             "Installed inventory changed; calculate a new plan");
     }
-    let currency = projects::Currency::new(reg);
+    let currency = projects::Currency::new(reg, reader);
     for target in &changed {
         let target_id = str_field(target, "id")?;
         if blocked_targets.contains_key(target_id) { continue; }
@@ -2745,11 +2808,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
             if operations.iter().any(|op| uninstalls(op)) {
                 ensure!(!plan["blocked"].as_array().into_iter().flatten().any(|entry| entry["target_id"] == target_id),
                     "A wanted plugin is blocked; calculate a new plan before uninstalling");
-                for plugin in reg["plugins"].as_array().context("plugins")?.iter().filter(|plugin|
-                    plugin["targets"].as_array().is_some_and(|ids| ids.contains(&target["id"])))
-                {
-                    currency.check(plugin, str_field(target, "harness")?)?;
-                }
+                verify_removal_sources(root, reg, receipts, &currency, target, inventory)?;
             }
             for op in operations {
                 verify_operation_inputs(root, reg, &currency, target, op)?;
@@ -2872,7 +2931,7 @@ fn apply(root: &Path, reg: &Value, receipts: &mut Value, payload: &Value) -> Res
         // read during preflight. Reuse those observations when publishing remaining work.
         let publish = (|| {
             let observed = enabled_observations(reg, &inventories(root, reg, receipts, false)?)?;
-            let remaining = self::plan(root, reg, receipts, None, None, None, Some(observed))?;
+            let remaining = self::plan(root, reg, receipts, (None, None, None), Some(observed), reader)?;
             persist_plan(root, reg, &remaining, (None, None, None), None)
         })();
         if let Err(error) = publish {

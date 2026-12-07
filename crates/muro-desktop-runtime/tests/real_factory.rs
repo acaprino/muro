@@ -257,6 +257,80 @@ fn sync_checks_exports_and_installs_a_local_project_without_registering_it_in_pr
     assert_eq!(call("check", json!({})).unwrap()["plan"]["operations"], json!([]));
 }
 
+#[test]
+fn a_repacked_stable_release_can_be_exported_and_does_not_hold_unrelated_removals() {
+    let Some(repository) = repository() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let file = pack(&repository, root, "checked");
+    let repacked = pack(&repository, root, "repacked");
+    let (data, profile, exports) = (root.join("data"), root.join("profile"), root.join("exports"));
+    add_sync_source(&data, &repository, &profile, file.to_str().unwrap(), "stable", "");
+    let call = |action: &str, payload: Value| request(&data, action, payload).unwrap();
+    let revision = call("registry", json!({}))["revision"].clone();
+    call("set_removal_policy", json!({"revision":revision,"mode":"remove"}));
+    let first = call("check", json!({}));
+    call("apply", json!({"plan_id":first["plan"]["id"]}));
+    let digest = registry_projects::file_digest(&file).unwrap();
+
+    let config_file = profile.join("opencode.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_file).unwrap()).unwrap();
+    config["plugins"].as_array_mut().unwrap().push(json!("outside@1.0.0"));
+    fs::write(&config_file, config.to_string()).unwrap();
+    fs::copy(&repacked, &file).unwrap();
+    let checked = call("check", json!({}));
+    assert_eq!(checked["snapshot"]["registry"]["plugins"][0]["resolved_project"]["digest"], digest);
+    assert_eq!(checked["plan"]["blockers"], json!([]));
+    let operations = checked["plan"]["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 1);
+    assert_eq!(operations[0]["kind"], "remove");
+
+    call("extract_plugin", json!({"id":"sync-example","harness":"opencode","folder":exports,"digest":digest}));
+    assert!(fs::read_to_string(exports.join("opencode/index.js")).unwrap().contains("// repacked"));
+    let applied = call("apply", json!({"plan_id":checked["plan"]["id"],"confirm_removals":1}));
+    assert_eq!(applied["applied"], 1);
+    let remaining: Value = serde_json::from_slice(&fs::read(&config_file).unwrap()).unwrap();
+    assert_eq!(remaining["plugins"], json!([config["plugins"][0]]));
+
+    fs::write(&config_file, config.to_string()).unwrap();
+    let check = call("check", json!({}));
+    fs::write(&file, "an incomplete .mp").unwrap();
+    assert!(request(&data, "apply", json!({"plan_id":check["plan"]["id"],"confirm_removals":1})).is_err());
+    assert_eq!(fs::read_to_string(&config_file).unwrap(), config.to_string());
+
+    fs::copy(&repacked, &file).unwrap();
+    let revision = call("registry", json!({}))["revision"].clone();
+    call("set_removal_policy", json!({"revision":revision,"mode":"immediate"}));
+    let synced = call("sync_now", json!({}));
+    assert_eq!(synced["applied"], 1, "{synced}");
+}
+
+#[test]
+fn refresh_repairs_a_damaged_project_cache_when_an_installation_is_missing() {
+    let Some(repository) = repository() else { return };
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let file = pack(&repository, root, "stable");
+    let (data, profile) = (root.join("data"), root.join("profile"));
+    add_sync_source(&data, &repository, &profile, file.to_str().unwrap(), "stable", "");
+    let call = |action: &str, payload: Value| request(&data, action, payload).unwrap();
+    let first = call("check", json!({}));
+    call("apply", json!({"plan_id":first["plan"]["id"]}));
+
+    let digest = registry_projects::file_digest(&file).unwrap();
+    let adapter = projects_cache(&data, &digest).join("release/tester/adapters/opencode/INSTALL.md");
+    let original = fs::read(&adapter).unwrap();
+    fs::write(&adapter, "damaged cache").unwrap();
+    fs::write(profile.join("opencode.json"), r#"{"plugins":[]}"#).unwrap();
+
+    let checked = call("check", json!({}));
+    assert_eq!(checked["plan"]["blockers"], json!([]), "{checked}");
+    assert_eq!(checked["plan"]["operations"][0]["kind"], "install");
+    assert_eq!(fs::read(&adapter).unwrap(), original);
+    assert_eq!(call("apply", json!({"plan_id":checked["plan"]["id"]}))["applied"], 1);
+    assert_eq!(registry_projects::file_digest(&file).unwrap(), digest);
+}
+
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git").current_dir(repo)
         .args(["-c", "user.name=Muro test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"])

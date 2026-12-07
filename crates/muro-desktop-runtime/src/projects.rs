@@ -260,7 +260,20 @@ pub fn extract_plugin(data: &Path, payload: &Value) -> Result<Value> {
                 "The checked plugin changed. Reopen Export to choose its current version.");
         ensure!(archive["harnesses"].as_array().is_some_and(|kinds| kinds.contains(&payload["harness"])),
                 "This project file has no export for the selected harness");
-        extract_file(data, &current["settings"], Path::new(path), payload, Some(digest))
+        let path = Path::new(path);
+        // Stable Sync checks remember the last verified build when only the archive bytes change.
+        let refreshed;
+        let digest = if plugin["policy"] == "stable" && list::file_digest(path)? != digest {
+            let verified = Factory::from_settings(&current["settings"])?
+                .verified_build(path, &cache_dir(data))?;
+            ensure!(verified.matches_checked_version(plugin),
+                "The project file changed. Check for updates in Sync before exporting it.");
+            refreshed = verified.digest;
+            refreshed.as_str()
+        } else {
+            digest
+        };
+        extract_file(data, &current["settings"], path, payload, Some(digest))
     })
 }
 

@@ -20,6 +20,16 @@ pub struct VerifiedBuild {
     pub version: String,
 }
 
+impl VerifiedBuild {
+    /// Whether this verified archive still holds the slug and version previously checked by Sync.
+    pub fn matches_checked_version(&self, plugin: &Value) -> bool {
+        plugin["resolved_project"]["version"] == self.version
+            && self.release.file_name().is_some_and(|slug| {
+                plugin["resolved_source"].as_str().and_then(|path| Path::new(path).file_name()) == Some(slug)
+            })
+    }
+}
+
 pub type ProjectReader<'a> = dyn Fn(&Value, &Path) -> Result<VerifiedBuild> + 'a;
 
 /// Identity read directly from the archive manifests for version comparison.
@@ -188,15 +198,31 @@ pub fn file_digest(path: &Path) -> Result<String> {
 /// asks it for each plugin and harness, and each file is read once.
 pub struct Currency<'a> {
     registry: &'a Value,
+    reader: Option<&'a ProjectReader<'a>>,
     digests: RefCell<HashMap<String, std::result::Result<String, String>>>,
 }
 
 impl<'a> Currency<'a> {
-    pub fn new(registry: &'a Value) -> Self {
+    pub(crate) fn new(registry: &'a Value, reader: Option<&'a ProjectReader<'a>>) -> Self {
         Self {
             registry,
+            reader,
             digests: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// The factory rechecks an archive and restores its unpack if necessary.
+    pub(crate) fn reverify(&self, plugin: &Value) -> Option<Result<VerifiedBuild>> {
+        let reader = self.reader?;
+        let archive = plugin["resolved_project"].as_object()?;
+        Some((|| {
+            let path = if let Some(id) = plugin["project"].as_str() {
+                listed_path(self.registry, id).context("The project is no longer in your list")?
+            } else {
+                archive.get("path").and_then(Value::as_str).context("Project source path is missing")?
+            };
+            reader(&self.registry["settings"], Path::new(path))
+        })())
     }
 
     /// Fails with what the plan shows as a blocker when `plugin` is made from a project and its build

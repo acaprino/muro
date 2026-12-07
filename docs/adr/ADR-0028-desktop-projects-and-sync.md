@@ -103,7 +103,9 @@ Marionette are read from `examples/marionette`.
   build's version with its manifest. For an already installed `.mp`, it reads
   the two manifest versions in the archive. Pending operations can reuse a
   previously verified build when the archive SHA-256 matches. Each operation
-  prepares and verifies the adapter it will install.
+  prepares and verifies the adapter it will install and re-verifies the archive
+  if the unpacked adapter needs repair. When the archive bytes change at the
+  same version, export and removal re-verify the stable release on demand.
 - **Native builds can share a plugin folder.** Codex reads its portable
   `plugin.json` as well as the compatibility manifest. When Antigravity or
   OpenCode has no direct build, resolution checks the local folders named in

@@ -263,7 +263,7 @@ fn check_and_apply(data: &Path, apply: bool, automatic: bool, check: Value) -> R
         if auto_remove_unlisted && removals > 0 {
             payload["confirm_removals"] = json!(removals);
         }
-        let result = muro_registry::service::request(data, "apply", payload)?;
+        let result = request(data, "apply", payload)?;
         let applied = result["applied"].as_u64().context("Applied operation count missing")? as usize;
         let pending = result["sync"]["pending"].as_u64().map_or(operations.saturating_sub(applied), |n| n as usize);
         let remaining_removals = result["sync"]["plan"]["operations"].as_array()
