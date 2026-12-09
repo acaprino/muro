@@ -17,7 +17,7 @@ accepted_on: null
 
 # ADR-0042: Jump-1 semantic activation, anti-black-hole discovery, turn-local reminders, and harness skill-surface budget
 
-Date: 2026-12-01. Status: Proposed — Implemented in working tree on `develop`.
+Date: 2026-12-01. Status: Proposed — Implemented in working tree on `develop`. Amended at Sync installation time and extended to multi-plugin suites on 2026-12-09 by [ADR-0045](ADR-0045-fleet-surface-sync-and-symptom-triggers.md) (Fleet Surface deduplication, managed `<CODEX_HOME>/AGENTS.md`, uniform Umbrella Folding above 15 skills, `--fleet` trigger evaluation, and symptom-trigger rules).
 Following ADR-0041, the owner raised a direct concern about automatic semantic
 activation via intent and prompt ("mi preoccupa di più l'attivazione automatica
 semantica tramite intento/prompt"), requested a dedicated literature survey, and

@@ -27,7 +27,7 @@ const subjectOf = (o: Operation): string => (o.kind === 'remove-marketplace' ? `
 const detailOf = (o: Operation): string => {
   if (o.kind === 'remove-marketplace') return [o.reason, o.plugins?.length ? `With it: ${o.plugins.join(', ')}` : ''].filter(Boolean).join(' · ');
   const versions = o.kind === 'remove' ? o.from_version : (o.kind === 'update' || o.replaces_existing)
-    ? `${o.from_version || 'Version unknown'} → ${o.to_version}` : o.to_version;
+    ? ((o.from_version || o.to_version) ? `${o.from_version || 'Version unknown'} → ${o.to_version}` : '') : o.to_version;
   return [versions, o.present === false ? 'files missing' : '', reasonOf(o)].filter(Boolean).join(' · ');
 };
 /** What the removals of a plan do, beside its buttons. */

@@ -38,6 +38,8 @@ changes: []
 
 # ADR-0014: Discovery entries
 
+> **Note (2026-12-09):** Amended at Sync installation time by [ADR-0045](ADR-0045-fleet-surface-sync-and-symptom-triggers.md): built packages and `.mp` archives continue to emit discovery entries unchanged, while Muro Sync uniformly folds multi-entry Muro plugins on a target harness to their single `<command>` coordinator skill in derived staged artifacts whenever that target's unfolded model-visible skill count exceeds 15.
+
 ## Context
 
 The first live Claude Code runs (`docs/verification/2026-11-11-claude-code-host-test.md`)

@@ -81,6 +81,23 @@ def test_harmonizer_and_review_enforce_anti_black_hole_and_trigger_eval():
     assert "abstention-free trigger suite is a finding" in review
 
 
+def test_harmonizer_delivery_and_review_require_user_symptom_triggers_and_co_invocation():
+    intake = _flat((ROOT / "prompts" / "intake.md").read_text(encoding="utf-8"))
+    harmonizer = _flat((ROOT / "prompts" / "harmonizer.md").read_text(encoding="utf-8"))
+    delivery = _flat((ROOT / "prompts" / "delivery.md").read_text(encoding="utf-8"))
+    review = _flat((ROOT / "prompts" / "review.md").read_text(encoding="utf-8"))
+    assert "user-perceived symptoms" in intake
+    assert "without technical deliverable verbs" in intake
+    assert "user-perceived symptoms" in harmonizer
+    assert "plan --compact --brief" in harmonizer
+    assert "plugin.description as the sole Jump-1 discovery surface" in harmonizer or "plugin.description` as the sole Jump-1 discovery surface" in harmonizer
+    assert "conversational complaints" in harmonizer
+    assert "without technical deliverable verbs" in harmonizer
+    assert "co-invoking any active specialist skill" in delivery
+    assert "deliverable-only `intents` / `entries.json` / `plugin.description`" in review
+    assert "user-perceived symptoms" in review
+
+
 # --- 2. Jump-1 Multi-run Trigger Eval ---
 
 
@@ -177,6 +194,15 @@ def test_score_trigger_eval_validates_single_run_legacy_ids_and_error_paths(tmp_
     path.write_text(json.dumps({"decisions": legacy_decisions}), encoding="utf-8")
     ok = score_trigger_eval(FIXTURE, path)
     assert ok["runs"] == 1 and ok["passed"] == ok["total"] == 5
+    assert ok["in_scope_any_trigger_rate"] == 1.0 and ok["unscored_decision_count"] == 0
+    assert "sibling_capture_count" not in ok
+
+    # No decision at all is unscored, never a skill that loaded.
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"decisions": {}}), encoding="utf-8")
+    none = score_trigger_eval(FIXTURE, empty)
+    assert none["passed"] == 0 and none["unscored_decision_count"] == 5
+    assert none["in_scope_any_trigger_rate"] == 0.0
 
     # Stale surface_digest and unknown skill reported cleanly per-case.
     bad = json.loads(json.dumps(legacy_decisions))

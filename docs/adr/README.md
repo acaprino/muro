@@ -389,3 +389,14 @@ of `delivery.json`, each host's native form of a command the model is not offere
 Copilot, Pi and OpenCode; none on Hermes and Antigravity, with the reason), and its amendment of ADR-0001
 INV-003, ADR-0002 RA-004 and ADR-0016 decision 1. Proposed: decisions are the owner's; the text is not
 separately approved.
+
+Manual note outside the generated index: [ADR-0045: Fleet Surface synchronization, uniform Umbrella Folding,
+managed Codex AGENTS, and symptom-trigger harmonization](ADR-0045-fleet-surface-sync-and-symptom-triggers.md)
+records the owner decisions of 2026-12-09: deterministic zero-LLM **Fleet Surface** compilation in Muro Sync
+with one deduplicated **Fleet System Block** and cross-domain co-invocation rule per harness (delivered via a
+managed `<!-- muro:system:begin --> ... <!-- muro:system:end -->` section in `<CODEX_HOME>/AGENTS.md` on Codex
+without redundant `session-context` hooks, and on the alphabetically first active Muro plugin on Claude Code,
+Antigravity, Pi, OpenCode and Hermes), uniform **Umbrella Folding** into derived staged artifacts above 15
+model-visible skills without mutating `.mp` archives or `project-cache`, multi-plugin `muro eval --trigger --fleet`
+evaluation, and user-symptom trigger harmonization/review rules. Proposed: decisions are the owner's; the text
+is not separately approved.

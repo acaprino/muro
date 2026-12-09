@@ -247,7 +247,7 @@ export function SyncProvider({ children }: { children?: React.ReactNode }) {
 
   const pluginPlan = React.useCallback(async (pluginId: string, targetId: string): Promise<Plan> => {
     const plan = await send.current<Plan>('plan', { plugin_id: pluginId, target_id: targetId });
-    if (plan.operations.some(o => o.plugin_id !== pluginId || o.target_id !== targetId || !['install', 'activate', 'update', 'reinstall'].includes(o.kind))) {
+    if (plan.operations.some(o => (o.plugin_id !== pluginId && !o.fleet_reconcile) || o.target_id !== targetId || !['install', 'activate', 'update', 'reinstall'].includes(o.kind))) {
       throw new Error('This plan includes other changes. Open Review to see the full plan.');
     }
     return plan;

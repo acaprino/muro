@@ -1,4 +1,5 @@
 pub mod ai;
+mod fleet;
 mod holds;
 mod native;
 pub use holds::deferred_retry_token;

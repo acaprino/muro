@@ -3,6 +3,11 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.6
+
+- Added Fleet Surface sync, Umbrella Folding, and symptom-trigger rules, counting sibling capture separately from zero load.
+- Updated the desktop app to Imago 0.0.5 and Sigrid 0.0.25, adding animation and sound controls in Settings.
+
 ## 0.0.5
 
 - Sync checks declared stable versions before preparing plugin files. Editing a project archive at the same version allows export and unrelated removals. When an installation needs a damaged cached adapter, Muro restores it from the verified archive.

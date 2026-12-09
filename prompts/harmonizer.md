@@ -75,9 +75,12 @@ Every relation you find gets a decision, in a form the catalog already has:
 For every capability and intent in the catalog, identify its closest confusable
 neighbor (within the same capability or across capabilities, when a confusable
 neighbor exists in the catalog) and ensure its description and `excludes` state
-three things plainly: what the body supports, how its user-visible outcome or
-input differs from that closest confusable neighbor, and what related work it
-excludes.
+three things plainly: what the body supports (including user-perceived symptoms
+and experiential frustrations without technical deliverable verbs whenever the
+capability diagnoses, repairs, polishes or improves experiential quality, so
+folded Jump-2 `plan --compact --brief` routing still matches symptom-first user
+complaints), how its user-visible outcome or input differs from that closest
+confusable neighbor, and what related work it excludes.
 
 A link adds a handoff. It never changes a rule, number, condition or limit of
 either source, never makes a second producer of an output and never runs two
@@ -136,17 +139,24 @@ skill `name` (kebab-case, starting with `<plugin command>-`) and one-line
 `description` of at most 1024 characters. Use one uniform description pattern
 across every entry in `entries.json`: start with "Use when", name the concrete
 user goals, outcomes and deliverables in the words a user would use (bridging
-Task–Skill Misalignment rather than naming internal procedures), state how the
-area differs from its closest neighbor entry when overlap is plausible, and end
-with "Not for …" naming the excluded neighbor outcomes (mixing description
-styles across entries degrades host discovery). Never write vague catch-all
+Task–Skill Misalignment rather than naming internal procedures) — and, for
+capabilities that diagnose, repair, polish or improve experiential quality, also
+name the **user-perceived symptoms** and frustrations users report when that
+quality is missing without technical deliverable verbs — state how the area
+differs from its closest neighbor entry when overlap
+is plausible, and end with "Not for …" naming the excluded neighbor outcomes
+(mixing description styles across entries degrades host discovery). Never write
+vague catch-all
 phrasing ("general helper", "anything related to …") in any discovery entry or
 in `plugin.description`: overly abstract descriptions act as black-hole skills
 that capture vague or unrelated requests and raise hijack rates. Keep every
 entry narrow and concrete, and when `entries.json` exists scope
-`plugin.description` to multi-area coordination (the build appends the short
-coordinator/routing suffix automatically, so do not repeat "for one area invoke
-that `<command>-*` skill" inside `plugin.description`). Keep the total number of
+`plugin.description` to multi-area coordination while still naming concrete domain
+areas and user-perceived symptom triggers because **Umbrella Folding**
+uses `plugin.description` as the sole Jump-1 discovery surface on harnesses with
+more than 15 total skills (the build appends the short coordinator/routing suffix
+automatically, so do not repeat "for one area invoke that `<command>-*` skill"
+inside `plugin.description`). Keep the total number of
 discovery entries parsimonious — a host degrades once total exposed skills across
 installed packages grow past ~15, so group cohesive user workflows cleanly rather
 than proliferating narrow single-skill entries, and leave headroom below 1024
@@ -349,11 +359,14 @@ and record which.
 
 Optionally maintain `trigger-eval-cases.json` beside `eval-cases.json` to test
 outer-turn skill activation (Jump 1, before `plan` is called): include in-scope
-user requests expecting `action: "invoke"` with the right discovery skill(s) and
-topical-overlap out-of-scope near-misses (trivial edits, pure questions) expecting
-`action: "abstain"` with `skills: []`, scored across multiple independent fresh
-sessions (never all runs in one response) so zero-load, wrong-skill/umbrella-hijack
-and over-triggering are measured separately.
+user requests expecting `action: "invoke"` with the right discovery skill(s) —
+covering both imperative deliverable requests and first-person conversational
+complaints / user-perceived symptoms expressed without technical deliverable
+verbs — and topical-overlap out-of-scope near-misses (trivial edits, pure
+questions) expecting `action: "abstain"` with `skills: []`, scored across
+multiple independent fresh sessions (never all runs in one response) so
+zero-load, wrong-skill/umbrella-hijack and over-triggering are measured
+separately.
 
 ## Preserve source coverage
 

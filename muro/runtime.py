@@ -1126,6 +1126,9 @@ def _run_turn_reminder(package_dir: Path, project_arg: Path | None, hook_event: 
         cap_dir = package_dir / "capabilities"
         has_caps = cap_dir.is_dir() and any(cap_dir.glob("*.md"))
         entries = (load_entries(package_dir) or {}).get("entries")
+        if entries and package_dir.parent.name == "skills":
+            if not any((package_dir.parent / entry["name"] / "SKILL.md").is_file() for entry in entries):
+                entries = None
         payload = _read_hook_payload(hook_event)
         project_dir = _resolve_hook_project(project_arg, payload)
         slug = str(plugin.get("slug") or plugin["command"])

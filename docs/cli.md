@@ -168,13 +168,28 @@ Exit `0` for `current`, `moved` and `movable`, `2` for `needs-ai`, `1` with the 
 muro repin open-paper-skills --manifest <package>/sources.json --json
 ```
 
-### `muro eval prepare [--manifest PATH]` / `muro eval score DECISIONS [--manifest PATH]`
+### `muro eval prepare [--manifest PATH] [--trigger [--runs N] [--fleet PKG_OR_MP ... [--budget N] [--unmanaged-skills N] [--cases FILE] [--cache DIR]]] [--out DIR]` / `muro eval score DECISIONS [--manifest PATH] [--trigger [--fleet PKG_OR_MP ... [--budget N] [--unmanaged-skills N] [--cases FILE] [--cache DIR]]]`
 
 `prepare` stages the routing-eval prompt and per-case contexts (without the
-expectations) under `.muro/factory/eval/`; the host AI writes
+expectations) under `.muro/factory/eval/` (or `--out`); the host AI writes
 `decisions.json`. `score` validates each decision with the runtime's own
 rules and compares status and ordered capabilities; exit `1` when any case
 fails.
+
+With `--trigger`, evaluates Jump-1 outer-turn skill selection against
+`trigger-eval-cases.json` (`--runs N` prepares `N` independent session runs).
+Adding `--fleet <pkg_or_mp ...>` ([ADR-0045](adr/ADR-0045-fleet-surface-sync-and-symptom-triggers.md))
+compiles the deterministic multi-plugin **Fleet Surface** (deduplicated
+**Fleet System Block** plus uniform **Umbrella Folding** when total unfolded
+skills plus `--unmanaged-skills` exceed `--budget`, default `15`), projecting
+per-package `trigger-eval-cases.json` expectations onto each package's exposed
+skills or scoring an explicit fleet-wide `--cases` suite.
+
+In the report, a decision that is missing or invalid is counted in
+`unscored_decision_count` and in no rate: `in_scope_any_trigger_rate` counts
+only the runs in which a skill loaded. With `--fleet`, a package's in-scope case
+that the host answered only with skills of other packages is counted in
+`sibling_capture_count`, apart from `zero_load_count` (the host invoked nothing).
 
 ### `muro init <repo-url> <directory> --license L --goal G --select P [--select P]... [--slug S] [--release TAG | --static | --head]`
 
