@@ -217,9 +217,14 @@ none.
 and `excludes`. Keep each `description` to 1–2 concise sentences that explain
 meaning rather than list trigger words or verbose filler, while surfacing every
 distinct user-visible operation, input kind or artifact handled in the body and
-its `check_conditions` (progressive disclosure sees metadata first, so an
-operation hidden only inside the body will not be routed); `excludes` is an
-array of nonempty strings (empty is allowed when justified).
+its `check_conditions` — and, for capabilities that diagnose, repair, polish or
+improve experiential quality, also the **user-perceived symptoms** and complaints
+users report without technical deliverable verbs (for example, missing immediate
+feedback, unclear active/listening state, perceived latency, confusing flow) so
+Jump-1/Jump-2 routing activates on natural symptom-first prompts (progressive
+disclosure sees metadata first, so an operation or symptom hidden only inside
+the body will not be routed); `excludes` is an array of nonempty strings (empty
+is allowed when justified).
 `when` is `—` or comma-separated factual `stack:<token>` constraints, all required.
 Do not put intent tokens, keyword tests or `task_requires_plan` into `when`.
 `conflicts` lists incompatible capability IDs, including across different roles.

@@ -174,9 +174,11 @@ reply) is not a rule for how much of a capability's work the result gets.
 Without that line the session text does the capability's work its own way, and
 the capability is never used. When the package may be installed alongside sibling
 packages on the same host, phrase broad-work boundaries cleanly (for example
-deferring to any active specialist skill for that domain) so permanent session
-text does not hijack another installed package's work either. Record each such
-line with the collision it resolves, as for any coexistence line.
+deferring to or co-invoking any active specialist skill for that domain when a
+reported failure or change also involves UX, interaction feedback, motion,
+design or compliance) so permanent session text does not hijack another
+installed package's work either. Record each such line with the collision it
+resolves, as for any coexistence line.
 
 A source can contribute only permanent guidance. If the resulting package has
 valid always-on delivery and no procedures, write no capability and no discovery

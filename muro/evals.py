@@ -18,6 +18,7 @@ from .core import parse_router, validate_plugin_identity
 from .delivery import load_delivery, session_text, unregistered_active_hooks, validate_delivery
 from .entries import entry_description, load_entries, validate_entries
 from .factory import _fresh_workbench, prompts_dir
+from .fleet import DEFAULT_SKILL_BUDGET, FleetPackage, FleetSurface, compile_fleet_surface
 from .routing import (catalog_digest, catalog_entries, resolve_selection, selection_step_id, validate_classification,
                       step_capability, validate_stack)
 from .runtime import compact_catalog
@@ -589,4 +590,327 @@ def score_trigger_eval(project_root: Path, decisions_path: Path) -> dict[str, An
         "out_of_scope_avoidance_rate": round(out_of_scope_passed / out_of_scope_denom, 4) if out_of_scope_denom else None,
         "over_trigger_count": over_trigger_count,
         "unstable_cases": unstable_cases, "failures": failures,
+    }
+
+
+def _fleet_trigger_cases(
+    surface: FleetSurface,
+    cases_path: Path | None,
+) -> list[tuple[FleetPackage | None, dict[str, Any]]]:
+    if cases_path is not None:
+        document = json.loads(Path(cases_path).read_text(encoding="utf-8"))
+        errors = validate_trigger_cases(document, surface.skill_names)
+        if errors:
+            raise ValueError("Invalid fleet trigger eval cases: " + "; ".join(errors))
+        return [(None, dict(case)) for case in document["cases"]]
+
+    combined: list[tuple[FleetPackage | None, dict[str, Any]]] = []
+    for pkg in surface.packages:
+        suite_path = pkg.root / TRIGGER_CASES_FILE
+        if not suite_path.is_file():
+            continue
+        document = json.loads(suite_path.read_text(encoding="utf-8"))
+        errors = validate_trigger_cases(document, pkg.unfolded_skill_names)
+        if errors:
+            raise ValueError(f"Invalid trigger eval cases in {pkg.slug}: " + "; ".join(errors))
+        for case in document["cases"]:
+            combined.append((pkg, {**case, "id": f"{pkg.slug}:{case['id']}"}))
+    if not combined:
+        raise ValueError(
+            "fleet has no trigger-eval-cases.json files; pass --cases or add per-package trigger-eval-cases.json"
+        )
+    return combined
+
+
+def _projected_expectation(expect: dict[str, Any], pkg: FleetPackage, *, folded: bool) -> dict[str, Any]:
+    if expect["action"] == "abstain" or not (folded and pkg.entries):
+        return expect
+    return {"action": "invoke", "skills": [pkg.command]}
+
+
+def _fleet_eval_prompt(surface: FleetSurface, contexts: dict[str, dict[str, str]], runs: int) -> str:
+    shape = (
+        '`{"decisions": {"<case id>": {"task": "...", "surface_digest": "...", "action": "invoke|abstain", '
+        '"skills": ["<skill name>"], "reason": "..."}}}`'
+    )
+    run_guidance = (
+        f"Run this prompt in {runs} SEPARATE, FRESH sessions with zero shared history between trials "
+        f"(never generate multiple runs inside one response — autoregressive self-conditioning invalidates variance). "
+        f"Save each independent run as `run-1.json` .. `run-{runs}.json` in one directory (each using {shape}) and pass "
+        'that directory to `muro eval score --trigger --fleet`, or assemble those separate outputs into `{"runs": [...]}`.\n'
+        if runs > 1
+        else f"Write `decisions.json` in the shape {shape}, copying each case's `task` and `surface_digest` exactly.\n"
+    )
+    return (
+        "# Fleet trigger eval (Jump 1 — multi-plugin outer-turn activation)\n\n"
+        "Decide independently for each request whether the host should invoke one or more "
+        "listed skills (including co-invoking multiple skills across domains when a request or symptom touches more "
+        "than one domain) or abstain. You see only the host system prompt and skill descriptions — do not inspect "
+        "internal capability bodies.\n"
+        f"{run_guidance}\n"
+        + (f"## System prompt\n\n{surface.system_prompt}\n\n" if surface.system_prompt else "")
+        + "## Exposed skills\n\n```json\n"
+        + json.dumps(list(surface.skills), ensure_ascii=False, indent=2)
+        + "\n```\n\n## Cases\n\n```json\n"
+        + json.dumps(contexts, ensure_ascii=False, indent=1)
+        + "\n```\n"
+    )
+
+
+def prepare_fleet_trigger_eval(
+    targets: list[Path | FleetPackage] | tuple[Path | FleetPackage, ...],
+    output_dir: Path,
+    *,
+    runs: int = 1,
+    budget: int = DEFAULT_SKILL_BUDGET,
+    unmanaged_skills: int = 0,
+    cases_path: Path | None = None,
+    cache_root: Path | None = None,
+) -> Path:
+    """Write Jump-1 outer-turn trigger eval material for a multi-package Fleet Surface."""
+    if not isinstance(runs, int) or isinstance(runs, bool) or runs < 1:
+        raise ValueError("runs must be a positive integer")
+    surface = compile_fleet_surface(
+        targets, budget=budget, unmanaged_skills=unmanaged_skills, cache_root=cache_root
+    )
+    tagged_cases = _fleet_trigger_cases(surface, cases_path)
+    contexts = _trigger_contexts([case for _, case in tagged_cases], surface.digest, blind=True)
+    _fresh_workbench(output_dir, {"PROMPT.md", "contexts.json"})
+    (output_dir / "PROMPT.md").write_text(_fleet_eval_prompt(surface, contexts, runs), encoding="utf-8")
+    (output_dir / "contexts.json").write_text(
+        json.dumps(
+            {
+                "runs": runs,
+                "independent_runs_required": runs > 1,
+                "folded": surface.folded,
+                "budget": surface.budget,
+                "unmanaged_skills": surface.unmanaged_skills,
+                "unfolded_muro_skills": surface.unfolded_muro_skills,
+                "packages": [pkg.slug for pkg in surface.packages],
+                "surface_digest": surface.digest,
+                "cases": contexts,
+            },
+            ensure_ascii=False,
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
+    return output_dir
+
+
+def _score_exact_fleet_run(
+    action: str,
+    skills: list[str],
+    expected_options: list[dict[str, Any]],
+    *,
+    is_in_scope: bool,
+    folded: bool,
+    umbrellas: set[str],
+    allowed_umbrellas: set[str],
+) -> tuple[bool, int, int, int, int]:
+    if any(action == cand["action"] and set(skills) == set(cand["skills"]) for cand in expected_options):
+        return True, 0, 0, 0, 0
+    zero_load = int(is_in_scope and action == "abstain")
+    is_wrong = is_in_scope and action == "invoke"
+    hijack = int(is_wrong and (not folded) and bool((set(skills) & umbrellas) - allowed_umbrellas))
+    over_trigger = int((not is_in_scope) and action == "invoke")
+    return False, zero_load, int(is_wrong), hijack, over_trigger
+
+
+def _score_projected_fleet_run(
+    got_pkg: set[str],
+    origin_pkg: FleetPackage,
+    expected_options: list[dict[str, Any]],
+    *,
+    is_in_scope: bool,
+    folded: bool,
+    allows_pkg_umbrella: bool,
+) -> tuple[bool, int, int, int, int]:
+    matched = any(
+        (not got_pkg)
+        if cand["action"] == "abstain"
+        else got_pkg == ({origin_pkg.command} if (folded and origin_pkg.entries) else set(cand["skills"]))
+        for cand in expected_options
+    )
+    if matched:
+        return True, 0, 0, 0, 0
+    if not is_in_scope:
+        return False, 0, 0, 0, 1
+    if not got_pkg:
+        return False, 1, 0, 0, 0
+    hijack = int(
+        (not folded) and bool(origin_pkg.entries) and (not allows_pkg_umbrella) and (origin_pkg.command in got_pkg)
+    )
+    return False, 0, 1, hijack, 0
+
+
+def _score_fleet_case(
+    origin_pkg: FleetPackage | None,
+    case: dict[str, Any],
+    runs: list[dict],
+    decision_id: str,
+    context: dict[str, str],
+    surface: FleetSurface,
+) -> tuple[int, int, int, int, int, list[dict[str, Any]]]:
+    expected_options = _expectations(case)
+    is_in_scope = case["expect"]["action"] == "invoke"
+    pass_count = zero_load = wrong_skill = umbrella_hijack = over_trigger = 0
+    run_errors: list[dict[str, Any]] = []
+    umbrellas = {pkg.command for pkg in surface.packages if pkg.entries}
+    allowed_umbrellas = {u for cand in expected_options for u in cand["skills"] if u in umbrellas}
+    pkg_exposed = origin_pkg.exposed_skill_names(folded=surface.folded) if origin_pkg is not None else frozenset()
+    allows_pkg_umbrella = (
+        any(origin_pkg.command in cand["skills"] for cand in expected_options) if origin_pkg is not None else False
+    )
+
+    for run_index, run in enumerate(runs, 1):
+        if decision_id not in run:
+            run_errors.append({"run": run_index, "error": "no decision for this case"})
+            continue
+        try:
+            action, skills, reason = _validate_trigger_decision(run[decision_id], context, surface.skill_names)
+        except ValueError as exc:
+            run_errors.append({"run": run_index, "error": str(exc)})
+            continue
+        if origin_pkg is None:
+            ok, zl, ws, uh, ot = _score_exact_fleet_run(
+                action,
+                skills,
+                expected_options,
+                is_in_scope=is_in_scope,
+                folded=surface.folded,
+                umbrellas=umbrellas,
+                allowed_umbrellas=allowed_umbrellas,
+            )
+            got_payload: dict[str, Any] = {"action": action, "skills": skills}
+        else:
+            got_pkg = set(skills) & pkg_exposed
+            ok, zl, ws, uh, ot = _score_projected_fleet_run(
+                got_pkg,
+                origin_pkg,
+                expected_options,
+                is_in_scope=is_in_scope,
+                folded=surface.folded,
+                allows_pkg_umbrella=allows_pkg_umbrella,
+            )
+            got_payload = {"action": action, "skills": skills, "package_skills": sorted(got_pkg)}
+        if ok:
+            pass_count += 1
+        else:
+            zero_load += zl
+            wrong_skill += ws
+            umbrella_hijack += uh
+            over_trigger += ot
+            run_errors.append({"run": run_index, "got": got_payload, "reason": reason})
+    return pass_count, zero_load, wrong_skill, umbrella_hijack, over_trigger, run_errors
+
+
+def _format_fleet_failure(
+    case: dict[str, Any],
+    origin_pkg: FleetPackage | None,
+    *,
+    folded: bool,
+    pass_count: int,
+    total_runs: int,
+    run_errors: list[dict[str, Any]],
+) -> dict[str, Any]:
+    expect = case["expect"]
+    shown_expect = _projected_expectation(expect, origin_pkg, folded=folded) if origin_pkg is not None else expect
+    failure: dict[str, Any] = {
+        "id": case["id"],
+        "expected": shown_expect,
+        "pass_count": pass_count,
+        "runs": total_runs,
+        "run_failures": run_errors,
+    }
+    if "alternatives" in case:
+        failure["alternatives"] = [
+            _projected_expectation(alt, origin_pkg, folded=folded) if origin_pkg is not None else alt
+            for alt in case["alternatives"]
+        ]
+    return failure
+
+
+def score_fleet_trigger_eval(
+    targets: list[Path | FleetPackage] | tuple[Path | FleetPackage, ...],
+    decisions_path: Path,
+    *,
+    budget: int = DEFAULT_SKILL_BUDGET,
+    unmanaged_skills: int = 0,
+    cases_path: Path | None = None,
+    cache_root: Path | None = None,
+) -> dict[str, Any]:
+    """Score single-run or multi-run Jump-1 trigger decisions across a compiled Fleet Surface."""
+    surface = compile_fleet_surface(
+        targets, budget=budget, unmanaged_skills=unmanaged_skills, cache_root=cache_root
+    )
+    tagged_cases = _fleet_trigger_cases(surface, cases_path)
+    cases = [case for _, case in tagged_cases]
+    contexts = _trigger_contexts(cases, surface.digest)
+    blind_contexts = _trigger_contexts(cases, surface.digest, blind=True)
+    runs = _load_trigger_runs(decisions_path)
+    all_keys = {key for run in runs for key in run}
+    if all_keys and all_keys <= set(blind_contexts):
+        decision_ids = dict(zip(contexts, blind_contexts))
+    elif all_keys <= set(contexts):
+        decision_ids = {identifier: identifier for identifier in contexts}
+    else:
+        raise ValueError(
+            "decision IDs must use one known namespace: prepared opaque IDs or legacy authored IDs; mixed or unknown IDs are not allowed"
+        )
+
+    failures: list[dict[str, Any]] = []
+    unstable_cases: list[str] = []
+    in_scope_total = out_of_scope_total = in_scope_passed = out_of_scope_passed = 0
+    zero_load_count = wrong_skill_count = umbrella_hijack_count = over_trigger_count = 0
+    for origin_pkg, case in tagged_cases:
+        identifier = case["id"]
+        is_in_scope = case["expect"]["action"] == "invoke"
+        in_scope_total += int(is_in_scope)
+        out_of_scope_total += int(not is_in_scope)
+        pass_count, zero_load, wrong_skill, umbrella_hijack, over_trigger, run_errors = _score_fleet_case(
+            origin_pkg, case, runs, decision_ids[identifier], contexts[identifier], surface
+        )
+        in_scope_passed += pass_count if is_in_scope else 0
+        out_of_scope_passed += 0 if is_in_scope else pass_count
+        zero_load_count += zero_load
+        wrong_skill_count += wrong_skill
+        umbrella_hijack_count += umbrella_hijack
+        over_trigger_count += over_trigger
+        if 0 < pass_count < len(runs):
+            unstable_cases.append(identifier)
+        if pass_count != len(runs):
+            failures.append(
+                _format_fleet_failure(
+                    case,
+                    origin_pkg,
+                    folded=surface.folded,
+                    pass_count=pass_count,
+                    total_runs=len(runs),
+                    run_errors=run_errors,
+                )
+            )
+
+    in_scope_denom, out_of_scope_denom = in_scope_total * len(runs), out_of_scope_total * len(runs)
+    return {
+        "runs": len(runs),
+        "total": len(cases),
+        "passed": len(cases) - len(failures),
+        "folded": surface.folded,
+        "budget": surface.budget,
+        "unmanaged_skills": surface.unmanaged_skills,
+        "unfolded_muro_skills": surface.unfolded_muro_skills,
+        "packages": [pkg.slug for pkg in surface.packages],
+        "surface_digest": surface.digest,
+        "in_scope_total": in_scope_total,
+        "in_scope_trigger_rate": round(in_scope_passed / in_scope_denom, 4) if in_scope_denom else None,
+        "in_scope_any_trigger_rate": round((in_scope_denom - zero_load_count) / in_scope_denom, 4) if in_scope_denom else None,
+        "zero_load_count": zero_load_count,
+        "wrong_skill_count": wrong_skill_count,
+        "umbrella_hijack_count": umbrella_hijack_count,
+        "out_of_scope_total": out_of_scope_total,
+        "out_of_scope_avoidance_rate": round(out_of_scope_passed / out_of_scope_denom, 4) if out_of_scope_denom else None,
+        "over_trigger_count": over_trigger_count,
+        "unstable_cases": unstable_cases,
+        "failures": failures,
     }

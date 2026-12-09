@@ -438,6 +438,19 @@ installation, publication or replacement of existing dist output without request
   `--prepare-eval` gives the host AI rules, catalog and
   contexts without the expectations; `--score-eval <decisions.json>` validates
   and compares. Python never classifies a case (ADR-0015).
+- `trigger-eval-cases.json` (optional): AI-authored Jump-1 outer-turn activation
+  cases (including user-perceived symptom and frustration complaints with no
+  technical deliverable verbs) tested with `muro eval prepare/score --trigger`
+  for one package or `--trigger --fleet <pkg_or_mp ...>` across a multi-plugin
+  Fleet Surface under a skill budget (`muro/fleet.py`, `muro/evals.py`;
+  ADR-0042, ADR-0045). In Muro Sync (`crates/muro-registry/src/fleet.rs`), active
+  Muro plugins on a harness share one deterministic `# Muro system` block (a
+  delimited `<!-- muro:system:begin --> ... <!-- muro:system:end -->` section in
+  `<CODEX_HOME>/AGENTS.md` on Codex with `session-context` hooks stripped; the
+  alphabetically first active updatable Muro plugin on the other five Sync
+  harnesses) and uniformly fold multi-entry Muro plugins to `<command>` in
+  derived staged artifacts above 15 model-visible skills without mutating `.mp`
+  archives or `project-cache` (ADR-0045, `GLOSSARY.md`).
 
 ## Tools, hooks and execution
 

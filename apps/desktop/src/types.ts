@@ -44,7 +44,7 @@ export interface Discovered { harness:string; name:string; executable:string; ve
 /** `present` is on a removal, and only when the entry it removes has no files (false); a removal without it uninstalls a real copy. */
 /** `kind` "remove-marketplace" takes a marketplace the harness cannot load out of the harness: `name` is the marketplace, `reason` what is wrong with it, `plugins` the ids of the plugins configured from it, which go with it; it has no plugin of the list (`plugin_id` is empty). */
 /** `native_id` is on a removal: the harness's own id of what it uninstalls. */
-export interface Operation { target_id:string; plugin_id:string; name:string; kind:string; from_version:string; to_version:string; reason:string; present?:boolean; plugins?:string[]; native_id?:string; previous_id?:string|null; replaces_existing?:boolean; artifact?:{digest:string} }
+export interface Operation { target_id:string; plugin_id:string; name:string; kind:string; from_version:string; to_version:string; reason:string; present?:boolean; plugins?:string[]; native_id?:string; previous_id?:string|null; replaces_existing?:boolean; fleet_reconcile?:boolean; codex_agents_cleanup?:boolean; artifact?:{digest:string} }
 /** `blocked` holds the same blockers by the pair they hold back (harness and plugin, with the service's reason); absent in a plan stored before the field existed. A blocker of a whole harness (one that cannot be read) is not in it. */
 export interface Blocked { target_id:string; plugin_id:string; reason:string }
 export interface Plan { id:string; revision:number; operations:Operation[]; blockers:string[]; blocked?:Blocked[]; warnings?:string[]; overlaps?:PlanOverlap[]; surface_warnings?:SurfaceWarning[] }

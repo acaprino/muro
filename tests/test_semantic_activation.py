@@ -81,6 +81,23 @@ def test_harmonizer_and_review_enforce_anti_black_hole_and_trigger_eval():
     assert "abstention-free trigger suite is a finding" in review
 
 
+def test_harmonizer_delivery_and_review_require_user_symptom_triggers_and_co_invocation():
+    intake = _flat((ROOT / "prompts" / "intake.md").read_text(encoding="utf-8"))
+    harmonizer = _flat((ROOT / "prompts" / "harmonizer.md").read_text(encoding="utf-8"))
+    delivery = _flat((ROOT / "prompts" / "delivery.md").read_text(encoding="utf-8"))
+    review = _flat((ROOT / "prompts" / "review.md").read_text(encoding="utf-8"))
+    assert "user-perceived symptoms" in intake
+    assert "without technical deliverable verbs" in intake
+    assert "user-perceived symptoms" in harmonizer
+    assert "plan --compact --brief" in harmonizer
+    assert "plugin.description as the sole Jump-1 discovery surface" in harmonizer or "plugin.description` as the sole Jump-1 discovery surface" in harmonizer
+    assert "conversational complaints" in harmonizer
+    assert "without technical deliverable verbs" in harmonizer
+    assert "co-invoking any active specialist skill" in delivery
+    assert "deliverable-only `intents` / `entries.json` / `plugin.description`" in review
+    assert "user-perceived symptoms" in review
+
+
 # --- 2. Jump-1 Multi-run Trigger Eval ---
 
 

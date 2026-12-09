@@ -82,6 +82,7 @@ pub fn record_check(
         state["warnings"] = plan.get("warnings").cloned().unwrap_or_else(|| json!([]));
         state["overlaps"] = plan.get("overlaps").cloned().unwrap_or_else(|| json!([]));
         state["surface_warnings"] = plan.get("surface_warnings").cloned().unwrap_or_else(|| json!([]));
+        state["fleet_folding"] = plan.get("fleet_folding").cloned().unwrap_or_else(|| json!({}));
         if let Some((selected, failed)) = sources {
             let mut unresolved: std::collections::BTreeSet<String> = match selected {
                 Some(selected) => state["unresolved_sources"].as_array().into_iter().flatten()
@@ -135,7 +136,7 @@ pub fn invalidate_counts(root: &Path) -> Result<()> {
     for field in ["revision", "pending", "blockers"] { state[field] = Value::Null; }
     invalidate(&mut state);
     if let Some(entry) = state.as_object_mut() {
-        for field in ["warnings", "overlaps", "surface_warnings"] {
+        for field in ["warnings", "overlaps", "surface_warnings", "fleet_folding"] {
             entry.remove(field);
         }
     }

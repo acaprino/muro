@@ -137,16 +137,62 @@ def _run_build(manifest_path: Path, project_root: Path, out: Path | None, host_r
         return 1
 
 
-def _run_eval(project_root: Path, prepare: bool, decisions: Path | None, *, trigger: bool = False, runs: int = 1) -> int:
+def _run_eval(
+    project_root: Path,
+    prepare: bool,
+    decisions: Path | None,
+    *,
+    trigger: bool = False,
+    runs: int = 1,
+    out: Path | None = None,
+) -> int:
     from .evals import prepare_eval, prepare_trigger_eval, score_eval, score_trigger_eval
     try:
         if prepare:
             if trigger:
-                print(prepare_trigger_eval(project_root, project_root / ".muro" / "factory" / "trigger-eval", runs=runs))
+                target_out = out.resolve() if out is not None else project_root / ".muro" / "factory" / "trigger-eval"
+                print(prepare_trigger_eval(project_root, target_out, runs=runs))
             else:
-                print(prepare_eval(project_root, project_root / ".muro" / "factory" / "eval"))
+                target_out = out.resolve() if out is not None else project_root / ".muro" / "factory" / "eval"
+                print(prepare_eval(project_root, target_out))
             return 0
         report = score_trigger_eval(project_root, decisions.resolve()) if trigger else score_eval(project_root, decisions.resolve())
+    except (OSError, ValueError) as e:
+        print(f"Eval failed: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["passed"] == report["total"] else 1
+
+
+def _run_fleet_eval(args: argparse.Namespace) -> int:
+    from .evals import prepare_fleet_trigger_eval, score_fleet_trigger_eval
+    try:
+        if args.eval_command == "prepare":
+            target_out = (
+                args.out.resolve()
+                if args.out is not None
+                else Path.cwd() / ".muro" / "factory" / "fleet-trigger-eval"
+            )
+            print(
+                prepare_fleet_trigger_eval(
+                    args.fleet,
+                    target_out,
+                    runs=args.runs,
+                    budget=args.budget,
+                    unmanaged_skills=args.unmanaged_skills,
+                    cases_path=args.cases,
+                    cache_root=args.cache,
+                )
+            )
+            return 0
+        report = score_fleet_trigger_eval(
+            args.fleet,
+            args.decisions.resolve(),
+            budget=args.budget,
+            unmanaged_skills=args.unmanaged_skills,
+            cases_path=args.cases,
+            cache_root=args.cache,
+        )
     except (OSError, ValueError) as e:
         print(f"Eval failed: {e}", file=sys.stderr)
         return 1
@@ -656,14 +702,27 @@ def _modern_main(argv: list[str]) -> int:
     p.add_argument("--home", type=Path)
     p.add_argument("--out", type=Path, help="Stage the release under this folder instead of dist/")
     p = sub.add_parser("eval", help="Routing eval for the host AI")
+    fleet_eval = argparse.ArgumentParser(add_help=False)
+    fleet_eval.add_argument("--fleet", nargs="+", type=Path, metavar="PKG_OR_MP",
+                            help="With --trigger: evaluate the combined Fleet Surface across package folders or .mp files")
+    fleet_eval.add_argument("--budget", type=int, default=15,
+                            help="With --trigger --fleet: unfolded model-visible skill threshold before uniform Umbrella Folding (default 15)")
+    fleet_eval.add_argument("--unmanaged-skills", type=int, default=0,
+                            help="With --trigger --fleet: count of unmanaged host skills sharing the target budget (default 0)")
+    fleet_eval.add_argument("--cases", type=Path, default=None,
+                            help="With --trigger --fleet: explicit fleet-wide trigger-eval-cases.json (default: projected per-package suites)")
+    fleet_eval.add_argument("--cache", type=Path, default=None, metavar="DIR",
+                            help="With --trigger --fleet: unpacked .mp cache folder")
     eval_sub = p.add_subparsers(dest="eval_command", metavar="prepare|score", required=True)
-    p = eval_sub.add_parser("prepare", parents=[common],
+    p = eval_sub.add_parser("prepare", parents=[common, fleet_eval],
                             help="Prepare the eval prompt and cases, without the expectations")
     p.add_argument("--trigger", action="store_true",
                    help="Prepare Jump-1 outer-turn skill trigger eval from trigger-eval-cases.json")
     p.add_argument("--runs", type=int, default=1,
                    help="With --trigger: number of independent runs per case (default 1)")
-    p = eval_sub.add_parser("score", parents=[common],
+    p.add_argument("--out", type=Path, default=None,
+                   help="Output workbench folder (default: .muro/factory/[fleet-]trigger-eval or eval)")
+    p = eval_sub.add_parser("score", parents=[common, fleet_eval],
                             help="Score the host AI's decisions against eval-cases.json")
     p.add_argument("decisions", type=Path, help="The host AI's decisions JSON")
     p.add_argument("--trigger", action="store_true",
@@ -811,6 +870,22 @@ def _modern_main(argv: list[str]) -> int:
             print(f"mcp failed: {e}", file=sys.stderr)
             return 1
         return serve(args.manifest, tools)
+    if args.command == "eval":
+        if args.eval_command == "prepare" and args.runs != 1 and not args.trigger:
+            parser.error("--runs requires --trigger")
+        has_fleet_opts = (
+            args.fleet is not None
+            or args.budget != 15
+            or args.unmanaged_skills != 0
+            or args.cases is not None
+            or args.cache is not None
+        )
+        if has_fleet_opts and not args.trigger:
+            parser.error("--fleet options require --trigger")
+        if has_fleet_opts and not args.fleet:
+            parser.error("--budget, --unmanaged-skills, --cases, and --cache require --fleet")
+        if args.fleet:
+            return _run_fleet_eval(args)
 
     loaded = _read_manifest(args.manifest)
     if loaded is None:
@@ -838,9 +913,7 @@ def _modern_main(argv: list[str]) -> int:
                           args.api_base, args.model, args.api_key_env, args.rounds)
     if args.command == "eval":
         if args.eval_command == "prepare":
-            if args.runs != 1 and not args.trigger:
-                parser.error("--runs requires --trigger")
-            return _run_eval(project_root, True, None, trigger=args.trigger, runs=args.runs)
+            return _run_eval(project_root, True, None, trigger=args.trigger, runs=args.runs, out=args.out)
         return _run_eval(project_root, False, args.decisions, trigger=args.trigger)
     parser.print_help()
     return 0
