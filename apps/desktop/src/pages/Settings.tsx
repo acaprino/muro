@@ -6,10 +6,10 @@
 // off until the person chooses, kept by the window, and only in Muro's own window on Windows. The AI engine is the registry's `settings.ai`, which the service checks
 // (`ai.rs`): what answers a simulation (a coding agent on this computer, or an OpenAI-compatible API) and the agent that adapts a plugin and changes a project.
 import * as React from 'react';
-import { useGlass, useNotify, useWindow } from '@acaprino/imago';
+import { useGlass, useMotionChoice, useNotify, useSoundChoice, useWindow } from '@acaprino/imago';
 import { Button, Cluster, Column, Heading, Icon, Input, Page, Section, Select, Switch, Text, ToggleGroup, ToggleGroupItem } from '@acaprino/sigrid/primitives';
 import { FormField, SettingRow } from '@acaprino/sigrid/components';
-import { useCommands } from '@acaprino/sigrid/assemblies';
+import { MotionChoice, SoundSettings, useCommands } from '@acaprino/sigrid/assemblies';
 import type { AgentModel, AiSettings, Settings as RegistrySettings, Snapshot } from '../types.ts';
 import { autoSyncPolicy, configuredAiAgents, harnessNames } from '../model.ts';
 import { message } from '../words.ts';
@@ -22,6 +22,8 @@ const SCHEMES = ['light', 'dark', 'system'] as const;
 export function Settings() {
   const { own } = useWindow();
   const [glass, setGlass] = useGlass();
+  const [motion, changeMotion] = useMotionChoice();
+  const [sound, changeSound] = useSoundChoice();
   const commands = useCommands();
   const schemes = SCHEMES.map(id => commands.find(command => command.id === `sigrid.scheme.${id}`)).filter(command => command !== undefined);
   const chosen = schemes.find(command => command.checked)?.id ?? '';
@@ -29,7 +31,7 @@ export function Settings() {
     <Page>
       <Column gap="xs">
         <Heading level={1}>Settings</Heading>
-        <Text as="p" variant="muted">Sync, AI engine and appearance.</Text>
+        <Text as="p" variant="muted">Sync, AI engine, appearance, motion and sound.</Text>
       </Column>
       <SyncSettings />
       <AiEngineSettings />
@@ -48,6 +50,12 @@ export function Settings() {
           description="What is behind the window shows through it. Windows only, in Muro’s own window."
           control={own ? <Switch aria-label="Glass" checked={glass} onCheckedChange={setGlass} /> : undefined}
         />
+      </Section>
+      <Section title="Motion" icon={<Icon name="play" />}>
+        <MotionChoice value={motion} onChange={changeMotion} />
+      </Section>
+      <Section title="Sound" icon={<Icon name="notifications" />}>
+        <SoundSettings value={sound} onChange={changeSound} />
       </Section>
     </Page>
   );
