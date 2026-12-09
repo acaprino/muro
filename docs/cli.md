@@ -185,6 +185,12 @@ skills plus `--unmanaged-skills` exceed `--budget`, default `15`), projecting
 per-package `trigger-eval-cases.json` expectations onto each package's exposed
 skills or scoring an explicit fleet-wide `--cases` suite.
 
+In the report, a decision that is missing or invalid is counted in
+`unscored_decision_count` and in no rate: `in_scope_any_trigger_rate` counts
+only the runs in which a skill loaded. With `--fleet`, a package's in-scope case
+that the host answered only with skills of other packages is counted in
+`sibling_capture_count`, apart from `zero_load_count` (the host invoked nothing).
+
 ### `muro init <repo-url> <directory> --license L --goal G --select P [--select P]... [--slug S] [--release TAG | --static | --head]`
 
 Scaffolds a new single-source package: resolves the pin upstream (the newest

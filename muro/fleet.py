@@ -196,10 +196,8 @@ def _fleet_system_rules(with_skills: Sequence[FleetPackage], *, folded: bool, ha
         "it comes up inside a larger task, and for each later change to it. Do not do it by hand first. "
         "Skip invocation only for a trivial, self-contained edit whose exact change the user already specified "
         "and that needs none of a skill's method, craft or coordination.",
-        "When a request or reported symptom touches more than one domain in this catalog (for example, "
-        "investigating a software defect whose symptom also involves frustrating UX, missing immediate feedback, "
-        "animations, layout, design or compliance), invoke every matching skill across plugins together before "
-        "starting, not only the first domain that matches.",
+        "When a request or reported symptom touches more than one domain in this catalog, invoke every matching "
+        "skill across plugins together before starting, not only the first domain that matches.",
     ]
     if not folded and any(pkg.entries for pkg in with_skills):
         rules.append(

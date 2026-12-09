@@ -501,6 +501,14 @@ def _validate_trigger_decision(decision: Any, context: dict[str, str], known_ski
     return action, skills, reason
 
 
+_COUNTERS = ("passed", "triggered", "unscored", "zero_load", "wrong_skill", "umbrella_hijack", "over_trigger",
+             "sibling_capture")
+
+
+def _tally() -> dict[str, int]:
+    return dict.fromkeys(_COUNTERS, 0)
+
+
 def _score_trigger_case(
     case: dict[str, Any],
     runs: list[dict],
@@ -508,89 +516,112 @@ def _score_trigger_case(
     context: dict[str, str],
     known_skills: frozenset[str],
     umbrella: str,
-) -> tuple[int, int, int, int, int, list[dict[str, Any]]]:
+) -> tuple[dict[str, int], list[dict[str, Any]]]:
     expected_options = _expectations(case)
     is_in_scope = case["expect"]["action"] == "invoke"
     allows_umbrella = any(umbrella in cand["skills"] for cand in expected_options)
-    pass_count = zero_load = wrong_skill = umbrella_hijack = over_trigger = 0
+    tally = _tally()
     run_errors: list[dict[str, Any]] = []
     for run_index, run in enumerate(runs, 1):
         if decision_id not in run:
+            tally["unscored"] += 1
             run_errors.append({"run": run_index, "error": "no decision for this case"})
             continue
         try:
             action, skills, reason = _validate_trigger_decision(run[decision_id], context, known_skills)
         except ValueError as exc:
+            tally["unscored"] += 1
             run_errors.append({"run": run_index, "error": str(exc)})
             continue
+        tally["triggered"] += int(is_in_scope and action == "invoke")
         if any(action == cand["action"] and set(skills) == set(cand["skills"]) for cand in expected_options):
-            pass_count += 1
+            tally["passed"] += 1
         else:
-            zero_load += int(is_in_scope and action == "abstain")
+            tally["zero_load"] += int(is_in_scope and action == "abstain")
             is_wrong_skill = is_in_scope and action == "invoke"
-            wrong_skill += int(is_wrong_skill)
-            umbrella_hijack += int(is_wrong_skill and (not allows_umbrella) and (umbrella in skills))
-            over_trigger += int((not is_in_scope) and action == "invoke")
+            tally["wrong_skill"] += int(is_wrong_skill)
+            tally["umbrella_hijack"] += int(is_wrong_skill and (not allows_umbrella) and (umbrella in skills))
+            tally["over_trigger"] += int((not is_in_scope) and action == "invoke")
             run_errors.append({"run": run_index, "got": {"action": action, "skills": skills}, "reason": reason})
-    return pass_count, zero_load, wrong_skill, umbrella_hijack, over_trigger, run_errors
+    return tally, run_errors
+
+
+def _decision_ids(runs: list[dict], contexts: dict, blind_contexts: dict) -> dict[str, str]:
+    """Which key each case has in the decisions: the prepared opaque ids, or the authored ones."""
+    all_keys = {key for run in runs for key in run}
+    if all_keys and all_keys <= set(blind_contexts):
+        return dict(zip(contexts, blind_contexts))
+    if all_keys <= set(contexts):
+        return {identifier: identifier for identifier in contexts}
+    raise ValueError(
+        "decision IDs must use one known namespace: prepared opaque IDs or legacy authored IDs; mixed or unknown IDs "
+        "are not allowed"
+    )
+
+
+def _trigger_summary(
+    outcomes: list[tuple[str, bool, dict[str, int], dict[str, Any] | None]], runs: int,
+) -> dict[str, Any]:
+    """The counts and rates of a scored trigger suite, from one `(id, in scope, tally, failure)` per case.
+
+    A decision that is missing or invalid is unscored: it is neither a load nor an abstention, so it counts in
+    no rate's numerator. `in_scope_any_trigger_rate` counts the runs in which a skill of the case's scope loaded.
+    """
+    totals = _tally()
+    in_scope_total = out_of_scope_total = in_scope_passed = out_of_scope_passed = 0
+    unstable_cases: list[str] = []
+    failures: list[dict[str, Any]] = []
+    for identifier, is_in_scope, tally, failure in outcomes:
+        in_scope_total += int(is_in_scope)
+        out_of_scope_total += int(not is_in_scope)
+        in_scope_passed += tally["passed"] if is_in_scope else 0
+        out_of_scope_passed += 0 if is_in_scope else tally["passed"]
+        for key in _COUNTERS:
+            totals[key] += tally[key]
+        if 0 < tally["passed"] < runs:
+            unstable_cases.append(identifier)
+        if failure is not None:
+            failures.append(failure)
+    in_scope_denom, out_of_scope_denom = in_scope_total * runs, out_of_scope_total * runs
+    return {
+        "passed": len(outcomes) - len(failures),
+        "in_scope_total": in_scope_total,
+        "in_scope_trigger_rate": round(in_scope_passed / in_scope_denom, 4) if in_scope_denom else None,
+        "in_scope_any_trigger_rate": round(totals["triggered"] / in_scope_denom, 4) if in_scope_denom else None,
+        "zero_load_count": totals["zero_load"],
+        "wrong_skill_count": totals["wrong_skill"],
+        "umbrella_hijack_count": totals["umbrella_hijack"],
+        "sibling_capture_count": totals["sibling_capture"],
+        "out_of_scope_total": out_of_scope_total,
+        "out_of_scope_avoidance_rate": round(out_of_scope_passed / out_of_scope_denom, 4) if out_of_scope_denom else None,
+        "over_trigger_count": totals["over_trigger"],
+        "unscored_decision_count": totals["unscored"],
+        "unstable_cases": unstable_cases, "failures": failures,
+    }
 
 
 def score_trigger_eval(project_root: Path, decisions_path: Path) -> dict[str, Any]:
     """Score single-run or multi-run Jump-1 trigger decisions, separating zero-load, wrong-skill/hijack and over-triggering."""
     material, cases = _trigger_package(project_root)
     contexts = _trigger_contexts(cases, material.digest)
-    blind_contexts = _trigger_contexts(cases, material.digest, blind=True)
     runs = _load_trigger_runs(decisions_path)
-    all_keys = {key for run in runs for key in run}
-    if all_keys and all_keys <= set(blind_contexts):
-        decision_ids = dict(zip(contexts, blind_contexts))
-    elif all_keys <= set(contexts):
-        decision_ids = {identifier: identifier for identifier in contexts}
-    else:
-        raise ValueError("decision IDs must use one known namespace: prepared opaque IDs or legacy authored IDs; mixed or unknown IDs are not allowed")
-
-    failures, unstable_cases = [], []
-    in_scope_total = out_of_scope_total = in_scope_passed = out_of_scope_passed = 0
-    zero_load_count = wrong_skill_count = umbrella_hijack_count = over_trigger_count = 0
+    decision_ids = _decision_ids(runs, contexts, _trigger_contexts(cases, material.digest, blind=True))
     umbrella = material.plugin["command"]
+    outcomes = []
     for case in cases:
-        identifier, expect = case["id"], case["expect"]
-        is_in_scope = expect["action"] == "invoke"
-        in_scope_total += int(is_in_scope)
-        out_of_scope_total += int(not is_in_scope)
-        pass_count, zero_load, wrong_skill, umbrella_hijack, over_trigger, run_errors = _score_trigger_case(
+        identifier = case["id"]
+        tally, run_errors = _score_trigger_case(
             case, runs, decision_ids[identifier], contexts[identifier], material.skill_names, umbrella,
         )
-        in_scope_passed += pass_count if is_in_scope else 0
-        out_of_scope_passed += 0 if is_in_scope else pass_count
-        zero_load_count += zero_load
-        wrong_skill_count += wrong_skill
-        umbrella_hijack_count += umbrella_hijack
-        over_trigger_count += over_trigger
-        if 0 < pass_count < len(runs):
-            unstable_cases.append(identifier)
-        if pass_count != len(runs):
-            failures.append({
-                "id": identifier, "expected": expect, "pass_count": pass_count, "runs": len(runs),
-                "run_failures": run_errors,
-                **({"alternatives": case["alternatives"]} if "alternatives" in case else {}),
-            })
-
-    in_scope_denom, out_of_scope_denom = in_scope_total * len(runs), out_of_scope_total * len(runs)
-    return {
-        "runs": len(runs), "total": len(cases), "passed": len(cases) - len(failures),
-        "surface_digest": material.digest,
-        "in_scope_total": in_scope_total,
-        "in_scope_trigger_rate": round(in_scope_passed / in_scope_denom, 4) if in_scope_denom else None,
-        "in_scope_any_trigger_rate": round((in_scope_denom - zero_load_count) / in_scope_denom, 4) if in_scope_denom else None,
-        "zero_load_count": zero_load_count,
-        "wrong_skill_count": wrong_skill_count,
-        "umbrella_hijack_count": umbrella_hijack_count,
-        "out_of_scope_total": out_of_scope_total,
-        "out_of_scope_avoidance_rate": round(out_of_scope_passed / out_of_scope_denom, 4) if out_of_scope_denom else None,
-        "over_trigger_count": over_trigger_count,
-        "unstable_cases": unstable_cases, "failures": failures,
-    }
+        failure = None if tally["passed"] == len(runs) else {
+            "id": identifier, "expected": case["expect"], "pass_count": tally["passed"], "runs": len(runs),
+            "run_failures": run_errors,
+            **({"alternatives": case["alternatives"]} if "alternatives" in case else {}),
+        }
+        outcomes.append((identifier, case["expect"]["action"] == "invoke", tally, failure))
+    summary = _trigger_summary(outcomes, len(runs))
+    del summary["sibling_capture_count"]  # one package has no sibling
+    return {"runs": len(runs), "total": len(cases), "surface_digest": material.digest, **summary}
 
 
 def _fleet_trigger_cases(
@@ -707,17 +738,22 @@ def _score_exact_fleet_run(
     folded: bool,
     umbrellas: set[str],
     allowed_umbrellas: set[str],
-) -> tuple[bool, int, int, int, int]:
+) -> dict[str, int]:
+    tally = _tally()
+    tally["triggered"] = int(is_in_scope and action == "invoke")
     if any(action == cand["action"] and set(skills) == set(cand["skills"]) for cand in expected_options):
-        return True, 0, 0, 0, 0
-    zero_load = int(is_in_scope and action == "abstain")
+        tally["passed"] = 1
+        return tally
+    tally["zero_load"] = int(is_in_scope and action == "abstain")
     is_wrong = is_in_scope and action == "invoke"
-    hijack = int(is_wrong and (not folded) and bool((set(skills) & umbrellas) - allowed_umbrellas))
-    over_trigger = int((not is_in_scope) and action == "invoke")
-    return False, zero_load, int(is_wrong), hijack, over_trigger
+    tally["wrong_skill"] = int(is_wrong)
+    tally["umbrella_hijack"] = int(is_wrong and (not folded) and bool((set(skills) & umbrellas) - allowed_umbrellas))
+    tally["over_trigger"] = int((not is_in_scope) and action == "invoke")
+    return tally
 
 
 def _score_projected_fleet_run(
+    action: str,
     got_pkg: set[str],
     origin_pkg: FleetPackage,
     expected_options: list[dict[str, Any]],
@@ -725,7 +761,15 @@ def _score_projected_fleet_run(
     is_in_scope: bool,
     folded: bool,
     allows_pkg_umbrella: bool,
-) -> tuple[bool, int, int, int, int]:
+) -> dict[str, int]:
+    """One run of a package's own case, read on that package's skills alone.
+
+    When the package's case is in scope and the host loads none of its skills, two things can have happened and
+    they are counted apart: the host abstained (`zero_load`), or it invoked only skills of other packages
+    (`sibling_capture`), which is the crowding-out a fleet is evaluated for.
+    """
+    tally = _tally()
+    tally["triggered"] = int(is_in_scope and bool(got_pkg))
     matched = any(
         (not got_pkg)
         if cand["action"] == "abstain"
@@ -733,15 +777,17 @@ def _score_projected_fleet_run(
         for cand in expected_options
     )
     if matched:
-        return True, 0, 0, 0, 0
-    if not is_in_scope:
-        return False, 0, 0, 0, 1
-    if not got_pkg:
-        return False, 1, 0, 0, 0
-    hijack = int(
-        (not folded) and bool(origin_pkg.entries) and (not allows_pkg_umbrella) and (origin_pkg.command in got_pkg)
-    )
-    return False, 0, 1, hijack, 0
+        tally["passed"] = 1
+    elif not is_in_scope:
+        tally["over_trigger"] = 1
+    elif not got_pkg:
+        tally["sibling_capture" if action == "invoke" else "zero_load"] = 1
+    else:
+        tally["wrong_skill"] = 1
+        tally["umbrella_hijack"] = int(
+            (not folded) and bool(origin_pkg.entries) and (not allows_pkg_umbrella) and (origin_pkg.command in got_pkg)
+        )
+    return tally
 
 
 def _score_fleet_case(
@@ -751,10 +797,10 @@ def _score_fleet_case(
     decision_id: str,
     context: dict[str, str],
     surface: FleetSurface,
-) -> tuple[int, int, int, int, int, list[dict[str, Any]]]:
+) -> tuple[dict[str, int], list[dict[str, Any]]]:
     expected_options = _expectations(case)
     is_in_scope = case["expect"]["action"] == "invoke"
-    pass_count = zero_load = wrong_skill = umbrella_hijack = over_trigger = 0
+    totals = _tally()
     run_errors: list[dict[str, Any]] = []
     umbrellas = {pkg.command for pkg in surface.packages if pkg.entries}
     allowed_umbrellas = {u for cand in expected_options for u in cand["skills"] if u in umbrellas}
@@ -765,15 +811,17 @@ def _score_fleet_case(
 
     for run_index, run in enumerate(runs, 1):
         if decision_id not in run:
+            totals["unscored"] += 1
             run_errors.append({"run": run_index, "error": "no decision for this case"})
             continue
         try:
             action, skills, reason = _validate_trigger_decision(run[decision_id], context, surface.skill_names)
         except ValueError as exc:
+            totals["unscored"] += 1
             run_errors.append({"run": run_index, "error": str(exc)})
             continue
         if origin_pkg is None:
-            ok, zl, ws, uh, ot = _score_exact_fleet_run(
+            tally = _score_exact_fleet_run(
                 action,
                 skills,
                 expected_options,
@@ -785,7 +833,8 @@ def _score_fleet_case(
             got_payload: dict[str, Any] = {"action": action, "skills": skills}
         else:
             got_pkg = set(skills) & pkg_exposed
-            ok, zl, ws, uh, ot = _score_projected_fleet_run(
+            tally = _score_projected_fleet_run(
+                action,
                 got_pkg,
                 origin_pkg,
                 expected_options,
@@ -794,15 +843,11 @@ def _score_fleet_case(
                 allows_pkg_umbrella=allows_pkg_umbrella,
             )
             got_payload = {"action": action, "skills": skills, "package_skills": sorted(got_pkg)}
-        if ok:
-            pass_count += 1
-        else:
-            zero_load += zl
-            wrong_skill += ws
-            umbrella_hijack += uh
-            over_trigger += ot
+        for key in _COUNTERS:
+            totals[key] += tally[key]
+        if not tally["passed"]:
             run_errors.append({"run": run_index, "got": got_payload, "reason": reason})
-    return pass_count, zero_load, wrong_skill, umbrella_hijack, over_trigger, run_errors
+    return totals, run_errors
 
 
 def _format_fleet_failure(
@@ -847,70 +892,31 @@ def score_fleet_trigger_eval(
     tagged_cases = _fleet_trigger_cases(surface, cases_path)
     cases = [case for _, case in tagged_cases]
     contexts = _trigger_contexts(cases, surface.digest)
-    blind_contexts = _trigger_contexts(cases, surface.digest, blind=True)
     runs = _load_trigger_runs(decisions_path)
-    all_keys = {key for run in runs for key in run}
-    if all_keys and all_keys <= set(blind_contexts):
-        decision_ids = dict(zip(contexts, blind_contexts))
-    elif all_keys <= set(contexts):
-        decision_ids = {identifier: identifier for identifier in contexts}
-    else:
-        raise ValueError(
-            "decision IDs must use one known namespace: prepared opaque IDs or legacy authored IDs; mixed or unknown IDs are not allowed"
-        )
-
-    failures: list[dict[str, Any]] = []
-    unstable_cases: list[str] = []
-    in_scope_total = out_of_scope_total = in_scope_passed = out_of_scope_passed = 0
-    zero_load_count = wrong_skill_count = umbrella_hijack_count = over_trigger_count = 0
+    decision_ids = _decision_ids(runs, contexts, _trigger_contexts(cases, surface.digest, blind=True))
+    outcomes = []
     for origin_pkg, case in tagged_cases:
         identifier = case["id"]
-        is_in_scope = case["expect"]["action"] == "invoke"
-        in_scope_total += int(is_in_scope)
-        out_of_scope_total += int(not is_in_scope)
-        pass_count, zero_load, wrong_skill, umbrella_hijack, over_trigger, run_errors = _score_fleet_case(
+        tally, run_errors = _score_fleet_case(
             origin_pkg, case, runs, decision_ids[identifier], contexts[identifier], surface
         )
-        in_scope_passed += pass_count if is_in_scope else 0
-        out_of_scope_passed += 0 if is_in_scope else pass_count
-        zero_load_count += zero_load
-        wrong_skill_count += wrong_skill
-        umbrella_hijack_count += umbrella_hijack
-        over_trigger_count += over_trigger
-        if 0 < pass_count < len(runs):
-            unstable_cases.append(identifier)
-        if pass_count != len(runs):
-            failures.append(
-                _format_fleet_failure(
-                    case,
-                    origin_pkg,
-                    folded=surface.folded,
-                    pass_count=pass_count,
-                    total_runs=len(runs),
-                    run_errors=run_errors,
-                )
-            )
-
-    in_scope_denom, out_of_scope_denom = in_scope_total * len(runs), out_of_scope_total * len(runs)
+        failure = None if tally["passed"] == len(runs) else _format_fleet_failure(
+            case,
+            origin_pkg,
+            folded=surface.folded,
+            pass_count=tally["passed"],
+            total_runs=len(runs),
+            run_errors=run_errors,
+        )
+        outcomes.append((identifier, case["expect"]["action"] == "invoke", tally, failure))
     return {
         "runs": len(runs),
         "total": len(cases),
-        "passed": len(cases) - len(failures),
         "folded": surface.folded,
         "budget": surface.budget,
         "unmanaged_skills": surface.unmanaged_skills,
         "unfolded_muro_skills": surface.unfolded_muro_skills,
         "packages": [pkg.slug for pkg in surface.packages],
         "surface_digest": surface.digest,
-        "in_scope_total": in_scope_total,
-        "in_scope_trigger_rate": round(in_scope_passed / in_scope_denom, 4) if in_scope_denom else None,
-        "in_scope_any_trigger_rate": round((in_scope_denom - zero_load_count) / in_scope_denom, 4) if in_scope_denom else None,
-        "zero_load_count": zero_load_count,
-        "wrong_skill_count": wrong_skill_count,
-        "umbrella_hijack_count": umbrella_hijack_count,
-        "out_of_scope_total": out_of_scope_total,
-        "out_of_scope_avoidance_rate": round(out_of_scope_passed / out_of_scope_denom, 4) if out_of_scope_denom else None,
-        "over_trigger_count": over_trigger_count,
-        "unstable_cases": unstable_cases,
-        "failures": failures,
+        **_trigger_summary(outcomes, len(runs)),
     }

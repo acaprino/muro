@@ -411,7 +411,7 @@ fn fleet_system_rules(
 ) -> Vec<String> {
     let mut rules = vec![
         "Before you do work one of these skills covers, invoke that skill: when the work is the request, when it comes up inside a larger task, and for each later change to it. Do not do it by hand first. Skip invocation only for a trivial, self-contained edit whose exact change the user already specified and that needs none of a skill's method, craft or coordination.".to_owned(),
-        "When a request or reported symptom touches more than one domain in this catalog (for example, investigating a software defect whose symptom also involves frustrating UX, missing immediate feedback, animations, layout, design or compliance), invoke every matching skill across plugins together before starting, not only the first domain that matches.".to_owned(),
+        "When a request or reported symptom touches more than one domain in this catalog, invoke every matching skill across plugins together before starting, not only the first domain that matches.".to_owned(),
     ];
     if !folded && with_skills.iter().any(|pkg| !pkg.entries.is_empty()) {
         rules.push(

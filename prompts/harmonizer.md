@@ -142,9 +142,8 @@ user goals, outcomes and deliverables in the words a user would use (bridging
 Task–Skill Misalignment rather than naming internal procedures) — and, for
 capabilities that diagnose, repair, polish or improve experiential quality, also
 name the **user-perceived symptoms** and frustrations users report when that
-quality is missing without technical deliverable verbs (for example, missing
-immediate feedback, unclear active/listening state, perceived latency, confusing
-flow) — state how the area differs from its closest neighbor entry when overlap
+quality is missing without technical deliverable verbs — state how the area
+differs from its closest neighbor entry when overlap
 is plausible, and end with "Not for …" naming the excluded neighbor outcomes
 (mixing description styles across entries degrades host discovery). Never write
 vague catch-all
@@ -153,8 +152,7 @@ in `plugin.description`: overly abstract descriptions act as black-hole skills
 that capture vague or unrelated requests and raise hijack rates. Keep every
 entry narrow and concrete, and when `entries.json` exists scope
 `plugin.description` to multi-area coordination while still naming concrete domain
-areas and user-perceived symptom triggers (such as frustrating UX, missing
-immediate feedback, perceived latency or UI motion) because **Umbrella Folding**
+areas and user-perceived symptom triggers because **Umbrella Folding**
 uses `plugin.description` as the sole Jump-1 discovery surface on harnesses with
 more than 15 total skills (the build appends the short coordinator/routing suffix
 automatically, so do not repeat "for one area invoke that `<command>-*` skill"

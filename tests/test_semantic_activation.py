@@ -194,6 +194,15 @@ def test_score_trigger_eval_validates_single_run_legacy_ids_and_error_paths(tmp_
     path.write_text(json.dumps({"decisions": legacy_decisions}), encoding="utf-8")
     ok = score_trigger_eval(FIXTURE, path)
     assert ok["runs"] == 1 and ok["passed"] == ok["total"] == 5
+    assert ok["in_scope_any_trigger_rate"] == 1.0 and ok["unscored_decision_count"] == 0
+    assert "sibling_capture_count" not in ok
+
+    # No decision at all is unscored, never a skill that loaded.
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"decisions": {}}), encoding="utf-8")
+    none = score_trigger_eval(FIXTURE, empty)
+    assert none["passed"] == 0 and none["unscored_decision_count"] == 5
+    assert none["in_scope_any_trigger_rate"] == 0.0
 
     # Stale surface_digest and unknown skill reported cleanly per-case.
     bad = json.loads(json.dumps(legacy_decisions))

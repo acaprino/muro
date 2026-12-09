@@ -426,7 +426,7 @@ def test_cli_fleet_trigger_eval_projects_per_package_cases_and_supports_mp_and_f
     assert exact_report["failures"][0]["id"] == "co-invoke-dictation-ux-bug"
 
 
-def test_unfolded_fleet_scoring_measures_sibling_crowding_out_zero_load_and_umbrella_hijack(tmp_path):
+def test_unfolded_fleet_scoring_separates_sibling_capture_from_zero_load_and_umbrella_hijack(tmp_path):
     alpha_dir = _make_fleet_package(
         tmp_path,
         slug="alpha",
@@ -484,7 +484,8 @@ def test_unfolded_fleet_scoring_measures_sibling_crowding_out_zero_load_and_umbr
             dec("Indaga perché il calcolo del carrello restituisce zero.", "invoke", ["alpha"]),
             # Over-trigger on alpha:abstain-ui (alpha-eng triggered when alpha should abstain).
             dec("Aggiungi una transizione fluida al drawer mobile.", "invoke", ["alpha-eng", "beta-motion"]),
-            # Sibling crowding-out on beta:dictation-feedback (alpha-eng triggered alone, beta got 0 skills -> zero_load).
+            # Sibling capture on beta:dictation-feedback: alpha-eng triggered alone, so the host did load a skill,
+            # but none of beta's. It is not a zero load.
             dec("Mentre detto su mobile non ho feedback immediato che stia ascoltando.", "invoke", ["alpha-eng"]),
         ]
     )
@@ -496,7 +497,24 @@ def test_unfolded_fleet_scoring_measures_sibling_crowding_out_zero_load_and_umbr
     assert report["umbrella_hijack_count"] == 1
     assert report["wrong_skill_count"] == 1
     assert report["over_trigger_count"] == 1
-    assert report["zero_load_count"] == 1
+    assert report["sibling_capture_count"] == 1
+    assert report["zero_load_count"] == 0
+    # alpha:fix-bug loaded a skill of alpha (the wrong one); beta:dictation-feedback loaded none of beta's.
+    assert report["in_scope_any_trigger_rate"] == 0.5
+    assert report["unscored_decision_count"] == 0
+
+    # The same case answered with a real abstention is a zero load, not a capture.
+    abstained = dict(decisions)
+    abstained.update([dec("Mentre detto su mobile non ho feedback immediato che stia ascoltando.", "abstain", [])])
+    dec_path.write_text(json.dumps({"decisions": abstained}), encoding="utf-8")
+    report = score_fleet_trigger_eval([alpha_dir, beta_dir], dec_path, budget=15)
+    assert report["zero_load_count"] == 1 and report["sibling_capture_count"] == 0
+
+    # A missing decision is unscored: it is not counted as a skill that loaded.
+    dec_path.write_text(json.dumps({"decisions": {}}), encoding="utf-8")
+    report = score_fleet_trigger_eval([alpha_dir, beta_dir], dec_path, budget=15)
+    assert report["passed"] == 0 and report["unscored_decision_count"] == 3
+    assert report["in_scope_any_trigger_rate"] == 0.0 and report["zero_load_count"] == 0
 
     # Duplicate slug in fleet must fail cleanly.
     with pytest.raises(ValueError, match="duplicate plugin slug"):
