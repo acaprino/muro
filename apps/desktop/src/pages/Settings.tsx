@@ -146,7 +146,7 @@ function AiEngineSettings() {
       </FormField>
       <FormField
         label="Coding agent"
-        help="Populated from your configured harnesses. Adapting a plugin and changing a project need Claude Code, the only agent Muro can hold to a budget."
+        help="Populated from your configured harnesses. Adapting a plugin needs Claude Code, the only agent Muro can hold to a budget. A project is made and changed with Claude Code, Hermes Agent or OpenCode; Muro holds only Claude Code to a dollar budget."
       >
         <Select aria-label="Coding agent" options={options} groups={groups} value={ai.harness} disabled={saving} onValueChange={value => {
           const unsupported = syncOnly.find(o => o.value === value);
