@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Badge, Button, Card, Cell, Cluster, Column, Grid, Heading, Icon, Progress, Text, type BadgeTone } from '@acaprino/sigrid/primitives';
-import { DescriptionList } from '@acaprino/sigrid/components';
+import { AgentTrail, DescriptionList } from '@acaprino/sigrid/components';
 import type { ButtonProps } from '@acaprino/sigrid/primitives';
 import type { Job } from '../../../types.ts';
 import { useNotify } from '@acaprino/imago';
@@ -87,10 +87,15 @@ export function JobCard({ projectId, inset = false }: JobCardProps) {
 }
 
 /** A run that goes: what it is, where it is, what its agent did last (`activity`, read from its log), for how long, on which model, at most what it costs, when the runtime stops it, where it writes its
- * log, and Cancel. The agent reports no fraction, so the bar says only that it is in progress (the same words as the card's badge and the status row), and the phase is the runtime's, in the card's words (`phaseWords`). A run asked to stop says so until the runtime ends it. In the phase where the project is built and saved the runtime
+ * log, and Cancel. The trail shows only the runtime phases this card has observed (`phaseWords`). Until a phase arrives, the bar shows indeterminate progress. A run asked to stop says so until the runtime ends it. In the phase where the project is built and saved the runtime
  * ignores a Cancel, so the card offers none and says why. `elsewhere` is a run that is not this page's own (another project's, an adaptation): the card says whose it is. */
 export function RunningCard({ job, cancelling, onCancel, elsewhere = false }: { job: Job; cancelling: boolean; onCancel(): void; elsewhere?: boolean | undefined }) {
   const [now, setNow] = React.useState(() => Date.now());
+  const [observed, setObserved] = React.useState(() => ({ id: job.id, phases: [job.phase] }));
+  const phases = observed.id === job.id ? observed.phases : [job.phase];
+  if (observed.id !== job.id || phases.at(-1) !== job.phase) {
+    setObserved({ id: job.id, phases: observed.id === job.id ? [...phases, job.phase] : phases });
+  }
   React.useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -110,11 +115,16 @@ export function RunningCard({ job, cancelling, onCancel, elsewhere = false }: { 
         <Column>
           <Cluster>
             <Heading size="small" level={2} icon={<Icon name="ai" />}><Text truncate>{title}</Text></Heading>
-            {/* That it goes is said once, by the bar (Sigrid's own "In progress"): the badge is only for a run asked to stop. */}
             {cancelling && !saving ? <Badge tone="warning">Stopping</Badge> : null}
           </Cluster>
-          <Text as="p" variant="soft" role="status">{phaseWords(job.phase)}</Text>
-          <Progress value={null} size="sm" aria-label={`${title}: in progress`} />
+          <Text role="status" srOnly>{phaseWords(job.phase)}</Text>
+          {job.phase ? (
+            <AgentTrail variant="plain" steps={phases.filter(Boolean).map((phase, index, list) => ({
+              id: `${index}-${phase}`,
+              title: phaseWords(phase),
+              state: index === list.length - 1 ? 'running' : 'done',
+            }))} />
+          ) : <Progress value={null} size="sm" aria-label={`${title}: in progress`} />}
           {job.message ? <Text as="p" variant="note">{job.message}</Text> : null}
         </Column>
         <Column>
