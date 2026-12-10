@@ -2592,6 +2592,216 @@ fn codex_is_read_and_written_beside_a_marketplace_whose_folder_is_gone() {
     assert_eq!(ids(&s), Vec::<String>::new(), "{s}");
 }
 
+#[test]
+fn codex_scan_disables_remote_plugin_catalog_and_falls_back_when_unsupported() {
+    let exe = env!("CARGO_BIN_EXE_fake-codex");
+    let (temp, root, profile, _) = fixture();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,
+        "executable":exe,"exclusive":false,"enabled":true
+    }})).unwrap();
+
+    // Default scan disables remote_plugin so remote catalog calls are never triggered.
+    fs::write(profile.join("block-remote-list"), "").unwrap();
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["blockers"], json!([]), "{plan}");
+    assert_eq!(snapshot(&root)["inventory"][0]["complete"], json!(true));
+
+    // A broken local marketplace must NOT fall back to the hanging unflagged list command.
+    let gone = temp.path().join("gone-market");
+    fs::write(
+        profile.join("config.toml"),
+        format!("[marketplaces.lost]\nsource_type = \"local\"\nsource = '{}'\n", gone.display()),
+    ).unwrap();
+    let broken = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(broken["blockers"], json!([]), "{broken}");
+    assert_eq!(kinds_of(&broken), ["remove-marketplace"], "{broken}");
+    fs::remove_file(profile.join("config.toml")).unwrap();
+    fs::remove_file(profile.join("block-remote-list")).unwrap();
+
+    // Older/newer CLIs rejecting --disable remote_plugin (including ANSI colors) fall back cleanly.
+    for marker in ["no-remote-plugin-flag", "invalid-remote-flag", "ansi-disable-flag"] {
+        fs::write(profile.join(marker), "").unwrap();
+        let fallback = request(&root, "plan", json!({})).unwrap();
+        assert_eq!(fallback["blockers"], json!([]), "{marker}: {fallback}");
+        assert_eq!(snapshot(&root)["inventory"][0]["complete"], json!(true), "{marker}");
+        fs::remove_file(profile.join(marker)).unwrap();
+    }
+}
+
+#[test]
+fn unrelated_codex_refusal_does_not_trigger_broken_marketplace_removal() {
+    let exe = env!("CARGO_BIN_EXE_fake-codex");
+    let (temp, root, profile, _) = fixture();
+    let gone = temp.path().join("temporarily-unmounted");
+    fs::write(
+        profile.join("config.toml"),
+        format!(
+            "[marketplaces.lost]\nsource_type = \"local\"\nsource = '{}'\n[marketplaces.auth]\nsource_type = \"git\"\nsource = \"https://example.invalid/auth.git\"\n",
+            gone.display()
+        ),
+    ).unwrap();
+    // Unrelated CLI error that happens to mention `auth` in backticks while `lost` is missing.
+    fs::write(profile.join("fail-list"), "Error: `auth` token expired; please log in again\n").unwrap();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,
+        "executable":exe,"exclusive":false,"enabled":true
+    }})).unwrap();
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(plan["operations"], json!([]), "must not schedule remove-marketplace: {plan}");
+    assert!(plan["blockers"].to_string().contains("token expired"), "{plan}");
+    let inv = &snapshot(&root)["inventory"][0];
+    assert_eq!(inv["complete"], json!(false), "{inv}");
+    assert_eq!(inv["broken"], json!([]), "{inv}");
+}
+
+#[test]
+fn relocated_codex_marketplace_is_repointed_on_reinstall() {
+    let exe = env!("CARGO_BIN_EXE_fake-codex");
+    let (temp, root, profile, artifact) = fixture();
+    let manifest = artifact.join(".codex-plugin");
+    fs::create_dir_all(&manifest).unwrap();
+    fs::write(manifest.join("plugin.json"), r#"{"name":"demo","version":"1.0.0"}"#).unwrap();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,
+        "executable":exe,"exclusive":false,"enabled":true
+    }})).unwrap();
+    request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{
+        "id":"demo","name":"Demo","source":artifact,"policy":"pinned","pinned_version":"1.0.0",
+        "targets":["codex"],"distributions":[{"harness":"codex","path":artifact,"version":"1.0.0"}]
+    }})).unwrap();
+    apply_planned(&root, &["install"]);
+
+    // Simulate portable Muro relocation: config.toml still points muro-demo at the old deleted folder.
+    let old_market = temp.path().join("old-muro-data/native-markets/codex/demo");
+    let config_path = profile.join("config.toml");
+    let config = fs::read_to_string(&config_path).unwrap();
+    let old_line = config.lines().find(|line| line.starts_with("source = ")).unwrap().to_owned();
+    let relocated = config.replace(&old_line, &format!("source = '{}'", old_market.display()));
+    fs::write(&config_path, relocated).unwrap();
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&plan), ["reinstall"], "{plan}");
+
+    // Unrelated marketplace list failure must not be swallowed into a config.toml fallback.
+    fs::write(profile.join("fail-marketplace-list"), "Error: permission denied reading auth\n").unwrap();
+    let failed = request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap_err().to_string();
+    assert!(failed.contains("permission denied reading auth"), "{failed}");
+    fs::remove_file(profile.join("fail-marketplace-list")).unwrap();
+
+    // Once marketplace list works (or fails only on the missing folder), apply repoints the marketplace.
+    let retry = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&retry), ["reinstall"], "{retry}");
+    request(&root, "apply", json!({"plan_id":retry["id"]})).unwrap();
+    let updated_config = fs::read_to_string(&config_path).unwrap();
+    assert!(!updated_config.contains("old-muro-data"), "{updated_config}");
+    assert_eq!(kinds_of(&request(&root, "plan", json!({})).unwrap()), Vec::<String>::new());
+}
+
+#[test]
+fn broken_marketplace_fallback_defers_exclusive_removals_until_marketplace_is_cleaned() {
+    let exe = env!("CARGO_BIN_EXE_fake-codex");
+    let (temp, root, profile, _) = fixture();
+    let gone = temp.path().join("gone-market");
+    let ok_market = temp.path().join("ok-market");
+    fs::create_dir_all(ok_market.join(".agents/plugins")).unwrap();
+    fs::write(ok_market.join(".agents/plugins/marketplace.json"), r#"{"name":"bundled","plugins":[]}"#).unwrap();
+    fs::create_dir_all(profile.join("plugins/cache/bundled/builtin/1.0.0")).unwrap();
+    fs::write(
+        profile.join("config.toml"),
+        format!(
+            "[marketplaces.lost]\nsource_type = \"local\"\nsource = '{}'\n[marketplaces.bundled]\nsource_type = \"local\"\nsource = '{}'\n[plugins.\"builtin@bundled\"]\nenabled = true\n",
+            gone.display(),
+            ok_market.display()
+        ),
+    ).unwrap();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,
+        "executable":exe,"exclusive":true,"enabled":true
+    }})).unwrap();
+
+    // During broken-marketplace fallback codex_rows lacks installPolicy, so exclusive removals wait.
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&plan), ["remove-marketplace"], "{plan}");
+}
+
+#[test]
+fn apply_preflight_surfaces_scan_errors_clears_stale_counts_and_fails_closed_on_missing_hash() {
+    let exe = env!("CARGO_BIN_EXE_fake-codex");
+    let (temp, root, profile, artifact) = fixture();
+    let manifest = artifact.join(".codex-plugin");
+    fs::create_dir(&manifest).unwrap();
+    fs::write(manifest.join("plugin.json"), r#"{"name":"demo","version":"1.0.0"}"#).unwrap();
+    request(&root, "save_target", json!({"revision":0,"target":{
+        "id":"codex","harness":"codex","name":"Codex","root":profile,
+        "executable":exe,"exclusive":false,"enabled":true
+    }})).unwrap();
+    request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{
+        "id":"demo","name":"Demo","source":artifact,"policy":"pinned","pinned_version":"1.0.0",
+        "targets":["codex"],"distributions":[{"harness":"codex","path":artifact,"version":"1.0.0"}]
+    }})).unwrap();
+
+    let plan = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&plan), ["install"], "{plan}");
+
+    // 1. Non-UTF-8 Windows CP1252 byte (0xE8) in stderr must survive lossy decoding, surface
+    // the real scan error, clear stale pending count, and write a failed Activity entry.
+    fs::write(profile.join("fail-list"), b"Error: Codex \xe8 bloccato (os error 32)\n").unwrap();
+    let error = request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap_err().to_string();
+    assert!(error.contains("bloccato (os error 32)"), "{error}");
+    assert!(!error.contains("Installed inventory changed"), "{error}");
+    let after = snapshot(&root);
+    assert_eq!(after["sync"]["pending"], Value::Null, "{after}");
+    let last_activity = after["activity"].as_array().unwrap().last().unwrap();
+    assert_eq!((&last_activity["action"], &last_activity["status"]), (&json!("sync"), &json!("failed")), "{last_activity}");
+    assert!(last_activity["message"].as_str().unwrap().contains("bloccato"), "{last_activity}");
+
+    // 2. Legacy plan without `inventory_hashes` still surfaces the target scan error.
+    let legacy_path = root.join("plans").join(format!("{}.json", plan["id"].as_str().unwrap()));
+    let mut legacy: Value = serde_json::from_slice(&fs::read(&legacy_path).unwrap()).unwrap();
+    legacy.as_object_mut().unwrap().remove("inventory_hashes");
+    fs::write(&legacy_path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let legacy_err = request(&root, "apply", json!({"plan_id":plan["id"]})).unwrap_err().to_string();
+    assert!(legacy_err.contains("bloccato (os error 32)"), "{legacy_err}");
+    assert!(!legacy_err.contains("Installed inventory changed"), "{legacy_err}");
+
+    // 3. Missing per-target key inside `inventory_hashes` must fail closed instead of skipping check.
+    fs::remove_file(profile.join("fail-list")).unwrap();
+    let fresh = request(&root, "plan", json!({})).unwrap();
+    let fresh_path = root.join("plans").join(format!("{}.json", fresh["id"].as_str().unwrap()));
+    let mut missing_key: Value = serde_json::from_slice(&fs::read(&fresh_path).unwrap()).unwrap();
+    missing_key["inventory_hashes"] = json!({});
+    fs::write(&fresh_path, serde_json::to_vec(&missing_key).unwrap()).unwrap();
+    let missing_err = request(&root, "apply", json!({"plan_id":fresh["id"]})).unwrap_err().to_string();
+    assert!(missing_err.contains("Target inventory hash missing"), "{missing_err}");
+
+    // 4. Multi-target apply: healthy OpenCode installs while Codex scan failure is reported accurately.
+    let oc_profile = temp.path().join("opencode");
+    fs::create_dir(&oc_profile).unwrap();
+    let oc_artifact = temp.path().join("oc-demo");
+    fs::create_dir(&oc_artifact).unwrap();
+    fs::write(oc_artifact.join("package.json"), r#"{"name":"demo","version":"1.0.0"}"#).unwrap();
+    request(&root, "save_target", json!({"revision":revision_of(&root),"target":{
+        "id":"oc","harness":"opencode","name":"OpenCode","root":oc_profile,
+        "executable":"","exclusive":false,"enabled":true
+    }})).unwrap();
+    request(&root, "save_plugin", json!({"revision":revision_of(&root),"plugin":{
+        "id":"demo","name":"Demo","source":artifact,"policy":"pinned","pinned_version":"1.0.0",
+        "targets":["codex","oc"],"distributions":[
+            {"harness":"codex","path":artifact,"version":"1.0.0"},
+            {"harness":"opencode","path":oc_artifact,"version":"1.0.0"}
+        ]
+    }})).unwrap();
+    let multi = request(&root, "plan", json!({})).unwrap();
+    assert_eq!(kinds_of(&multi), ["install", "install"], "{multi}");
+    fs::write(profile.join("fail-list"), "Error: Codex CLI unavailable\n").unwrap();
+    let partial = request(&root, "apply", json!({"plan_id":multi["id"],"allow_blocked":true})).unwrap();
+    assert_eq!((partial["status"].as_str(), partial["applied"].as_u64()), (Some("partial"), Some(1)), "{partial}");
+    assert!(partial["failures"].to_string().contains("Codex CLI unavailable"), "{partial}");
+    assert!(!partial["failures"].to_string().contains("Installed inventory changed"), "{partial}");
+}
+
 /// "Plan a reinstall" of one plugin plans that plugin alone, on every harness it is on: no other
 /// plugin's change and no removal of the exclusive harness comes with it.
 #[test]

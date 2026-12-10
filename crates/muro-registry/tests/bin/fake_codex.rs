@@ -12,6 +12,7 @@
 use serde_json::{Value, json};
 use std::{
     env, fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::exit,
 };
@@ -30,27 +31,28 @@ fn main() {
     let cache = home.join("plugins").join("cache");
     match args.as_slice() {
         ["plugin", "list", "--json"] => {
-            refuse_when_broken(&config, "failed to load configured marketplace snapshot(s)");
-            let mut installed = vec![];
-            for (id, table) in config["plugins"].as_object().into_iter().flatten() {
-                let (name, market) = id.split_once('@').expect("plugin id");
-                let version = fs::read_dir(cache.join(market).join(name))
-                    .ok()
-                    .and_then(|mut copies| copies.next())
-                    .and_then(|copy| copy.ok())
-                    .and_then(|copy| copy.file_name().into_string().ok());
-                if let (Some(version), true) = (version, config["marketplaces"][market].is_object()) {
-                    installed.push(json!({"pluginId":id,"name":name,"marketplaceName":market,"version":version,
-                        "installed":true,"enabled":table["enabled"].as_bool().unwrap_or(true)}));
-                }
+            if home.join("block-remote-list").is_file() {
+                fail("remote catalog would hang without --disable remote_plugin");
             }
-            if let Ok(bytes) = fs::read(home.join("catalog-installed.json")) {
-                let catalog: Vec<Value> = serde_json::from_slice(&bytes).expect("catalog fixture");
-                installed.extend(catalog);
+            list_installed(&home, &config, &cache);
+        }
+        ["plugin", "list", "--json", "--disable", "remote_plugin"] => {
+            if home.join("no-remote-plugin-flag").is_file() {
+                fail("Unknown feature flag: remote_plugin");
             }
-            println!("{}", json!({"installed":installed,"available":[]}));
+            if home.join("invalid-remote-flag").is_file() {
+                fail("invalid value 'remote_plugin' for '--disable <FEATURE>'");
+            }
+            if home.join("ansi-disable-flag").is_file() {
+                fail("\x1b[1merror:\x1b[0m unexpected argument '\x1b[33m--disable\x1b[0m' found");
+            }
+            list_installed(&home, &config, &cache);
         }
         ["plugin", "marketplace", "list", "--json"] => {
+            if let Ok(bytes) = fs::read(home.join("fail-marketplace-list")) {
+                let _ = io::stderr().write_all(&bytes);
+                exit(1);
+            }
             refuse_when_broken(&config, "failed to load marketplace(s)");
             let listed: Vec<Value> = config["marketplaces"]
                 .as_object()
@@ -131,6 +133,33 @@ fn main() {
         }
         other => fail(&format!("the stand-in does not know `{}`", other.join(" "))),
     }
+}
+
+/// Lists installed Codex plugins after checking test failure markers and broken marketplaces.
+fn list_installed(home: &Path, config: &Value, cache: &Path) {
+    if let Ok(bytes) = fs::read(home.join("fail-list")) {
+        let _ = io::stderr().write_all(&bytes);
+        exit(1);
+    }
+    refuse_when_broken(config, "failed to load configured marketplace snapshot(s)");
+    let mut installed = vec![];
+    for (id, table) in config["plugins"].as_object().into_iter().flatten() {
+        let (name, market) = id.split_once('@').expect("plugin id");
+        let version = fs::read_dir(cache.join(market).join(name))
+            .ok()
+            .and_then(|mut copies| copies.next())
+            .and_then(|copy| copy.ok())
+            .and_then(|copy| copy.file_name().into_string().ok());
+        if let (Some(version), true) = (version, config["marketplaces"][market].is_object()) {
+            installed.push(json!({"pluginId":id,"name":name,"marketplaceName":market,"version":version,
+                "installed":true,"enabled":table["enabled"].as_bool().unwrap_or(true)}));
+        }
+    }
+    if let Ok(bytes) = fs::read(home.join("catalog-installed.json")) {
+        let catalog: Vec<Value> = serde_json::from_slice(&bytes).expect("catalog fixture");
+        installed.extend(catalog);
+    }
+    println!("{}", json!({"installed":installed,"available":[]}));
 }
 
 /// The marketplace file of a marketplace's folder, when it has one that reads.
