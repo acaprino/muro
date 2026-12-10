@@ -1887,7 +1887,7 @@ dependencies = [
 
 [[package]]
 name = "muro-desktop"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "anyhow",
  "imago-shell",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "muro-desktop-runtime"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "anyhow",
  "fs2",
@@ -1928,6 +1928,7 @@ dependencies = [
  "toml 1.2.1+spec-1.1.0",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -5,9 +5,58 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
+
+#[cfg(windows)]
+struct ChildJob(isize);
+
+#[cfg(windows)]
+impl ChildJob {
+    /// Attaches `child` to a kill-on-close Windows Job Object so timeouts terminate grandchild
+    /// processes as well. Failure (for example if the process already exited) is non-fatal.
+    fn attach(child: &std::process::Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: Win32 job handles and `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` are POD;
+        // `guard` owns `handle` and closes it on Drop, and `child.as_raw_handle()` stays valid
+        // for the lifetime of `&Child`.
+        unsafe {
+            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if handle.is_null() {
+                return None;
+            }
+            let guard = Self(handle as isize);
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of_val(&info) as u32,
+            ) == 0
+            {
+                return None;
+            }
+            if AssignProcessToJobObject(handle, child.as_raw_handle()) == 0 {
+                return None;
+            }
+            Some(guard)
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ChildJob {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was returned by `CreateJobObjectW` and is closed exactly once here.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0 as _);
+        }
+    }
+}
 
 /// The harness kinds Muro has an adapter for: every list of them is this one.
 pub const HARNESSES: [&str; 6] = ["claude-code", "codex", "opencode", "pi", "hermes", "antigravity"];
@@ -42,14 +91,20 @@ pub fn command(
 ) -> Result<String> {
     ensure!(!exe.trim().is_empty(), "Harness executable is missing");
     ensure!(
-        !exe.ends_with(".cmd") && !exe.ends_with(".bat") && !exe.ends_with(".ps1"),
+        !Path::new(exe)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "cmd" | "bat" | "ps1")),
         "Choose a native executable (for npm harnesses use a verified Node launcher)"
     );
     let mut c = Command::new(exe);
     c.args(args.iter().map(|s| native_arg(s)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1")
+        .env_remove("CLICOLOR_FORCE")
+        .env_remove("FORCE_COLOR");
     for (k, v) in env {
         c.env(k, native_arg(v));
     }
@@ -62,14 +117,18 @@ pub fn command(
         c.creation_flags(0x08000000);
     }
     let mut child = c.spawn().with_context(|| format!("Cannot run {exe}"))?;
+    #[cfg(windows)]
+    let job = ChildJob::attach(&child);
     let out = child.stdout.take().context("stdout")?;
     let err = child.stderr.take().context("stderr")?;
     let reader = |mut r: Box<dyn std::io::Read + Send>| {
+        let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let mut s = String::new();
-            let _ = r.read_to_string(&mut s);
-            s
-        })
+            let mut bytes = Vec::new();
+            let _ = r.read_to_end(&mut bytes);
+            let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+        });
+        rx
     };
     let stdout = reader(Box::new(out));
     let stderr = reader(Box::new(err));
@@ -79,14 +138,19 @@ pub fn command(
             break s;
         }
         if Instant::now() > deadline {
+            #[cfg(windows)]
+            drop(job);
             let _ = child.kill();
             let _ = child.wait();
             bail!("Command timed out after 120 seconds")
         }
         thread::sleep(Duration::from_millis(30));
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
+    let drain = Duration::from_secs(5);
+    let stdout = stdout.recv_timeout(drain).unwrap_or_default();
+    let stderr = stderr.recv_timeout(drain).unwrap_or_default();
+    #[cfg(windows)]
+    drop(job);
     ensure!(
         status.success(),
         "{REFUSED}{}",
@@ -412,14 +476,14 @@ fn scan(target: &Value) -> Result<(Vec<Value>, String, Vec<Value>)> {
             Ok((entries, hash(&doc), vec![]))
         }
         "codex" => {
-            let output = match run(target, &["plugin".into(), "list".into(), "--json".into()]) {
+            let output = match codex_list(target) {
                 Ok(output) => output,
                 // Codex refuses the whole list when one configured marketplace cannot be loaded, and
                 // still starts, adds and removes (read on codex-cli 0.169.0): its files are read instead,
                 // and the marketplace is named. Any other refusal stays the error it was.
                 Err(refusal) => {
                     let config = match codex_config(root) {
-                        Ok(config) if refused(&refusal) => config,
+                        Ok(config) if codex_marketplace_load_refusal(&refusal) => config,
                         _ => return Err(refusal),
                     };
                     let broken: Vec<Value> =
@@ -499,6 +563,70 @@ fn claude_entries(installed: &Value, listed: &[Value]) -> Result<Vec<Value>> {
             .into();
     }
     Ok(entries)
+}
+/// Lists installed Codex plugins without querying OpenAI's remote plugin catalog: on codex-cli
+/// 0.175.0, `remote_plugin` is on by default and `plugin list --json` opens HTTPS connections to
+/// the remote catalog whenever `auth.json` exists, stalling past the 120-second timeout when the
+/// endpoint hangs. Builds that do not recognize `--disable remote_plugin` fall back to plain
+/// `plugin list --json`.
+// shortcut: disabling `remote_plugin` omits optional `openai-curated-remote` catalog plugins from
+// Codex's inventory; revisit if Codex adds a local-only installed flag.
+fn codex_list(target: &Value) -> Result<String> {
+    let local = [
+        "plugin".into(),
+        "list".into(),
+        "--json".into(),
+        "--disable".into(),
+        "remote_plugin".into(),
+    ];
+    match run(target, &local) {
+        Ok(output) => Ok(output),
+        Err(error) if codex_unsupported_disable(&error) => {
+            run(target, &["plugin".into(), "list".into(), "--json".into()])
+        }
+        Err(error) => Err(error),
+    }
+}
+/// Removes ANSI CSI escape sequences (e.g. `\x1b[33m`) so CLI refusal matching works even if a
+/// wrapper forces colored diagnostics.
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+/// Whether Codex rejected `--disable remote_plugin` because the CLI does not recognize the feature
+/// flag or option (never a missing executable, timeout, or broken marketplace).
+fn codex_unsupported_disable(error: &anyhow::Error) -> bool {
+    if !refused(error) {
+        return false;
+    }
+    let text = strip_ansi(&error.to_string()).to_ascii_lowercase();
+    (text.contains("unknown feature") && text.contains("remote_plugin"))
+        || (text.contains("invalid value")
+            && text.contains("remote_plugin")
+            && text.contains("--disable"))
+        || text.contains("unexpected argument '--disable'")
+        || text.contains("unrecognized option '--disable'")
+}
+fn is_codex_marketplace_load_error(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("failed to load configured marketplace")
+        || lower.contains("failed to load marketplace")
+}
+fn codex_marketplace_load_refusal(error: &anyhow::Error) -> bool {
+    refused(error) && is_codex_marketplace_load_error(&error.to_string())
 }
 /// The entries of `codex plugin list --json` (`installed`), each with the folder Codex installed it
 /// in and whether it is switched on. `codex plugin add` puts a copy of the plugin's folder, as it is,
@@ -584,7 +712,7 @@ fn codex_rows(config: &Value, root: &Path) -> Vec<Value> {
 /// 0.169.0 with several folders side by side: 1.10.0 over 1.9.0, 1.9.0 over 1.9.0-rc1 and over 1.9, a
 /// word (`local`) over any number.
 // shortcut: the order is inferred from those cases, not from Codex's code; a plugin Muro installs has one folder (`codex plugin add` replaces it). Upgrade when Codex documents the choice.
-fn version_order(version: &str) -> (Vec<(bool, u64, &str)>, bool) {
+fn version_order(version: &str) -> (Vec<(bool, u64, &str)>, bool, &str) {
     let core = version.split(['-', '+']).next().unwrap_or(version);
     let parts = core
         .split('.')
@@ -593,7 +721,7 @@ fn version_order(version: &str) -> (Vec<(bool, u64, &str)>, bool) {
             Err(_) => (true, 0, part),
         })
         .collect();
-    (parts, core.len() == version.len())
+    (parts, core.len() == version.len(), version)
 }
 /// The ids of the plugins `config.toml` has a table for from the marketplace `market`, with or without
 /// a copy in the cache, in order.
@@ -613,6 +741,9 @@ fn codex_plugins_of(config: &Value, market: &str) -> Vec<String> {
 /// Codex answered, names between backticks, with Codex's reason. One of them is enough for
 /// `codex plugin list` and `codex plugin marketplace list` to answer nothing (codex-cli 0.169.0).
 fn codex_broken_marketplaces(config: &Value, refusal: &str) -> Vec<(String, String)> {
+    if !is_codex_marketplace_load_error(refusal) {
+        return vec![];
+    }
     let mut names: Vec<&String> = config["marketplaces"]
         .as_object()
         .into_iter()
@@ -627,6 +758,7 @@ fn codex_broken_marketplaces(config: &Value, refusal: &str) -> Vec<(String, Stri
             .as_str()
             .filter(|_| market["source_type"] == "local")
             .map(native_arg);
+        let prefix = format!("- `{name}`");
         if let Some(folder) = folder.filter(|folder| !Path::new(folder).is_dir()) {
             broken.push((
                 name.clone(),
@@ -634,9 +766,13 @@ fn codex_broken_marketplaces(config: &Value, refusal: &str) -> Vec<(String, Stri
             ));
         } else if let Some(line) = refusal
             .lines()
-            .find(|line| line.contains(&format!("`{name}`")))
+            .find(|line| line.trim_start().starts_with(&prefix))
         {
-            let reason = line.rsplit_once(": ").map_or(line, |(_, reason)| reason);
+            let rest = line
+                .trim_start()
+                .strip_prefix(&prefix)
+                .unwrap_or(line);
+            let reason = rest.split_once(": ").map_or(rest, |(_, reason)| reason);
             broken.push((
                 name.clone(),
                 format!("The marketplace {name} cannot be loaded: {}", reason.trim()),
@@ -1014,26 +1150,50 @@ pub fn install(
             &market_document(h, plugin_id, name, version, &digest),
         )?;
         let market_name = format!("muro-{plugin_id}");
-        if !marketplace_configured(target, &market_name)? {
-            run(
-                target,
-                &[
-                    "plugin".into(),
-                    "marketplace".into(),
-                    "add".into(),
-                    market.to_string_lossy().replace('\\', "/"),
-                ],
-            )?;
-        } else if h == "claude-code" {
-            run(
-                target,
-                &[
-                    "plugin".into(),
-                    "marketplace".into(),
-                    "update".into(),
-                    market_name,
-                ],
-            )?;
+        match marketplace_state(target, &market_name, &market)? {
+            MarketplaceState::Missing => {
+                run(
+                    target,
+                    &[
+                        "plugin".into(),
+                        "marketplace".into(),
+                        "add".into(),
+                        market.to_string_lossy().replace('\\', "/"),
+                    ],
+                )?;
+            }
+            MarketplaceState::Relocated => {
+                run(
+                    target,
+                    &[
+                        "plugin".into(),
+                        "marketplace".into(),
+                        "remove".into(),
+                        market_name.clone(),
+                    ],
+                )?;
+                run(
+                    target,
+                    &[
+                        "plugin".into(),
+                        "marketplace".into(),
+                        "add".into(),
+                        market.to_string_lossy().replace('\\', "/"),
+                    ],
+                )?;
+            }
+            MarketplaceState::Matches if h == "claude-code" => {
+                run(
+                    target,
+                    &[
+                        "plugin".into(),
+                        "marketplace".into(),
+                        "update".into(),
+                        market_name,
+                    ],
+                )?;
+            }
+            MarketplaceState::Matches => {}
         }
         for (args, ignored) in install_commands(h, &id, previous) {
             let done = run(target, &args);
@@ -1044,18 +1204,52 @@ pub fn install(
     }
     Ok(id)
 }
-/// Whether Claude Code or Codex has the marketplace `name` configured, as its own list says. Codex
-/// refuses that list too when another marketplace cannot be loaded (`codex_broken_marketplaces`), and
-/// goes on adding marketplaces and plugins: its `config.toml` then says whether `name` is there.
-fn marketplace_configured(target: &Value, name: &str) -> Result<bool> {
+enum MarketplaceState {
+    Missing,
+    Matches,
+    Relocated,
+}
+fn normalized_path_key(path: &str) -> String {
+    let cleaned = native_arg(path).replace('\\', "/");
+    let trimmed = cleaned.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_owned()
+    }
+}
+fn same_marketplace_root(configured: &str, expected: &Path) -> bool {
+    let cleaned = native_arg(configured);
+    let configured_path = Path::new(&cleaned);
+    if let (Ok(left), Ok(right)) = (fs::canonicalize(configured_path), fs::canonicalize(expected)) {
+        return left == right;
+    }
+    normalized_path_key(configured) == normalized_path_key(&expected.to_string_lossy())
+}
+/// Whether Claude Code or Codex has the marketplace `name` configured at `expected`, missing, or
+/// pointing to an older path (for example after moving a portable Muro installation). Codex refuses
+/// `marketplace list` when another marketplace cannot be loaded, so `config.toml` answers on
+/// marketplace-load refusals alone.
+fn marketplace_state(target: &Value, name: &str, expected: &Path) -> Result<MarketplaceState> {
     let codex = str_field(target, "harness")? == "codex";
     let args = ["plugin", "marketplace", "list", "--json"].map(String::from);
     let listed = match run(target, &args) {
         Ok(listed) => listed,
         Err(refusal) => {
             return match codex_config(Path::new(str_field(target, "root")?)) {
-                Ok(config) if codex && refused(&refusal) => {
-                    Ok(config["marketplaces"][name].is_object())
+                Ok(config) if codex && codex_marketplace_load_refusal(&refusal) => {
+                    let market = &config["marketplaces"][name];
+                    if !market.is_object() {
+                        return Ok(MarketplaceState::Missing);
+                    }
+                    let matches = market["source"]
+                        .as_str()
+                        .is_none_or(|source| same_marketplace_root(source, expected));
+                    Ok(if matches {
+                        MarketplaceState::Matches
+                    } else {
+                        MarketplaceState::Relocated
+                    })
                 }
                 _ => Err(refusal),
             };
@@ -1068,7 +1262,22 @@ fn marketplace_configured(target: &Value, name: &str) -> Result<bool> {
         marketplaces.as_array()
     }
     .context("Unexpected native marketplace list")?;
-    Ok(list.iter().any(|m| m["name"] == name))
+    let Some(found) = list.iter().find(|m| m["name"] == name) else {
+        return Ok(MarketplaceState::Missing);
+    };
+    let configured = if codex {
+        found["root"].as_str()
+    } else {
+        found["path"]
+            .as_str()
+            .or_else(|| found["installLocation"].as_str())
+    };
+    let matches = configured.is_none_or(|root| same_marketplace_root(root, expected));
+    Ok(if matches {
+        MarketplaceState::Matches
+    } else {
+        MarketplaceState::Relocated
+    })
 }
 /// The commands that put `id` on Claude Code or Codex and take `previous`, the copy it replaces,
 /// off, in the order they run, each with whether its failure is ignored. A copy under another id
@@ -1622,6 +1831,9 @@ enabled = true
         assert_eq!(last(&["0.5.0", "1.9.0", "1.9.0+b2", "10"]), "10");
         assert_eq!(last(&["1.10.0", "abc", "2.0.0-beta"]), "abc");
         assert_eq!(last(&["1.10.0", "local", "2.0.0-beta"]), "local");
+        // Same-core prereleases must tie-break deterministically regardless of read_dir order.
+        assert_eq!(last(&["1.0.0-alpha", "1.0.0-beta"]), "1.0.0-beta");
+        assert_eq!(last(&["1.0.0-beta", "1.0.0-alpha"]), "1.0.0-beta");
     }
     fn said(broken: Vec<(String, String)>) -> Vec<String> {
         broken.into_iter().map(|(_, message)| message).collect()
@@ -1638,7 +1850,7 @@ enabled = true
         }});
         // The refusal as codex-cli 0.169.0 words it, behind Muro's own start.
         let refusal = format!(
-            "{REFUSED}Error: failed to load configured marketplace snapshot(s):\n- `lost` at \\\\?\\Z:\\nowhere\\lost: marketplace root does not contain a supported manifest\n- `empty` at {}: marketplace root does not contain a supported manifest\n- `remote` at https://example.invalid/remote.git: snapshot is missing",
+            "{REFUSED}Error: failed to load configured marketplace snapshot(s):\n- `lost` at \\\\?\\Z:\\nowhere\\lost: marketplace root does not contain a supported manifest\n- `empty` at {}: marketplace root does not contain a supported manifest\n- `remote` at https://example.invalid/remote.git: failed to read manifest: permission denied",
             here.path().display()
         );
         assert_eq!(
@@ -1646,15 +1858,14 @@ enabled = true
             vec![
                 "The marketplace empty cannot be loaded: marketplace root does not contain a supported manifest".to_owned(),
                 "The marketplace lost points to a folder that is gone: Z:\\nowhere\\lost".to_owned(),
-                "The marketplace remote cannot be loaded: snapshot is missing".to_owned(),
+                "The marketplace remote cannot be loaded: failed to read manifest: permission denied".to_owned(),
             ]
         );
-        // A refusal that names no marketplace, with every folder there: nothing to read around.
-        let whole = json!({"marketplaces":{"here":{"source_type":"local","source":here.path().to_string_lossy()}}});
+        // An unrelated refusal must return nothing even when a local folder is missing or a name appears in backticks.
         assert_eq!(
             said(codex_broken_marketplaces(
-                &whole,
-                "Harness command failed: Error: not logged in"
+                &config,
+                "Harness command failed: Error: `remote` requires login"
             )),
             Vec::<String>::new()
         );
@@ -1731,6 +1942,43 @@ enabled = true
         assert!(refused(&anyhow::anyhow!("{REFUSED}Error: failed to load marketplace(s)")));
         assert!(!refused(&anyhow::anyhow!("Cannot run codex")));
         assert!(!refused(&anyhow::anyhow!("Command timed out after 120 seconds")));
+    }
+    #[test]
+    fn command_rejects_uppercase_script_extensions() {
+        for exe in ["C:/npm/codex.CMD", "C:/npm/tool.BAT", "C:/npm/run.PS1"] {
+            let err = command(exe, &[], &[], None).unwrap_err().to_string();
+            assert!(err.contains("Choose a native executable"), "{exe}: {err}");
+        }
+    }
+    #[test]
+    fn codex_unsupported_disable_matches_only_flag_rejection_refusals() {
+        assert!(codex_unsupported_disable(&anyhow::anyhow!(
+            "{REFUSED}Error: Unknown feature flag: remote_plugin"
+        )));
+        assert!(codex_unsupported_disable(&anyhow::anyhow!(
+            "{REFUSED}Error: unknown feature: remote_plugin"
+        )));
+        assert!(codex_unsupported_disable(&anyhow::anyhow!(
+            "{REFUSED}error: invalid value 'remote_plugin' for '--disable <FEATURE>'"
+        )));
+        assert!(codex_unsupported_disable(&anyhow::anyhow!(
+            "{REFUSED}\x1b[1merror:\x1b[0m unexpected argument '\x1b[33m--disable\x1b[0m' found"
+        )));
+        assert!(codex_unsupported_disable(&anyhow::anyhow!(
+            "{REFUSED}error: unrecognized option '--disable'"
+        )));
+        assert!(!codex_unsupported_disable(&anyhow::anyhow!(
+            "{REFUSED}Error: Unknown feature flag: something_else"
+        )));
+        assert!(!codex_unsupported_disable(&anyhow::anyhow!(
+            "{REFUSED}Error: failed to load configured marketplace snapshot(s)"
+        )));
+        assert!(!codex_unsupported_disable(&anyhow::anyhow!(
+            "Command timed out after 120 seconds"
+        )));
+        assert!(!codex_unsupported_disable(&anyhow::anyhow!(
+            "Cannot run codex: Unknown feature flag: remote_plugin"
+        )));
     }
     #[test]
     fn the_plugin_name_of_an_entry_is_the_name_the_harness_installed_it_under() {

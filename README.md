@@ -49,15 +49,68 @@ A check immediately after a successful sync shows those harnesses as **In sync**
 
 ## Supported harnesses
 
-| Harness | Harness ID | Desktop plugin management | Factory adapter |
-| --- | --- | :---: | :---: |
-| <img src="docs/assets/branding/harnesses/claude-code.svg" height="20" alt=""> Claude Code | `claude-code` | Yes | Yes |
-| <img src="docs/assets/branding/harnesses/codex.svg" height="20" alt=""> Codex | `codex` | Yes | Yes |
-| <img src="docs/assets/branding/harnesses/opencode.svg" height="20" alt=""> OpenCode | `opencode` | Yes | Yes |
-| <img src="docs/assets/branding/harnesses/pi.svg" height="20" alt=""> Pi | `pi` | Yes | Yes |
-| <img src="docs/assets/branding/harnesses/hermes.png" height="20" alt=""> Hermes Agent | `hermes` | Yes | Yes |
-| <img src="docs/assets/branding/harnesses/antigravity.svg" height="20" alt=""> Antigravity CLI | `antigravity` | Yes | Yes |
-| <img src="docs/assets/branding/harnesses/vscode-copilot.png" height="20" alt=""> VS Code Copilot | `vscode-copilot` | — | Yes |
+<table>
+  <tr>
+    <td align="center" valign="top" width="164">
+      <br>
+      <img src="docs/assets/branding/harnesses/claude-code.svg" height="52" alt=""><br>
+      <strong>Claude Code</strong><br>
+      <code>claude-code</code><br>
+      <sub>Desktop &amp; factory</sub>
+      <br><br>
+    </td>
+    <td align="center" valign="top" width="164">
+      <br>
+      <img src="docs/assets/branding/harnesses/codex.svg" height="52" alt=""><br>
+      <strong>Codex</strong><br>
+      <code>codex</code><br>
+      <sub>Desktop &amp; factory</sub>
+      <br><br>
+    </td>
+    <td align="center" valign="top" width="164">
+      <br>
+      <img src="docs/assets/branding/harnesses/opencode.svg" height="52" alt=""><br>
+      <strong>OpenCode</strong><br>
+      <code>opencode</code><br>
+      <sub>Desktop &amp; factory</sub>
+      <br><br>
+    </td>
+    <td align="center" valign="top" width="164">
+      <br>
+      <img src="docs/assets/branding/harnesses/pi.svg" height="52" alt=""><br>
+      <strong>Pi</strong><br>
+      <code>pi</code><br>
+      <sub>Desktop &amp; factory</sub>
+      <br><br>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="164">
+      <br>
+      <img src="docs/assets/branding/harnesses/hermes.png" height="52" alt=""><br>
+      <strong>Hermes Agent</strong><br>
+      <code>hermes</code><br>
+      <sub>Desktop &amp; factory</sub>
+      <br><br>
+    </td>
+    <td align="center" valign="top" width="164">
+      <br>
+      <img src="docs/assets/branding/harnesses/antigravity.svg" height="52" alt=""><br>
+      <strong>Antigravity CLI</strong><br>
+      <code>antigravity</code><br>
+      <sub>Desktop &amp; factory</sub>
+      <br><br>
+    </td>
+    <td align="center" valign="top" width="164">
+      <br>
+      <img src="docs/assets/branding/harnesses/vscode-copilot.png" height="52" alt=""><br>
+      <strong>VS Code Copilot</strong><br>
+      <code>vscode-copilot</code><br>
+      <sub>Factory adapter</sub>
+      <br><br>
+    </td>
+  </tr>
+</table>
 
 Activation, hooks, and MCP delivery depend on the host. A built adapter includes an `INSTALL.md` for its host. [Delivery contract](docs/adr/ADR-0016-delivery-form-and-self-registering-releases.md) · [Live host runs](docs/verification/2026-11-12-all-hosts-live.md)
 
