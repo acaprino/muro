@@ -95,6 +95,14 @@ A check immediately after a successful sync shows those harnesses as **In sync**
     </td>
     <td align="center" valign="top" width="164">
       <br>
+      <img src="docs/assets/branding/harnesses/deepseek.svg" height="52" alt=""><br>
+      <strong>DeepSeek Harness</strong><br>
+      <code>deepseek</code><br>
+      <sub>Desktop &amp; factory</sub>
+      <br><br>
+    </td>
+    <td align="center" valign="top" width="164">
+      <br>
       <img src="docs/assets/branding/harnesses/antigravity.svg" height="52" alt=""><br>
       <strong>Antigravity CLI</strong><br>
       <code>antigravity</code><br>
@@ -111,6 +119,8 @@ A check immediately after a successful sync shows those harnesses as **In sync**
     </td>
   </tr>
 </table>
+
+Muro manages DeepSeek bundles in the `tui` profile under `DSH_HOME`. Its native package commands require pnpm on PATH. [Tested harness versions](https://github.com/acaprino/mukade/blob/develop/docs/verification/harness-support.md)
 
 Activation, hooks, and MCP delivery depend on the host. A built adapter includes an `INSTALL.md` for its host. [Delivery contract](docs/adr/ADR-0016-delivery-form-and-self-registering-releases.md) · [Live host runs](docs/verification/2026-11-12-all-hosts-live.md)
 

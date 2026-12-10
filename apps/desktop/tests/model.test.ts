@@ -456,7 +456,7 @@ test('a project plugin is "not built" for a harness Muro builds and its file lac
     resolved_project: { path: 'D:/p.mp', digest: 'a'.repeat(64), harnesses: ['codex'] } } as any;
   assert.equal(notBuilt(plugin, 'antigravity'), true);
   assert.equal(notBuilt(plugin, 'codex'), false, 'the file holds it');
-  assert.equal(notBuilt(plugin, 'deepseek'), false, 'Muro builds nothing for DeepSeek: a rebuild would not help');
+  assert.equal(notBuilt(plugin, 'deepseek'), true, 'a rebuild adds the DeepSeek bundle');
   assert.equal(notBuilt({ ...plugin, resolved_project: undefined }, 'antigravity'), false, 'only a project file says what Muro built');
   assert.equal(notBuilt({ ...plugin, project_source_error: 'unreadable' }, 'antigravity'), false);
 });
@@ -471,10 +471,11 @@ test('configuredAiAgents populates AI-capable and sync-only options from configu
     { id: 't1', harness: 'codex', name: 'Codex', root: '/codex', executable: 'codex', exclusive: false, enabled: true },
     { id: 't2', harness: 'opencode', name: 'OpenCode', root: '/oc', executable: 'opencode', exclusive: false, enabled: true },
     { id: 't3', harness: 'hermes', name: 'Hermes', root: '/h', executable: 'hermes', exclusive: false, enabled: true },
+    { id: 't4', harness: 'pi', name: 'Pi', root: '/pi', executable: 'pi', exclusive: false, enabled: true },
   ];
   const result = configuredAiAgents(targets, 'claude-code');
-  assert.deepEqual(result.options, [{ value: 'claude-code', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }]);
-  assert.deepEqual(result.syncOnly.map(o => o.value), ['unsupported:opencode', 'unsupported:hermes']);
+  assert.deepEqual(result.options.map(o => o.value), ['claude-code', 'codex', 'opencode', 'hermes'], 'Hermes Agent and OpenCode can run project tasks');
+  assert.deepEqual(result.syncOnly.map(o => o.value), ['unsupported:pi']);
   const codexOnly = configuredAiAgents(targets, 'codex');
-  assert.deepEqual(codexOnly.options, [{ value: 'claude-code', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }], 'Claude Code stays reachable for budgeted project runs');
+  assert.deepEqual(codexOnly.options.map(o => o.value), ['claude-code', 'codex', 'opencode', 'hermes'], 'Claude Code stays reachable for budgeted project runs');
 });

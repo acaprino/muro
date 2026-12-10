@@ -229,9 +229,16 @@ pub(crate) fn run(dir: &Path, exe: &str, args: &[String], cwd: &Path, label: &st
 /// `state` as `cost_usd` whether the run succeeded or not: a run stopped by its budget cost what it cost.
 pub(crate) fn run_agent(dir: &Path, exe: &str, args: &[String], cwd: &Path, label: &str, limit: Duration,
                         state: &mut Value) -> Result<()> {
+    run_agent_with(dir, exe, args, &[], cwd, label, limit, state)
+}
+
+/// `run_agent` with variables set for the agent's process (`run_with`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_agent_with(dir: &Path, exe: &str, args: &[String], env: &[(String, String)], cwd: &Path, label: &str,
+                             limit: Duration, state: &mut Value) -> Result<()> {
     let log = dir.join("output.log");
     let from = fs::metadata(&log).map(|meta| meta.len()).unwrap_or(0);
-    let result = run_for(dir, exe, args, cwd, label, limit, true);
+    let result = run_with(dir, exe, args, env, cwd, label, limit, true);
     if let Some(cost) = spent(&log, from) {
         state["cost_usd"] = json!(cost);
         let _ = write_state(dir, state);
@@ -239,19 +246,27 @@ pub(crate) fn run_agent(dir: &Path, exe: &str, args: &[String], cwd: &Path, labe
     result
 }
 
-/// What Claude Code says a run cost (`total_cost_usd` of its result event), from what it added to the log after
-/// `from`; None when it printed no result.
+/// What the agent says a run cost, from what it added to the log after `from`: Claude Code's `total_cost_usd` of its
+/// result event, else the sum of the `cost` of OpenCode's finished steps (`--format json`); None when it said neither.
+/// Hermes Agent prints no cost: its runs have none here.
 pub fn spent(log: &Path, from: u64) -> Option<f64> {
     let mut file = fs::File::open(log).ok()?;
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = vec![];
     file.read_to_end(&mut bytes).ok()?;
-    String::from_utf8_lossy(&bytes)
+    let events: Vec<Value> = String::from_utf8_lossy(&bytes)
         .lines()
-        .rev()
         .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .find(|event| event["type"] == "result")
-        .and_then(|event| event["total_cost_usd"].as_f64())
+        .collect();
+    if let Some(cost) = events.iter().rev().find(|event| event["type"] == "result").and_then(|event| event["total_cost_usd"].as_f64()) {
+        return Some(cost);
+    }
+    let steps: Vec<f64> = events
+        .iter()
+        .filter(|event| event["part"]["type"] == "step-finish")
+        .filter_map(|event| event["part"]["cost"].as_f64())
+        .collect();
+    (!steps.is_empty()).then(|| steps.iter().sum())
 }
 
 /// How much of the end of a log `activity` reads: one tool result can be a whole file, so a small tail can hold no
@@ -277,10 +292,30 @@ pub fn activity(log: &Path) -> Value {
             .lines()
             .rev()
             .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-            .filter(|event| event["type"] == "assistant")
-            .find_map(|event| described(&event["message"]["content"]))
+            .find_map(|event| match event["type"].as_str() {
+                Some("assistant") => described(&event["message"]["content"]),
+                _ if event["part"]["type"] == "tool" => opencode_tool(&event["part"]),
+                _ => None,
+            })
     })();
     json!({"action": action, "updated": updated})
+}
+
+/// A tool OpenCode used (`--format json`, a part of type `tool`), in the same words as Claude Code's.
+fn opencode_tool(part: &Value) -> Option<String> {
+    let name = part["tool"].as_str()?;
+    let input = &part["state"]["input"];
+    let what = ["filePath", "path", "pattern", "command", "description"].iter().find_map(|key| input[*key].as_str()).unwrap_or("");
+    let verb = match name {
+        "read" => "Reading",
+        "write" => "Writing",
+        "edit" | "patch" => "Editing",
+        "glob" | "grep" | "list" => "Searching",
+        "bash" | "shell" => "Running",
+        "todowrite" => "Planning",
+        other => other,
+    };
+    Some(short(&format!("{verb} {}", in_work(what))))
 }
 
 /// The last tool use or text of an assistant message, in a few words: "Reading capabilities/x.md".
@@ -369,6 +404,13 @@ fn said(log: &Path, from: u64) -> String {
 /// is there, and the error is then `Cancelled`; one that is not runs to its end or its limit whatever that
 /// file says. A process that reached its limit says so, apart from a cancellation.
 pub(crate) fn run_for(dir: &Path, exe: &str, args: &[String], cwd: &Path, label: &str, limit: Duration, cancellable: bool) -> Result<()> {
+    run_with(dir, exe, args, &[], cwd, label, limit, cancellable)
+}
+
+/// `run_for` with variables set for the process on top of the runtime's own environment (`env`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_with(dir: &Path, exe: &str, args: &[String], env: &[(String, String)], cwd: &Path, label: &str,
+                       limit: Duration, cancellable: bool) -> Result<()> {
     if cancellable && dir.join("cancel").exists() {
         return Err(Cancelled::new("Job cancelled").into());
     }
@@ -384,6 +426,7 @@ pub(crate) fn run_for(dir: &Path, exe: &str, args: &[String], cwd: &Path, label:
     let from = log.metadata()?.len();
     let mut cmd = Command::new(exe);
     cmd.args(args)
+        .envs(env.iter().map(|(name, value)| (name, value)))
         .current_dir(cwd)
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log));

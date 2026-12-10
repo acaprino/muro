@@ -32,6 +32,7 @@ _UNSUPPORTED_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udf
 _REQUEST_ESCAPES = str.maketrans({char: f"\\u{ord(char):04x}" for char in "$@!`"})
 # What the user types on each host that carries commands; `{plugin}` is the plugin's slug.
 TYPED = {
+    "deepseek": "/{name}",
     "claude-code": "/{plugin}:{name}",
     "codex": "${plugin}:{name}",
     "vscode-copilot": "/{name}",
@@ -42,6 +43,7 @@ TYPED = {
 # words reach the model as their own message, and a literal placeholder would reach it too.
 SUBSTITUTED = {"claude-code", "pi", "opencode"}
 EVIDENCE = {
+    "deepseek": "The profile bundle registers a user-invocable skill for each command.",
     "claude-code": ("Run live on Claude Code 2.1.337 before the final pre-approval change. The typed command "
                     "reached the package's skill with its arguments. Model visibility is documented by Claude Code."),
     "codex": ("Type it as shown, or pick it in `/skills`. Codex does not offer it to the model (`agents/openai.yaml`, "

@@ -37,7 +37,7 @@ pub fn question(harness: &str) -> Result<(Vec<String>, String)> {
             format!("{}\n", json!({"type":"control_request","request_id":REQUEST_ID,"request":{"subtype":"initialize"}})),
         )),
         "codex" => Ok((words(&["debug", "models"]), String::new())),
-        _ => bail!("The AI harness must be claude-code or codex"),
+        _ => bail!("Muro can ask only Claude Code and Codex for their models"),
     }
 }
 

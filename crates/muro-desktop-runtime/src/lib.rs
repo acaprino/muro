@@ -6,7 +6,6 @@ pub mod factory;
 pub mod jobs;
 pub mod mcp_server;
 pub mod models;
-mod process_tree;
 pub mod project_jobs;
 pub mod projects;
 pub mod simulate;

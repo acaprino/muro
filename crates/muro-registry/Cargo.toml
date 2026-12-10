@@ -17,9 +17,6 @@ percent-encoding = "2"
 serde_yaml = "0.9"
 toml = "1"
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
-
 [dev-dependencies]
 
 # The stand-in for the Codex CLI that tests/service.rs runs (CARGO_BIN_EXE_fake-codex); no program of Muro.
@@ -41,3 +38,9 @@ name = "fake-hermes"
 path = "tests/bin/fake_hermes.rs"
 test = false
 doc = false
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }

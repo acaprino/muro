@@ -1438,6 +1438,7 @@ where
         "antigravity" => rewrite_antigravity_policy(&work, &pkg.slug, desired_policy)?,
         "pi" => rewrite_pi_policy(&work, &pkg.slug, desired_policy)?,
         "opencode" => rewrite_opencode_policy(&work, desired_policy)?,
+        "deepseek" => fs::write(work.join("policy.md"), desired_policy)?,
         "hermes" => rewrite_hermes_policy(&work, &pkg.slug, &pkg.name, desired_policy)?,
         _ => {}
     }

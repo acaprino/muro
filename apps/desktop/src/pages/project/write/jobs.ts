@@ -16,8 +16,12 @@ import { MURO_HARNESSES, harnessNames } from '../../../model.ts';
 /** The budget of an AI run, in US dollars, when the person says nothing (the runtime's own default), and the most it accepts. */
 export const DEFAULT_BUDGET = 5;
 export const MAX_BUDGET = 100;
-/** What the runtime says (and the page repeats before the run) when the coding agent of Settings is not Claude Code. */
-export const NEEDS_CLAUDE = 'Making and changing a project needs Claude Code (the only agent Muro can hold to a budget). Choose Claude Code in Settings → AI.';
+/** The coding agents a project run can start (the runtime's `PROJECT_AGENTS`, ADR-0046). Only Claude Code holds a dollar budget. */
+export const PROJECT_AGENTS = ['claude-code', 'hermes', 'opencode'] as const;
+/** What the runtime says (and the page repeats before the run) when the coding agent of Settings is Codex. */
+export const CODEX_CANNOT = "Codex cannot make or change a project: it runs Muro's work folder read-only and refuses every command there (Codex 0.175 on Windows), and trusting the folder would let the project's own files configure it. Choose Claude Code, Hermes Agent or OpenCode in Settings → AI.";
+/** What the runtime says for an agent Muro has not proved for projects. */
+export const NOT_PROVED = "Making and changing a project needs Claude Code, Hermes Agent or OpenCode: Muro has not proved that this agent works unattended without the project's own files configuring it. Choose one of them in Settings → AI.";
 /** What the runtime and the factory say when the file changed after the page read it. */
 export const CHANGED = 'The project file changed since it was opened: open it again and repeat the change';
 const BAD_BUDGET = 'The AI budget must be above 0 and at most 100 USD';
@@ -96,10 +100,25 @@ export function newProjectDefaults(listed: readonly { path: string; project?: { 
 /** How the version moves when the person does not say: an input added or removed is a minor step, the rest a patch (the runtime's own defaults). */
 export const defaultStep = (operation: ChangeOperation): VersionStep => (operation === 'add_input' || operation === 'remove_input' ? 'minor' : 'patch');
 
-/** What the runtime says when the agent is not Claude Code, or null: from `snapshot.registry.settings` (the harness of `ai`, else the old `agent`, else Claude Code, as the runtime reads it). */
-export function agentRefusal(settings: { ai?: { harness?: string } | undefined; agent?: string | undefined } | null | undefined): string | null {
-  const harness = settings?.ai?.harness ?? settings?.agent ?? 'claude-code';
-  return harness === 'claude-code' ? null : NEEDS_CLAUDE;
+type AgentSettings = { ai?: { harness?: string } | undefined; agent?: string | undefined } | null | undefined;
+/** The coding agent of `snapshot.registry.settings`, as the runtime reads it: the harness of `ai`, else the old `agent`, else Claude Code. */
+export const agentOf = (settings: AgentSettings): string => settings?.ai?.harness ?? settings?.agent ?? 'claude-code';
+/** What the runtime says when the agent cannot make a project, or null. */
+export function agentRefusal(settings: AgentSettings): string | null {
+  const harness = agentOf(settings);
+  if ((PROJECT_AGENTS as readonly string[]).includes(harness)) return null;
+  return harness === 'codex' ? CODEX_CANNOT : NOT_PROVED;
+}
+/** Whether the agent holds the run to the budget the page asks for: only Claude Code does, so only its dialogs show the field. */
+export const holdsBudget = (settings: AgentSettings): boolean => agentOf(settings) === 'claude-code';
+/** Who does the run and what holds it, said before it starts: Claude Code's budget (`AI_RUN_NOTE`), or, for an agent that has none, that nothing but the
+ * time and Cancel caps what it spends, and whether Muro can show what it cost. */
+export function runNote(settings: AgentSettings): string {
+  const harness = agentOf(settings);
+  if (holdsBudget(settings) || agentRefusal(settings) !== null) return AI_RUN_NOTE;
+  const name = harnessNames[harness] ?? harness;
+  const cost = harness === 'opencode' ? 'Muro shows what OpenCode says the run cost once it ends.' : `${name} does not say what a run cost.`;
+  return `${name} does it on this computer with its own credentials and model. Muro cannot hold ${name} to a dollar budget: nothing caps what it spends but the time, since each of its steps stops after ${PROJECT_RUN_MINUTES} minutes, and Cancel, which stops it at once. ${cost} It works in a folder of its own, but it can read and write whatever you can. The project file is replaced only when the build succeeds; nothing is installed until you install it.`;
 }
 
 // ---------- what a person typed: the checks the runtime makes again ----------
@@ -189,7 +208,8 @@ export function checkBudget(text: string): string | null {
 
 /** The words of a button that starts an AI run, with the most it may spend as the form says it now ("Harmonize · up to $5"): the cost is read where the click is, not only in
  * a field above. A budget that is no budget adds nothing: the field says what is wrong with it. */
-export const costLabel = (submit: string, budget: string): string => (checkBudget(budget) === null ? `${submit} · up to $${parseBudget(budget)}` : submit);
+export const costLabel = (submit: string, budget: string, holds = true): string =>
+  (!holds ? `${submit} · no dollar limit` : checkBudget(budget) === null ? `${submit} · up to $${parseBudget(budget)}` : submit);
 
 export type RepositoryErrors = Partial<Record<keyof ProjectRepository, string>>;
 /** The repository of the form as the request carries it: null when the address is empty (none, or taken away), else the three fields trimmed, an empty branch being `main`. */

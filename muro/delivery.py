@@ -28,7 +28,7 @@ HOOK_HOSTS = ("claude-code", "codex", "antigravity")
 # Antigravity's hook events; only the tool events take a matcher (the agy customizations guide, 1.5.19).
 ANTIGRAVITY_EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "PreInvocation", "PostInvocation", "Stop")
 ANTIGRAVITY_MATCHED = ("PreToolUse", "PostToolUse")
-KNOWN_HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot")
+KNOWN_HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "deepseek", "vscode-copilot")
 SESSION_MATCHER = "startup|resume|clear|compact|fork"
 
 
@@ -680,6 +680,7 @@ def antigravity_hooks(document: dict[str, Any] | None, command: str, *,
 # Where each host reads a plugin's servers (ADR-0030). Run live on 2026-11-21: Claude Code, Pi and OpenCode in a
 # session, Codex up to `codex mcp list`; Hermes only through its own validator and loader.
 _SERVER_CHANNELS = {
+    "deepseek": "the profile bundle's stdio MCP clients",
     "claude-code": "the plugin's `.mcp.json`, when the plugin is enabled",
     "codex": "the plugin's `mcp.json`",
     "pi": "`pi.registerMcpServer` in the package's `extensions/mcp.js`, at every load",
@@ -765,6 +766,7 @@ def install_note(document: dict[str, Any] | None, host: str, command: str, polic
     if policy or session_text(document):
         policy = policy or session_text(document)
         channels = {
+            "deepseek": "the profile bundle's system prompt section",
             "claude-code": "a native `prompt.compose` module in `hooks/hooks.json`, adding a system-prompt section while preserving the host's other sections. Requires Claude Code mods (2.1.287+) enabled",
             "codex": "`SessionStart` and `SubagentStart` in `hooks/hooks.json`, adding developer instructions on startup, resume, clear, compaction, fork and subagent creation. Codex's own hook trust review and feature policy still apply",
             "pi": "the native `before_agent_start` extension, adding a named system-prompt section on each run, including after compaction and session changes. Requires Pi's structured `systemPromptOptions.sections` API",

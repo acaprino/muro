@@ -3,6 +3,13 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.10
+
+- A project can be made and changed with Hermes Agent or OpenCode, besides Claude Code. Before the run starts, Muro says that it cannot hold them to a dollar budget: only the time limit and Cancel stop them.
+- Muro manages DeepSeek Harness bundles, keeping a disabled bundle disabled and your other settings when it updates them.
+- The activity trail shows the phases a job goes through.
+- Settings say which coding agents can make a project and which one is held to a budget.
+
 ## 0.0.9
 
 - Avoid stalls when managing Codex plugins and improve native scans, sync preflight, and file watching.

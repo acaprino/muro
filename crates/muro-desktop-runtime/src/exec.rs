@@ -45,28 +45,13 @@ pub fn supervise(mut command: Command, cancelled: &dyn Fn() -> bool, limit: Dura
 }
 
 /// `supervise` for a command whose input its caller has set.
-fn watch(mut command: Command, cancelled: &dyn Fn() -> bool, limit: Duration) -> Result<Ended> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
+fn watch(command: Command, cancelled: &dyn Fn() -> bool, limit: Duration) -> Result<Ended> {
     let program = command.get_program().to_string_lossy().into_owned();
-    let mut child = command
-        .spawn()
+    let mut tree = muro_registry::process_tree::ProcessTree::spawn(command)
         .with_context(|| format!("Cannot start {program}"))?;
-    #[cfg(windows)]
-    let _process_tree = match crate::process_tree::ProcessTree::attach(&child) {
-        Ok(tree) => tree,
-        Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(error);
-        }
-    };
     let start = Instant::now();
     loop {
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = tree.try_wait()? {
             return Ok(Ended::Finished(status));
         }
         let stop = if cancelled() {
@@ -77,8 +62,7 @@ fn watch(mut command: Command, cancelled: &dyn Fn() -> bool, limit: Duration) ->
             None
         };
         if let Some(stop) = stop {
-            let _ = child.kill();
-            let _ = child.wait();
+            tree.stop();
             return Ok(Ended::Stopped(stop));
         }
         std::thread::sleep(POLL);
@@ -177,4 +161,34 @@ pub fn with_output(error: anyhow::Error, done: &Captured) -> anyhow::Error {
         said.push_str(&format!("\n{errors}"));
     }
     anyhow::anyhow!(said)
+}
+
+#[cfg(all(test, unix))]
+mod lifecycle_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn returning_from_a_job_retires_its_delayed_writer_on_exit_failure_timeout_and_cancel() {
+        let temp = tempfile::tempdir().unwrap();
+        for end in ["exit", "failure", "timeout", "cancel"] {
+            let dir = temp.path().join(end);
+            fs::create_dir(&dir).unwrap();
+            let mut cmd = Command::new("sh");
+            cmd.current_dir(&dir).args(["-c", r#"(sleep 1; touch leaked) & touch started; case "$1" in exit) exit 0;; failure) exit 3;; *) wait;; esac"#, "job", end]);
+            let stop = || end == "cancel" && dir.join("started").exists();
+            let result = supervise(cmd, &stop, Duration::from_millis(450)).unwrap();
+            assert!(dir.join("started").exists());
+            match (end, result) {
+                ("exit", Ended::Finished(s)) => assert!(s.success()),
+                ("failure", Ended::Finished(s)) => assert_eq!(s.code(), Some(3)),
+                ("timeout", Ended::Stopped(Stop::TimedOut)) | ("cancel", Ended::Stopped(Stop::Cancelled)) => {}
+                _ => panic!("unexpected outcome for {end}"),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1100));
+        for dir in fs::read_dir(temp.path()).unwrap() {
+            assert!(!dir.unwrap().path().join("leaked").exists());
+        }
+    }
 }

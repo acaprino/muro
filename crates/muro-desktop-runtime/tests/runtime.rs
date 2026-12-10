@@ -26,8 +26,8 @@ fn the_released_mukade_answers_every_harness_muro_manages_and_keeps_its_files_in
     for harness in muro_registry::HARNESSES {
         let record = of(harness);
         assert_eq!(record["supported"], true, "{harness}");
-        assert_eq!(discovery::mukade_id(harness).replace('_', "-"), harness);
-        assert!(record["config_root"].is_string(), "{record}");
+        assert_eq!(discovery::mukade_id(harness), if harness == "deepseek" { "deepseek_harness" } else if harness == "claude-code" { "claude_code" } else { harness });
+        if harness != "deepseek" { assert!(record["config_root"].is_string(), "{record}"); }
         // Never the plain command name of a harness that is not there.
         assert!(record["executable"] == "" || Path::new(record["executable"].as_str().unwrap()).is_absolute(), "{record}");
         assert_eq!(cli::discover_one(data.path(), harness).unwrap()["harness"], harness);
@@ -35,8 +35,6 @@ fn the_released_mukade_answers_every_harness_muro_manages_and_keeps_its_files_in
             assert!(cli::resolve_executable(data.path(), harness).unwrap_err().to_string().starts_with("Mukade found no "));
         }
     }
-    // The configuration folder is Mukade's, never Muro's guess: DeepSeek's is not established.
-    assert_eq!((&of("deepseek")["supported"], &of("deepseek")["config_root"]), (&json!(false), &Value::Null));
     let folder = of("antigravity")["config_root"].as_str().unwrap().replace('\\', "/");
     assert!(folder.ends_with("/.gemini/config"), "{folder}");
     assert!(!cli::bundled_tool("mukade").unwrap().with_file_name("mukade-data").exists());
@@ -54,7 +52,7 @@ fn what_mukade_prints_becomes_muros_records() {
     assert_eq!(records[0], json!({"harness":"claude-code","name":"Claude Code","executable":"C:/bin/claude.exe","version":"2.1.332",
         "available":true,"config_root":"D:/work","config_default":"C:/Users/me/.claude","supported":true}));
     assert_eq!(records[1], json!({"harness":"deepseek","name":"DeepSeek Harness","executable":"","version":null,
-        "available":false,"config_root":null,"config_default":null,"supported":false}));
+        "available":false,"config_root":null,"config_default":null,"supported":true}));
     // It is there and does not answer: found, not available.
     assert_eq!((&records[2]["available"], &records[2]["executable"]), (&json!(false), &json!("C:/bin/codex.exe")));
     // A harness a newer Mukade knows is not one Muro manages.

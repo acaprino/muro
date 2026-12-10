@@ -19,14 +19,16 @@ use std::{
 /// folder, rewrite an owner's instruction file, have the commit wait for `go-commit`), and otherwise writes a
 /// package and a summary, as an AI run would.
 const AGENT: &str = r#"
-import json, sys, time
+import json, os, sys, time
 from pathlib import Path
 
 args = sys.argv[1:]
-prompt = args[args.index("-p") + 1]
+# the task: after -p for Claude Code, after -q for Hermes Agent, last for OpenCode
+prompt = args[args.index("-p") + 1] if "-p" in args else args[args.index("-q") + 1] if "-q" in args else args[-1]
 work = Path.cwd()
 job = work.parent
-(job / "agent.json").write_text(json.dumps({"args": args, "cwd": str(work)}), encoding="utf-8")
+env = {name: os.environ.get(name) for name in ("OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_CLAUDE_CODE")}
+(job / "agent.json").write_text(json.dumps({"args": args, "cwd": str(work), "env": env}), encoding="utf-8")
 if "STUB:fail" in prompt:
     print("the agent stopped", file=sys.stderr)
     sys.exit(3)
@@ -51,7 +53,11 @@ if "STUB:commit-waits" in prompt:
 (work / "sources.json").write_text("{}", encoding="utf-8")
 (work / ".muro-summary.md").write_text("What changed for a user.", encoding="utf-8")
 (job / "prompt-seen.txt").write_text(prompt, encoding="utf-8")
-if "STUB:cost" in prompt:
+if "STUB:cost" in prompt and args[0] == "run":
+    # what OpenCode prints with --format json: the cost of each finished step
+    for cost in (0.25, 0.5):
+        print(json.dumps({"type": "step_finish", "part": {"type": "step-finish", "cost": cost}}))
+elif "STUB:cost" in prompt and args[0] != "chat":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done", "total_cost_usd": 0.42}))
 "#;
 
@@ -185,13 +191,67 @@ fn new_project(home: &Home, change: impl FnOnce(&mut Value)) -> anyhow::Result<V
 // --- a new project: what is refused before the run --------------------------------------------------
 
 #[test]
-fn a_new_project_needs_claude_code() {
+fn a_new_project_needs_an_agent_that_can_make_one() {
     let home = Home::new();
     home.settings(|all| {
         all["ai"]["harness"] = json!("codex");
         all["agent"] = json!("codex");
     });
-    assert_eq!(error_of(new_project(&home, |_| {})), project_jobs::NEEDS_CLAUDE);
+    assert_eq!(error_of(new_project(&home, |_| {})), project_jobs::CODEX_CANNOT);
+    // an agent the settings cannot name is refused there, before a project could be asked of it
+    let bad = home.registry();
+    let mut all = bad["settings"].clone();
+    all["ai"]["harness"] = json!("pi");
+    assert!(request(&home.data, "settings", json!({"revision":bad["revision"],"settings":all})).is_err());
+}
+
+#[test]
+fn hermes_and_opencode_run_a_change_unattended_with_nothing_of_the_folder_configuring_them_and_no_budget() {
+    for agent in ["hermes", "opencode"] {
+        let home = Home::new().with_agent();
+        home.settings(|all| {
+            all["ai"]["harness"] = json!(agent);
+            all["ai"]["harness_model"] = json!("local/mock");
+        });
+        let file = home.listed("demo", json!({"plugin":plugin("Demo","demo")}));
+        let started = harmonize(&home, &file, "STUB:cost");
+        assert_eq!(started["budget_usd"], Value::Null, "{agent}: no budget is recorded that held nothing");
+        assert_eq!(started["agent"], agent);
+        let ended = finished(&home, &started);
+        assert_eq!(ended["status"], "completed", "{agent}: {ended}");
+        let said = agent_started(&home, &started);
+        let args: Vec<String> = serde_json::from_value(said["args"].clone()).unwrap();
+        let prompt = fs::read_to_string(job_dir(&home, &started).join("prompt.txt")).unwrap();
+        assert!(prompt.contains("STUB:cost"), "{agent}: the task is kept as it was given");
+        match agent {
+            "hermes" => {
+                assert_eq!(args[..3], ["chat".to_owned(), "-q".to_owned(), prompt.clone()]);
+                for wanted in ["--oneshot", "-Q", "--yolo", "--ignore-rules"] {
+                    assert!(args.contains(&wanted.to_owned()), "{wanted} in {args:?}");
+                }
+                assert_eq!(value_after(&args, "--run-budget"), "6900", "told a little less than the run's limit");
+                assert_eq!(value_after(&args, "--source"), "tool");
+                assert_eq!(ended["cost_usd"], Value::Null, "Hermes Agent says no cost");
+            }
+            _ => {
+                assert_eq!(args[..2], ["run".to_owned(), "--auto".to_owned()]);
+                for wanted in ["--archived", "--standalone"] {
+                    assert!(args.contains(&wanted.to_owned()), "{wanted} in {args:?}");
+                }
+                assert_eq!(value_after(&args, "--format"), "json");
+                assert_eq!(args.last(), Some(&prompt));
+                for name in ["OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_CLAUDE_CODE"] {
+                    assert_eq!(said["env"][name], "1", "{name}");
+                }
+                assert_eq!(ended["cost_usd"], json!(0.75), "the sum of OpenCode's steps");
+            }
+        }
+        assert_eq!(value_after(&args, "--model"), "local/mock");
+        assert!(!args.iter().any(|arg| arg.contains("budget-usd") || arg.contains("dangerously")), "{args:?}");
+        let commit = commits(&home).pop().unwrap();
+        assert!(commit.contains(&format!("--engine={agent}")), "{commit:?}");
+        assert!(!commit.iter().any(|arg| arg.starts_with("--budget")), "{agent}: no budget it never held: {commit:?}");
+    }
 }
 
 #[test]

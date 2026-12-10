@@ -1010,7 +1010,7 @@ fn validate_target(t: &Value, reg: &Value) -> Result<()> {
         str_field(t, k)?;
     }
     let harness = str_field(t, "harness")?;
-    ensure!(native::supported(harness) || harness == "deepseek", "Unknown harness");
+    ensure!(native::supported(harness), "Unknown harness");
     ensure!(
         t["exclusive"].is_boolean() && t["enabled"].is_boolean(),
         "Target enabled/exclusive must be booleans"
@@ -1118,7 +1118,7 @@ fn inventories(root: &Path, reg: &Value, receipts: &Value, fresh: bool) -> Resul
     let mut results = Vec::with_capacity(targets.len());
     for target in targets {
         let tid = str_field(target, "id")?;
-        let inventory = if matches!(target["harness"].as_str(), Some("claude-code" | "codex" | "hermes" | "antigravity")) {
+        let inventory = if matches!(target["harness"].as_str(), Some("claude-code" | "codex" | "hermes" | "antigravity" | "deepseek")) {
             match cache.get(tid).filter(|v| v["target_hash"] == hash(target)) {
                 Some(cached) => {
                     let mut inventory = cached.clone();
@@ -2776,7 +2776,7 @@ fn install_operation(target: &Value, plugin: &Value, inv: &Value, artifact: &Val
                "reason":reason,"artifact":artifact,"previous_id":previous.map(|i|i["id"].clone())});
         // agy keeps a plugin that is turned off turned off after an install (agy 1.5.19): that is the person's choice,
         // so the check after the install does not ask for it to be on.
-        if h == "antigravity" && previous.is_some_and(|old| old["enabled"] == false) {
+        if matches!(h, "antigravity" | "deepseek") && previous.is_some_and(|old| old["enabled"] == false) {
             op["keeps_off"] = json!(true);
         }
         op

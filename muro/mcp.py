@@ -96,7 +96,7 @@ def _all_definitions() -> list[dict[str, Any]]:
               ["directory", "repo_url", "license", "goal", "select"]),
         _tool("install_adapter",
               "Install a built host adapter into a harness home, with the host's own command "
-              "(claude-code, codex, pi, antigravity) or config edit (opencode). The home path is the caller's.",
+              "(Claude Code, Codex, Pi, Hermes, DeepSeek or Antigravity) or config edit (OpenCode). The home path is the caller's.",
               {"adapter_dir": {"type": "string"}, "harness": {"type": "string"}, "home": {"type": "string"}},
               ["adapter_dir", "harness", "home"]),
     ]

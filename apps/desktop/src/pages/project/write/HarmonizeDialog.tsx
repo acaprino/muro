@@ -6,7 +6,7 @@ import type { ChangeOperation, ProjectInfo, VersionStep } from '../../../types.t
 import { engineOf, modelLine, text } from '../../../model.ts';
 import { useRegistry } from '../../../state/registry.tsx';
 import { message } from '../../../words.ts';
-import { AI_RUN_NOTE, BUDGET_HINT, DEFAULT_BUDGET, STEP_HINT, VERSION_STEPS, agentRefusal, busyReason, changePayload, checkBudget, checkText, costLabel, defaultStep, operationWords } from './jobs.ts';
+import { BUDGET_HINT, DEFAULT_BUDGET, STEP_HINT, VERSION_STEPS, agentRefusal, busyReason, changePayload, checkBudget, checkText, costLabel, defaultStep, holdsBudget, operationWords, runNote } from './jobs.ts';
 import type { ChangeForm } from './jobs.ts';
 import { useJobs } from './useJobs.tsx';
 
@@ -132,13 +132,15 @@ export function RunFields({ form }: { form: RunForm }) {
       </Column>
       {form.stop ? <RefusalLine>{form.stop}</RefusalLine> : (
         <>
-          <Text as="p" variant="soft">{AI_RUN_NOTE}</Text>
+          <Text as="p" variant="soft">{runNote(snapshot?.registry.settings)}</Text>
           <Text as="p" variant="soft">{modelLine(engineOf(snapshot?.registry.settings))}</Text>
         </>
       )}
-      <FormField label="Maximum budget (USD)" help={BUDGET_HINT} error={form.errors.budget}>
-        <Input inputMode="decimal" short="sm" autoComplete="off" value={form.budget} onChange={e => form.setBudget(e.currentTarget.value)} />
-      </FormField>
+      {holdsBudget(snapshot?.registry.settings) ? (
+        <FormField label="Maximum budget (USD)" help={BUDGET_HINT} error={form.errors.budget}>
+          <Input inputMode="decimal" short="sm" autoComplete="off" value={form.budget} onChange={e => form.setBudget(e.currentTarget.value)} />
+        </FormField>
+      ) : null}
       {form.failure ? <RefusalLine>{form.failure}</RefusalLine> : null}
     </>
   );
@@ -147,11 +149,12 @@ export function RunFields({ form }: { form: RunForm }) {
 /** The foot of a dialog of a change: Cancel, and the button that starts the run, which says the most it may spend (`costLabel`; off, saying why, while a run cannot start). A destructive change has the filled red button,
  * and `cancelFirst` puts the focus on Cancel when the dialog opens. */
 export function RunFooter({ form, submit, destructive = false, cancelFirst = false }: { form: RunForm; submit: string; destructive?: boolean; cancelFirst?: boolean }) {
+  const { snapshot } = useRegistry();
   return (
     <>
       <Button variant="outline" disabled={form.busy} autoFocus={cancelFirst} data-autofocus={cancelFirst ? '' : undefined} onClick={() => form.onOpenChange(false)}>Cancel</Button>
       <Column title={form.stop ?? undefined}>
-        <Button type="submit" form={form.formId} variant={destructive ? 'destructive' : 'default'} disabled={form.stop !== null} title={form.stop ?? undefined} loading={form.busy} loadingText="Starting…">{costLabel(submit, form.budget)}</Button>
+        <Button type="submit" form={form.formId} variant={destructive ? 'destructive' : 'default'} disabled={form.stop !== null} title={form.stop ?? undefined} loading={form.busy} loadingText="Starting…">{costLabel(submit, form.budget, holdsBudget(snapshot?.registry.settings))}</Button>
       </Column>
     </>
   );
