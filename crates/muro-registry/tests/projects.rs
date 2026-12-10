@@ -166,9 +166,11 @@ fn the_old_agent_setting_becomes_the_harness_of_a_registry_saved_before() {
     assert_eq!(settings["ai"]["engine"], "harness");
     assert_eq!(settings["ai"]["budget_usd"], 0.5);
     assert_eq!(settings["python"], "py", "the rest is as it was");
-    // an agent that is no harness of the engine keeps the default one
-    fs::write(root.join("registry.json"), old("hermes").to_string()).unwrap();
+    // an agent the AI settings cannot name keeps the default one; Hermes Agent they can (ADR-0046)
+    fs::write(root.join("registry.json"), old("pi").to_string()).unwrap();
     assert_eq!(registry(root)["settings"]["ai"]["harness"], "claude-code");
+    fs::write(root.join("registry.json"), old("hermes").to_string()).unwrap();
+    assert_eq!(registry(root)["settings"]["ai"]["harness"], "hermes");
 }
 
 #[test]
@@ -255,7 +257,7 @@ fn ai_settings_that_are_not_valid_are_refused_and_change_nothing() {
     let refused = [
         ("engine", json!({"engine":"cloud"})),
         ("engine type", json!({"engine":1})),
-        ("harness", json!({"harness":"opencode"})),
+        ("harness", json!({"harness":"pi"})),
         ("budget zero", json!({"budget_usd":0})),
         ("budget negative", json!({"budget_usd":-1})),
         ("budget too large", json!({"budget_usd":101})),
