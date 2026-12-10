@@ -3,6 +3,11 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.7
+
+- Updated the README with the current Sync workflow and light and dark screenshots using a simulated plugin list.
+- Updated the desktop toolkit dependency to Sigrid 0.0.30.
+
 ## 0.0.6
 
 - Added Fleet Surface sync, Umbrella Folding, and symptom-trigger rules, counting sibling capture separately from zero load.
