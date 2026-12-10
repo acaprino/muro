@@ -46,6 +46,29 @@ platform package).
 - Not run: Pi 1.9.0 and DeepSeek Harness 0.2.2-rc.5 (npm `.cmd` launchers, which the runtime refuses, with no
   verified Node launcher), Antigravity CLI 1.5.27 (a Google sign-in is needed for any model call).
 
+## The assisted creation in Muro's window, with OpenCode
+
+The packaged Muro of `dev-240e453` (portable zip, SHA-256 checked against the release's digest), driven through its
+WebView2 window (WebView2 158.0.4370.61) by Mukade's `tests/live/desktop.mjs`, with OpenCode 2.5.1 against the same
+local mock model:
+
+```
+python tests/live/processes.py node tests/live/desktop.mjs --app muro --release <Muro folder> \
+    --opencode <opencode.exe> --report <file.json>
+```
+
+| Step | Result |
+|---|---|
+| Settings → Coding agent → OpenCode, model `mock/mock-model` | saved, and the page names OpenCode |
+| New project: the dialog, before the run | says that Muro cannot hold OpenCode to a dollar budget, that only time (120 minutes a step) and Cancel stop it; no budget field; the button reads "Create project · no dollar limit" |
+| The model's request | the task with the project's name, slug and input folder (6663 bytes, phase "AI intake and harmonization") |
+| The window while the run is held open | palette 62 ms, typing 386 ms, view change 59 ms, key to frame 8 ms median, 45 ms worst |
+| Cancel on the Projects page | the job is cancelled in 297 ms and OpenCode ends with it |
+| A run whose work cannot be built | fails with "The AI did not write sources.json: there is no package to build. No project file was written" |
+| Normal close | exit 0; no program of the run left; the person's files restored; WebView2's data in the temporary folder |
+
+Idle, before the run: palette 85 ms, typing 410 ms, view change 51 ms, key to frame 13 ms median, 77 ms worst.
+
 ## What is not proved
 
 - A project generated, validated, saved and reopened by Hermes Agent or OpenCode: it needs a model that can do the
