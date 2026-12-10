@@ -319,8 +319,8 @@ def test_init_adds_the_caller_once_pinned_to_this_muro(tmp_path, capsys, base):
     assert code == 0 and err == "" and said["initialized"] is True and said["pushed"] is True
     assert files(remote) == [rules.CALLER_PATH, FILE] and subjects(remote) == ["Tester 0.1.0"]
     caller = blob(remote, rules.CALLER_PATH)
-    assert caller == rules.caller_workflow("main", f"muro-v{muro.__version__}").encode("utf-8") and b"\r" not in caller
-    assert f"    uses: acaprino/muro/.github/workflows/project-store.yml@muro-v{muro.__version__}\n".encode() in caller
+    assert caller == rules.caller_workflow("main", f"v{muro.__version__}").encode("utf-8") and b"\r" not in caller
+    assert f"    uses: acaprino/muro/.github/workflows/project-store.yml@v{muro.__version__}\n".encode() in caller
     assert said["reason"] == (f"Pushed {FILE} and {rules.CALLER_PATH} to main. "
                               f"The repository's workflow releases it as {TAG}.")
     written = git(remote, "rev-parse", f"main:{rules.CALLER_PATH}")
@@ -361,7 +361,7 @@ def test_init_on_a_file_that_is_already_there_pushes_the_caller_alone(tmp_path, 
 @pytest.mark.parametrize("branch,written", [("main", "[main]"), ("release/1.x", "[release/1.x]"), ("on", "['on']"),
                                             ("1.0", "['1.0']"), ("true", "['true']")])
 def test_the_caller_names_the_branch_as_yaml_reads_a_name(branch, written):
-    assert f"    branches: {written}\n" in rules.caller_workflow(branch, "muro-v1.0.0")
+    assert f"    branches: {written}\n" in rules.caller_workflow(branch, "v1.0.0")
 
 
 def test_the_page_the_workflow_and_the_release_settings_say_what_the_factory_says():
@@ -370,7 +370,7 @@ def test_the_page_the_workflow_and_the_release_settings_say_what_the_factory_say
     workflow = (ROOT / rules.STORE_WORKFLOW).read_text(encoding="utf-8")
     assert f"job.workflow_repository || '{rules.MURO_REPOSITORY}'" in workflow
     settings = json.loads((ROOT / ".github" / "release.json").read_text(encoding="utf-8"))
-    assert settings["tagPrefix"] == rules.MURO_TAG_PREFIX and rules.muro_ref() == f"muro-v{muro.__version__}"
+    assert settings["tagPrefix"] == rules.MURO_TAG_PREFIX and rules.muro_ref() == f"v{muro.__version__}"
     assert rules.calls_store(rules.caller_workflow("main", "<ref>")) and not rules.calls_store("name: Tests\n")
 
 

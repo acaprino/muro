@@ -33,7 +33,7 @@ Anyone installs the plugin from the repository's address, for example
 ## The caller
 
 Copy this as `.github/workflows/release.yml`, or let `muro project release --init` write it. Put your branch in
-`branches`, and in place of `<ref>` a Muro tag (`muro-v<version>`) or a full commit that holds the workflow. That
+`branches`, and in place of `<ref>` a Muro tag (`v<version>`, `muro-v<version>` before 0.0.11) or a full commit that holds the workflow. That
 ref is the Muro that runs: the factory is checked out at the commit of the workflow you call.
 
 ```yaml
@@ -74,7 +74,7 @@ muro project release <slug>.mp --init
 It checks the file as the workflow will (`muro project verify`, the version, the tag, the built plugin), fetches the tip
 of the branch, and commits the file as `<slug>.mp` on top of it with the message `<name> <version>`. Then it pushes,
 and the push is the release. `--init` adds the caller above for the project's branch, pinned to the tag of the Muro
-that runs the command (`muro-v<version>`), when the repository has no workflow that calls the store workflow; without
+that runs the command (`v<version>`), when the repository has no workflow that calls the store workflow; without
 it the command warns that nothing will build the store. `--dry-run` pushes nothing and says what it would push.
 
 The same file pushed twice does nothing. Another file under a version whose tag exists is refused before it leaves,

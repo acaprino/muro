@@ -113,7 +113,7 @@ same rules before it leaves (`identity_refusals`, `release_problem`,
   password in the address is never printed.
 - A repository with no branch is allowed and gets its first commit; one that has
   branches but not the project's is refused.
-- `--init` writes the caller, pinned to `muro-v<version>` of the Muro that runs,
+- `--init` writes the caller, pinned to `v<version>` (`muro-v<version>` before 0.0.11) of the Muro that runs,
   when no workflow of the repository contains `project-store.yml`. It never
   replaces a file. Muro's own repository and tag prefix are constants of
   `muro/project_store.py`; a test holds the page's caller, the workflow's fallback
@@ -262,7 +262,7 @@ run that waits is replaced by a newer one that waits: the newest file wins.
   right to change workflows is refused; that the push of the file and its caller in
   one commit starts the caller; a protected branch; and the shallow fetch of a real
   store with its file of tens of megabytes.
-- The caller that `--init` writes names `muro-v<version>` of the Muro that runs. A
+- The caller that `--init` writes names `v<version>` (`muro-v<version>` before 0.0.11) of the Muro that runs. A
   released Muro names its own tag. A checkout between two releases names the last
   one, which may not hold the workflow: `muro-v0.9.1` does not (`git cat-file -e
   muro-v0.9.1:.github/workflows/project-store.yml` fails), so the first Muro whose
