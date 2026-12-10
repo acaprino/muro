@@ -49,10 +49,16 @@ A check immediately after a successful sync shows those harnesses as **In sync**
 
 ## Supported harnesses
 
-| Workflow | Harnesses |
-| --- | --- |
-| Desktop plugin management | Claude Code, Codex, OpenCode, Pi, Hermes Agent, DeepSeek Harness, Antigravity CLI |
-| Factory adapter targets | Claude Code, Codex, VS Code Copilot, OpenCode, Pi, Hermes Agent, DeepSeek Harness, Antigravity CLI |
+| Harness | Harness ID | Desktop plugin management | Factory adapter |
+| --- | --- | :---: | :---: |
+| <img src="docs/assets/branding/harnesses/claude-code.svg" height="20" alt=""> Claude Code | `claude-code` | Yes | Yes |
+| <img src="docs/assets/branding/harnesses/codex.svg" height="20" alt=""> Codex | `codex` | Yes | Yes |
+| <img src="docs/assets/branding/harnesses/opencode.svg" height="20" alt=""> OpenCode | `opencode` | Yes | Yes |
+| <img src="docs/assets/branding/harnesses/pi.svg" height="20" alt=""> Pi | `pi` | Yes | Yes |
+| <img src="docs/assets/branding/harnesses/hermes.png" height="20" alt=""> Hermes Agent | `hermes` | Yes | Yes |
+| <img src="docs/assets/branding/harnesses/deepseek.svg" height="20" alt=""> DeepSeek Harness | `deepseek` | Yes | Yes |
+| <img src="docs/assets/branding/harnesses/antigravity.svg" height="20" alt=""> Antigravity CLI | `antigravity` | Yes | Yes |
+| <img src="docs/assets/branding/harnesses/vscode-copilot.png" height="20" alt=""> VS Code Copilot | `vscode-copilot` | — | Yes |
 
 Muro manages DeepSeek bundles in the `tui` profile under `DSH_HOME`. Its native package commands require pnpm on PATH. [Tested harness versions](https://github.com/acaprino/mukade/blob/develop/docs/verification/harness-support.md)
 

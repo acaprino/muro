@@ -2054,6 +2054,9 @@ fn collect_removal_operations(
         with_market.extend(plugins);
         removal_ops.push(json!({"target_id":tid,"plugin_id":"","name":market["name"],"kind":"remove-marketplace","from_version":"","to_version":"","reason":market["message"],"plugins":plugins}));
     }
+    // Broken-marketplace fallback reads config.toml without installPolicy, so defer exclusive
+    // removals until the broken marketplace is cleaned and normal inventory returns.
+    let allow_exclusive = target["exclusive"] == true && broken_markets(inv).next().is_none();
     if target_clear {
         for old in installed {
             if old["removal_protected"] == true {
@@ -2064,7 +2067,7 @@ fn collect_removal_operations(
                     p["id"] == old["registry_id"]
                         && p["targets"].as_array().is_some_and(|ids| ids.contains(&target["id"]))
                 });
-            if (target["exclusive"] == true || retired)
+            if (allow_exclusive || retired)
                 && !desired_native.contains(&old["id"])
                 && !with_market.contains(&&old["id"])
             {
@@ -3383,11 +3386,32 @@ fn apply(
     } else {
         inventories(root, reg, receipts, true)?
     };
-    if !plan["inventory_hashes"].is_object() {
+    let has_per_target_hashes = plan["inventory_hashes"].is_object();
+    if !has_per_target_hashes {
+        for target in &changed {
+            let target_id = str_field(target, "id")?;
+            if let Some(inventory) = invs
+                .as_array()
+                .context("inventory")?
+                .iter()
+                .find(|inventory| inventory["target_id"] == target_id)
+                && inventory["complete"] != true
+            {
+                let reason = inventory["error"]
+                    .as_str()
+                    .filter(|message| !message.is_empty())
+                    .unwrap_or("Target inventory could not be read");
+                sync_status::invalidate_plan(root, true)?;
+                let message = format!("{}: {reason}", text(&target["name"]));
+                log(root, "sync", "failed", &message)?;
+                bail!("{message}");
+            }
+        }
         ensure!(hash(&invs) == str_field(&plan, "inventory_hash")?,
             "Installed inventory changed; calculate a new plan");
     }
     let currency = projects::Currency::new(reg, reader);
+    let mut scan_failed = false;
     for target in &changed {
         let target_id = str_field(target, "id")?;
         if blocked_targets.contains_key(target_id) { continue; }
@@ -3396,7 +3420,20 @@ fn apply(
             let Some(inventory) = invs.as_array().context("inventory")?.iter()
                 .find(|inventory| inventory["target_id"] == target_id)
             else { bail!("Target inventory missing; calculate a new plan") };
-            if let Some(expected) = plan["inventory_hashes"][target_id].as_str() {
+            if inventory["complete"] != true {
+                scan_failed = true;
+                bail!(
+                    "{}",
+                    inventory["error"]
+                        .as_str()
+                        .filter(|message| !message.is_empty())
+                        .unwrap_or("Target inventory could not be read")
+                );
+            }
+            if has_per_target_hashes {
+                let expected = plan["inventory_hashes"][target_id]
+                    .as_str()
+                    .context("Target inventory hash missing; calculate a new plan")?;
                 ensure!(hash(inventory) == expected, "Installed inventory changed; calculate a new plan");
             }
             ensure!(!rollback_path(root, target)?.try_exists()?,
@@ -3438,14 +3475,22 @@ fn apply(
         }
     }
 
-    sync_status::invalidate_plan(root, false)?;
-    if changed.iter().all(|target| target["id"].as_str().is_some_and(|id| blocked_targets.contains_key(id))) {
+    if !changed.is_empty()
+        && changed
+            .iter()
+            .all(|target| target["id"].as_str().is_some_and(|id| blocked_targets.contains_key(id)))
+    {
+        sync_status::invalidate_plan(root, scan_failed)?;
         let reasons = changed.iter().filter_map(|target| {
             let reason = blocked_targets.get(target["id"].as_str()?)?;
             Some(format!("{}: {reason}", text(&target["name"])))
         }).collect::<Vec<_>>().join(". ");
+        if scan_failed {
+            log(root, "sync", "failed", &reasons)?;
+        }
         bail!("{reasons}");
     }
+    sync_status::invalidate_plan(root, false)?;
     let changed_ids: Vec<_> = changed.iter().filter_map(|target| target["id"].as_str())
         .filter(|id| !blocked_targets.contains_key(*id)).collect();
     let plugin_install = plan["plugin_id"].is_string();

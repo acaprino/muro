@@ -1265,7 +1265,64 @@ fn claude_session_writes_do_not_trigger_plugin_sync() {
     let installed = fingerprint();
     assert_ne!(installed, before);
     fs::write(root.join("settings.json"), b"{}").unwrap();
-    assert_ne!(fingerprint(), installed);
+    let configured = fingerprint();
+    assert_ne!(configured, installed);
+
+    let cached_skill = plugins.join("cache/muro-demo/demo/1.0.0");
+    fs::create_dir_all(&cached_skill).unwrap();
+    fs::write(cached_skill.join("SKILL.md"), b"v1").unwrap();
+    let cached = fingerprint();
+    fs::write(cached_skill.join("SKILL.md"), b"v2-modified").unwrap();
+    assert_ne!(fingerprint(), cached, "in-place edit under Claude plugins/cache must trigger sync");
+}
+
+#[test]
+fn codex_session_writes_do_not_trigger_plugin_sync() {
+    use muro_desktop_runtime::watch::Fingerprint;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let plugins = root.join("plugins");
+    let cached_version = plugins.join("cache/muro-demo/demo/1.0.0");
+    let skill_dir = root.join("skills/demo");
+    fs::create_dir_all(&cached_version).unwrap();
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::create_dir_all(plugins.join("data/agent-plugins")).unwrap();
+    fs::write(cached_version.join("SKILL.md"), b"v1").unwrap();
+    fs::write(skill_dir.join("SKILL.md"), b"skill-v1").unwrap();
+    fs::write(root.join("config.toml"), "model = \"test\"\n").unwrap();
+    fs::write(root.join("AGENTS.md"), "# rules\n").unwrap();
+    let registry = json!({"targets":[{"harness":"codex","enabled":true,"root":root}]});
+    let fingerprint = || Fingerprint::from_registry(&registry).harnesses;
+    let before = fingerprint();
+
+    // Runtime/session writes and Codex remote staging/plugin data must not trigger sync.
+    for folder in ["sessions", "archived_sessions", "thread-writer-locks", "app-server-daemon"] {
+        fs::create_dir(root.join(folder)).unwrap();
+    }
+    for file in ["history.jsonl", "session_index.jsonl", "models_cache.json", "auth.json", "slash_command_usage.json"] {
+        fs::write(root.join(file), b"runtime activity").unwrap();
+    }
+    fs::create_dir_all(plugins.join(".remote-plugin-install-staging")).unwrap();
+    fs::write(plugins.join(".remote-plugin-install-staging/pending.json"), b"{}").unwrap();
+    fs::write(plugins.join("data/agent-plugins/state.json"), b"chat state").unwrap();
+    assert_eq!(fingerprint(), before);
+
+    // Nested plugin cache edits, skill edits, config.toml, and AGENTS.md must trigger sync.
+    fs::write(cached_version.join("SKILL.md"), b"v2-changed").unwrap();
+    let after_cache = fingerprint();
+    assert_ne!(after_cache, before, "nested plugins/cache change must trigger sync");
+
+    fs::write(skill_dir.join("SKILL.md"), b"skill-v2-changed").unwrap();
+    let after_skill = fingerprint();
+    assert_ne!(after_skill, after_cache, "nested skills change must trigger sync");
+
+    fs::write(root.join("config.toml"), "model = \"test\"\n[plugins.\"demo@muro-demo\"]\nenabled = true\n").unwrap();
+    let after_config = fingerprint();
+    assert_ne!(after_config, after_skill);
+
+    fs::write(root.join("AGENTS.md"), "# updated rules\n").unwrap();
+    assert_ne!(fingerprint(), after_config, "Codex AGENTS.md edit must trigger sync");
 }
 
 #[test]
