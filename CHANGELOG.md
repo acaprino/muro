@@ -3,6 +3,11 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.9
+
+- Avoid stalls when managing Codex plugins and improve native scans, sync preflight, and file watching.
+- Enlarged the harness logos and arranged the README's supported harnesses in a multi-row grid.
+
 ## 0.0.8
 
 - Listed each supported harness in the README with its logo, harness ID, and availability for desktop plugin management and package adapters.
