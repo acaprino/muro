@@ -456,7 +456,7 @@ test('a project plugin is "not built" for a harness Muro builds and its file lac
     resolved_project: { path: 'D:/p.mp', digest: 'a'.repeat(64), harnesses: ['codex'] } } as any;
   assert.equal(notBuilt(plugin, 'antigravity'), true);
   assert.equal(notBuilt(plugin, 'codex'), false, 'the file holds it');
-  assert.equal(notBuilt(plugin, 'deepseek'), false, 'Muro builds nothing for DeepSeek: a rebuild would not help');
+  assert.equal(notBuilt(plugin, 'deepseek'), true, 'a rebuild adds the DeepSeek bundle');
   assert.equal(notBuilt({ ...plugin, resolved_project: undefined }, 'antigravity'), false, 'only a project file says what Muro built');
   assert.equal(notBuilt({ ...plugin, project_source_error: 'unreadable' }, 'antigravity'), false);
 });

@@ -680,7 +680,7 @@ test('the update check says which input is behind, and fails as the upstream doe
 });
 
 test("an extract names the project, the harness and the folder, says where the plugin went, writes no project file and is refused in the runtime's words and then in the command's", async () => {
-  assert.deepEqual([...EXTRACT_HARNESSES], ['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity']);
+  assert.deepEqual([...EXTRACT_HARNESSES], ['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity', 'deepseek']);
   assert.deepEqual(extractPayload('sample', 'codex', '  D:/Out  '), { id: 'sample', harness: 'codex', folder: 'D:/Out' });
   assert.equal(extractedLine({ folders: ['D:/Out/hermes', 'D:/Out/hermes-mcp'] }), 'Exported to D:/Out/hermes and D:/Out/hermes-mcp');
   assert.equal(extractedLine(null), 'The plugin was exported.');
@@ -775,7 +775,7 @@ test('a frozen input moves only to a commit that is named; any other may leave t
 });
 
 test('the builds a file lacks are the harnesses Muro builds that it does not hold; a rebuild names the file the page read', () => {
-  assert.deepEqual(missingBuilds(['claude-code', 'codex', 'hermes', 'opencode', 'pi']), ['antigravity']);
+  assert.deepEqual(missingBuilds(['claude-code', 'codex', 'hermes', 'opencode', 'pi']), ['antigravity', 'deepseek']);
   assert.deepEqual(missingBuilds([...EXTRACT_HARNESSES]), []);
   assert.deepEqual(missingBuilds([]), [], 'a file with no build at all is a harmonization, not a rebuild');
   assert.equal(missingBuilds(undefined).length, 0);

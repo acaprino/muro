@@ -307,7 +307,7 @@ export function DiscardFooter({ onKeep, onDiscard }: { onKeep(): void; onDiscard
 
 /** What Adapt with AI says when the coding agent of Settings is Codex: adapting holds the run to a dollar budget, which only Claude Code allows. */
 export const ADAPT_NEEDS_CLAUDE = 'Adapting a plugin needs Claude Code (the only agent Muro can hold to a budget). Choose Claude Code in Settings → AI.';
-const ADAPT_HARNESSES = HARNESS_OPTIONS.filter(o => o.value !== 'deepseek');
+const ADAPT_HARNESSES = HARNESS_OPTIONS;
 const FALLBACK_ADAPT = 'claude-code';
 
 /** Whether Adapt can start with this engine, and what its dialog says first. The coding agent runs on this computer whatever engine answers the simulator: with the API chosen the dialog says so. */

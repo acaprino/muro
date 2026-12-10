@@ -38,3 +38,9 @@ name = "fake-hermes"
 path = "tests/bin/fake_hermes.rs"
 test = false
 doc = false
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { version = "11.1", default-features = false, features = ["std", "creation-flags", "job-object", "kill-on-drop"] }

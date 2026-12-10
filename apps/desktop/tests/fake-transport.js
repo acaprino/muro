@@ -625,7 +625,7 @@ export function createTransport(scenario = 'default') {
     const title = 'Rebuild with Muro 0.12.1';
     return startRun({ project_id: p.id, operation: 'rebuild', title, phase: 'Opening the project', budget_usd: null, model: '', file: entry.path, message: 'No AI run: Muro builds the project again; the file is replaced only when the build succeeds' }, () => {
       if (entry.info.digest !== p.digest) throw new Error(CHANGED);
-      entry.adapters = ['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity'];
+      entry.adapters = ['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity', 'deepseek'];
       recordRun(entry, { step: 'patch', title, budget: null });
     });
   }
@@ -697,7 +697,7 @@ export function createTransport(scenario = 'default') {
   const extracted = new Set();
   function extractBuild(p, adapters) {
     const harness = String(p.harness ?? ''), folder = String(p.folder ?? '').trim();
-    if (!['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity'].includes(harness)) throw new Error(`No Muro adapter for the harness ${harness}`);
+    if (!['claude-code', 'codex', 'opencode', 'pi', 'hermes', 'antigravity', 'deepseek'].includes(harness)) throw new Error(`No Muro adapter for the harness ${harness}`);
     if (!isAbsolute(folder)) throw new Error('Name the folder to extract into by its full path');
     if (!adapters.includes(harness)) throw new Error(`This project's build has no adapter for ${harness}: it has ${[...adapters].sort().join(', ')}`);
     const target = `${folder.replace(/[\\/]+$/, '')}/${harness}`;

@@ -11,16 +11,17 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from .adapters import MARKETPLACE_FILES
 
-HARNESSES = ("claude-code", "codex", "opencode", "pi", "antigravity")
+HARNESSES = ("claude-code", "codex", "opencode", "pi", "antigravity", "deepseek", "hermes")
 
 # The variables that point each host at a home. agy has none of its own: it reads its user home from
 # USERPROFILE on Windows and HOME elsewhere (live run of agy 1.5.19, 2026-11-28).
-_HOME_ENV = {"claude-code": ("CLAUDE_CONFIG_DIR",), "codex": ("CODEX_HOME",), "pi": ("PI_CODING_AGENT_DIR",),
+_HOME_ENV = {"hermes": ("HERMES_HOME",), "deepseek": ("DSH_HOME",), "claude-code": ("CLAUDE_CONFIG_DIR",), "codex": ("CODEX_HOME",), "pi": ("PI_CODING_AGENT_DIR",),
              "antigravity": ("USERPROFILE", "HOME")}
 
 
@@ -65,6 +66,44 @@ def _opencode_config(home: Path) -> Path:
     return nested
 
 
+def _install_hermes(adapter: Path, home: Path) -> list[str]:
+    """Hermes clones Git URLs. Keep the exact local source available for its provenance."""
+    cache = home / ".muro-sources"
+    cache.mkdir(exist_ok=True)
+    if cache.resolve().is_relative_to(adapter):
+        raise ValueError("The Hermes home must be outside the adapter being installed")
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        repo = Path(tmp) / "source.git"
+        def git(*args: str) -> str:
+            result = subprocess.run(["git", *args], cwd=adapter, capture_output=True, text=True, timeout=90)
+            if result.returncode:
+                raise ValueError(f"Could not prepare Hermes source: {result.stderr.strip()}")
+            return result.stdout.strip()
+        git("init", "--bare", str(repo))
+        args = ("--git-dir", str(repo), "--work-tree", str(adapter), "-c", "core.autocrlf=false")
+        git(*args, "add", "--all", "--force", ".")
+        tree = git(*args, "write-tree")
+        source = cache / (tree + ".git")
+        if not source.exists():
+            git(*args, "-c", "user.name=Muro", "-c", "user.email=muro@localhost",
+                "-c", "commit.gpgsign=false", "commit", "-m", "Built adapter")
+            try:
+                repo.rename(source)
+            except OSError:
+                if not source.is_dir():
+                    raise
+        installed = home / "plugins"
+        metadata = installed / ".install-metadata.json"
+        if metadata.is_file():
+            revision = git("--git-dir", str(source), "rev-parse", "HEAD")
+            for name, info in json.loads(metadata.read_text(encoding="utf-8")).items():
+                if (Path(name).name == name and isinstance(info, dict) and info.get("source") == source.as_uri()
+                        and info.get("revision") == revision and (installed / name / "plugin.yaml").is_file()):
+                    return [f"Already installed {adapter} into {home}"]
+    _run_host(["hermes", "plugins", "install", source.as_uri(), "--enable", "--yes-deps"], "hermes", home)
+    return [f"Installed {adapter} into {home}"]
+
+
 def install_adapter(adapter_dir: Path, harness: str, home: Path) -> list[str]:
     """Install one built adapter into one harness home. Returns what was done."""
     adapter = adapter_dir.resolve()
@@ -93,6 +132,13 @@ def install_adapter(adapter_dir: Path, harness: str, home: Path) -> list[str]:
         _run_host(["codex", "plugin", "add", f"{plugin}@{market}"], harness, home)
         done.append(f"codex plugin add {plugin}@{market}")
         return done
+
+    if harness == "hermes":
+        return _install_hermes(adapter, home)
+
+    if harness == "deepseek":
+        _run_host(["dsh", "plugin", "--profile", "tui", "add", f"file:{adapter}"], harness, home)
+        return [f"Installed {adapter} into the tui profile under {home}"]
 
     if harness == "pi":
         _run_host(["pi", "install", str(adapter)], harness, home)

@@ -20,6 +20,7 @@ from .core import (
     parse_router,
 )
 from .sources import check_sources, licenses_in
+from .installer import HARNESSES as INSTALL_HARNESSES
 from .release import build_release
 from .jsonrpc import capture_command as _captured
 from .factory import harmonize_prompt, prepare_intake, review_prompt
@@ -655,7 +656,7 @@ def _modern_main(argv: list[str]) -> int:
     p = sub.add_parser("install", help="Install a built adapter into a harness home, "
                                        "with the host's own command or config edit")
     p.add_argument("adapter_dir", type=Path, help="A built release's adapters/<harness> directory")
-    p.add_argument("--harness", required=True, choices=("claude-code", "codex", "opencode", "pi", "antigravity"))
+    p.add_argument("--harness", required=True, choices=INSTALL_HARNESSES)
     p.add_argument("--home", required=True, type=Path,
                    help="The harness home to install into (e.g. resolved through Mukade's scan); for antigravity, "
                         "the user home that holds .gemini")
@@ -697,7 +698,7 @@ def _modern_main(argv: list[str]) -> int:
     p.add_argument("--model", required=True)
     p.add_argument("--api-key-env", default=None)
     p.add_argument("--rounds", type=int, default=2)
-    p.add_argument("--harness", choices=("claude-code", "codex", "opencode", "pi", "antigravity"),
+    p.add_argument("--harness", choices=INSTALL_HARNESSES,
                    help="With --home: install the built adapter there")
     p.add_argument("--home", type=Path)
     p.add_argument("--out", type=Path, help="Stage the release under this folder instead of dist/")
@@ -743,7 +744,7 @@ def _modern_main(argv: list[str]) -> int:
     p = project_sub.add_parser("extract", help="Write the plugin a .mp carries for one harness into <out>/<harness>/ "
                                                "(Hermes also gets hermes-mcp/); nothing is built or overwritten")
     p.add_argument("mp", type=Path, help="The .mp file")
-    p.add_argument("--harness", required=True, help="A harness the build has: claude-code, codex, pi, opencode, hermes, antigravity")
+    p.add_argument("--harness", required=True, help="A harness the build has: claude-code, codex, pi, opencode, hermes, antigravity, deepseek")
     p.add_argument("--out", type=Path, required=True, help="The folder to write it in")
     p.add_argument("--expect-digest", help="Export the archive only if it still has this SHA-256")
     p.add_argument("--cache", type=Path, metavar="DIR",

@@ -10,7 +10,7 @@ use std::{
 };
 
 /// The harness kinds Muro has an adapter for: every list of them is this one.
-pub const HARNESSES: [&str; 6] = ["claude-code", "codex", "opencode", "pi", "hermes", "antigravity"];
+pub const HARNESSES: [&str; 7] = ["claude-code", "codex", "opencode", "pi", "hermes", "antigravity", "deepseek"];
 pub fn supported(h: &str) -> bool {
     HARNESSES.contains(&h)
 }
@@ -42,51 +42,46 @@ pub fn command(
 ) -> Result<String> {
     ensure!(!exe.trim().is_empty(), "Harness executable is missing");
     ensure!(
-        !exe.ends_with(".cmd") && !exe.ends_with(".bat") && !exe.ends_with(".ps1"),
+        !Path::new(exe).extension().and_then(|ext| ext.to_str()).is_some_and(|ext|
+            ["cmd", "bat", "ps1"].iter().any(|blocked| ext.eq_ignore_ascii_case(blocked))),
         "Choose a native executable (for npm harnesses use a verified Node launcher)"
     );
+    use std::io::{Read, Seek, SeekFrom};
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
     let mut c = Command::new(exe);
     c.args(args.iter().map(|s| native_arg(s)))
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?);
     for (k, v) in env {
         c.env(k, native_arg(v));
     }
     if let Some(p) = cwd {
         c.current_dir(p);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x08000000);
-    }
-    let mut child = c.spawn().with_context(|| format!("Cannot run {exe}"))?;
-    let out = child.stdout.take().context("stdout")?;
-    let err = child.stderr.take().context("stderr")?;
-    let reader = |mut r: Box<dyn std::io::Read + Send>| {
-        thread::spawn(move || {
-            let mut s = String::new();
-            let _ = r.read_to_string(&mut s);
-            s
-        })
-    };
-    let stdout = reader(Box::new(out));
-    let stderr = reader(Box::new(err));
+    let mut tree = crate::process_tree::ProcessTree::spawn(c).with_context(|| format!("Cannot run {exe}"))?;
     let deadline = Instant::now() + Duration::from_secs(120);
     let status = loop {
-        if let Some(s) = child.try_wait()? {
+        if let Some(s) = tree.try_wait()? {
             break s;
         }
         if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            tree.stop();
             bail!("Command timed out after 120 seconds")
         }
         thread::sleep(Duration::from_millis(30));
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
+    drop(tree);
+    // A daemon inheriting an output handle cannot hold up EOF on a regular file.
+    let read_output = |file: &mut fs::File| -> Result<String> {
+        file.seek(SeekFrom::Start(0))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let stdout = read_output(&mut stdout)?;
+    let stderr = read_output(&mut stderr)?;
     ensure!(
         status.success(),
         "{REFUSED}{}",
@@ -292,6 +287,7 @@ fn run(target: &Value, args: &[String]) -> Result<String> {
         "claude-code" => vec![("CLAUDE_CONFIG_DIR", root)],
         "codex" => vec![("CODEX_HOME", root)],
         "pi" => vec![("PI_CODING_AGENT_DIR", root)],
+        "deepseek" => vec![("DSH_HOME", root)],
         "hermes" => vec![("HERMES_HOME", root)],
         // agy has no variable of its own: it reads its user home (ADR-0039), and HOME alone is ignored on Windows.
         "antigravity" => {
@@ -300,6 +296,28 @@ fn run(target: &Value, args: &[String]) -> Result<String> {
         }
         _ => bail!("No command adapter for {h}"),
     };
+    #[cfg(windows)]
+    if h == "deepseek" {
+        let shim = Path::new(str_field(target, "executable")?);
+        if shim.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("dsh.cmd")) {
+            let bin = shim.parent().context("Missing dsh launcher directory")?;
+            let modules = if bin.ends_with(".bin") {
+                bin.parent().context("Missing npm installation")?.to_owned()
+            } else {
+                bin.join("node_modules")
+            };
+            let package = modules.join("@deepseek-ai/dsh");
+            let manifest = read(&package.join("package.json"))?;
+            ensure!(manifest["name"] == "@deepseek-ai/dsh" && manifest["bin"]["dsh"] == "lib/bin.js",
+                "Unrecognized DeepSeek npm launcher");
+            let entry = package.join("lib/bin.js").canonicalize()?;
+            ensure!(entry.starts_with(package.canonicalize()?), "DeepSeek entry outside package");
+            let mut argv = vec![entry.to_string_lossy().into_owned()];
+            argv.extend_from_slice(args);
+            let node = bin.join("node.exe");
+            return command(if node.is_file() { node.to_str().context("Invalid node path")? } else { "node.exe" }, &argv, &env, None);
+        }
+    }
     command(str_field(target, "executable")?, args, &env, None)
 }
 pub fn inventory(target: &Value, receipts: &Value) -> Value {
@@ -394,6 +412,34 @@ fn scan(target: &Value) -> Result<(Vec<Value>, String, Vec<Value>)> {
             let listed = listed.as_array().context("Expected Claude plugin array")?;
             let entries = claude_entries(&doc, listed)?;
             Ok((entries, hash(&json!({"installed":doc,"list":listed})), vec![]))
+        }
+        "deepseek" => {
+            let profile = root.join("profiles").join("tui");
+            let manifest = optional(&profile.join("package.json"))?;
+            ensure!(manifest.is_object() && manifest.get("dsh").is_none_or(Value::is_object)
+                && manifest["dsh"].get("profile").is_none_or(Value::is_object), "Invalid DeepSeek profile");
+            let bundles = manifest["dsh"]["profile"].get("bundles").map(|value| {
+                value.as_array().context("Invalid DeepSeek bundle list")
+            }).transpose()?;
+            if let Some(names) = bundles {
+                ensure!(names.iter().all(Value::is_string), "Invalid DeepSeek bundle name");
+            }
+            let mut entries = Vec::new();
+            if let Some(deps) = manifest.get("dependencies") {
+                for name in deps.as_object().context("Invalid DeepSeek dependencies")?.keys() {
+                    ensure!(valid_name(h, name), "Invalid DeepSeek package name");
+                    let enabled = bundles.is_some_and(|names| names.iter().any(|bundle| bundle == name));
+                    let dir = profile.join("node_modules").join(name).canonicalize().context("Missing installed DeepSeek bundle")?;
+                    let package = read(&dir.join("package.json")).context("Missing installed DeepSeek bundle")?;
+                    if package["dsh"]["bundle"]["patch"].is_null() {
+                        ensure!(!enabled, "Selected DeepSeek dependency is not a bundle: {name}");
+                        continue;
+                    }
+                    ensure!(package["name"] == name.as_str() && package["version"].is_string(), "Invalid installed DeepSeek bundle: {name}");
+                    entries.push(json!({"id":name,"name":name,"version":package["version"],"path":dir,"enabled":enabled}));
+                }
+            }
+            Ok((entries, hash(&manifest), vec![]))
         }
         "hermes" => {
             let output = run(
@@ -660,7 +706,7 @@ fn plugin_name(h: &str, entry: &Value) -> Value {
             .as_str()
             .and_then(|id| id.split_once('@'))
             .map_or(Value::Null, |(name, _)| json!(name)),
-        "hermes" | "antigravity" => entry["name"].clone(),
+        "hermes" | "antigravity" | "deepseek" => entry["name"].clone(),
         _ => Value::Null,
     }
 }
@@ -683,7 +729,7 @@ pub fn manifest(h: &str) -> Result<&'static str> {
     Ok(match h {
         "claude-code" => ".claude-plugin/plugin.json",
         "codex" => ".codex-plugin/plugin.json",
-        "pi" | "opencode" => "package.json",
+        "pi" | "opencode" | "deepseek" => "package.json",
         "hermes" => "plugin.yaml",
         "antigravity" => "plugin.json",
         _ => bail!("Adapter not available for {h}"),
@@ -713,6 +759,14 @@ pub fn harness_name(h: &str) -> &str {
 }
 /// A name the harness can install a plugin under, and Muro can put in a native id.
 pub fn valid_name(h: &str, name: &str) -> bool {
+    if h == "deepseek" {
+        let part = |s: &str| plain_component(s) && !s.starts_with(['.', '-'])
+            && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_.".contains(&c));
+        return match name.strip_prefix('@') {
+            Some(scoped) => scoped.split_once('/').is_some_and(|(scope, name)| part(scope) && part(name)),
+            None => part(name),
+        };
+    }
     // On Antigravity the name becomes a folder under `config/plugins`.
     !name.is_empty() && !name.starts_with('-') && !name.contains(['@', '/', '\\'])
         && (h != "antigravity" || plain_component(name))
@@ -734,6 +788,9 @@ pub fn identity(h: &str, artifact: &Path) -> Result<(String, String)> {
     } else {
         read(&manifest)?
     };
+    if h == "deepseek" {
+        ensure!(!v["dsh"]["bundle"]["patch"].is_null(), "Not a DeepSeek profile bundle");
+    }
     let name = str_field(&v, "name")?.to_owned();
     ensure!(valid_name(h, &name), "Invalid native plugin name");
     Ok((name, v["version"].as_str().unwrap_or("").to_owned()))
@@ -795,7 +852,7 @@ pub fn native_id(h: &str, plugin_id: &str, name: &str, artifact: &Path) -> Resul
             .map_err(|_| anyhow::anyhow!("Cannot form artifact URL"))?
             .to_string()),
         "pi" => Ok(artifact.to_string_lossy().to_string()),
-        "hermes" | "antigravity" => Ok(name.to_owned()),
+        "hermes" | "antigravity" | "deepseek" => Ok(name.to_owned()),
         _ => bail!("Unsupported adapter"),
     }
 }
@@ -898,6 +955,23 @@ pub fn install(
             list.push(json!(id));
         }
         write(&path, &value)?;
+    } else if h == "deepseek" {
+        let renamed = previous.filter(|old| *old != name);
+        if let Some(old) = renamed {
+            let (entries, _, _) = scan(target)?;
+            ensure!(!entries.iter().any(|entry| entry["id"] == old && entry["enabled"] == false),
+                "DeepSeek would enable the renamed bundle. Remove the disabled {old} or enable it before replacing it with {name}");
+        }
+        run(target, &["plugin".into(), "--profile".into(), "tui".into(), "add".into(),
+            format!("link:{}", artifact.display())])?;
+        if let Some(old) = renamed {
+            let (entries, _, _) = scan(target)?;
+            let prepared = artifact.canonicalize()?;
+            ensure!(entries.iter().any(|entry| entry["id"] == name && entry["version"] == version
+                && entry["path"].as_str().is_some_and(|p| Path::new(p) == prepared)),
+                "DeepSeek did not install the replacement bundle");
+            remove(target, old)?;
+        }
     } else if h == "hermes" {
         // Hermes consumes Git sources. A private bare repository is its native
         // transport for an already verified immutable artifact, never a project commit.
@@ -1180,6 +1254,9 @@ pub fn remove(target: &Value, native_id: &str) -> Result<()> {
         let list = value[key].as_array_mut().context("Missing plugin list")?;
         list.retain(|v| v.as_str().or_else(|| v["source"].as_str()) != Some(native_id));
         write(&cfg, &value)?;
+    } else if h == "deepseek" {
+        ensure!(valid_name(h, native_id), "Invalid DeepSeek package name");
+        run(target, &["plugin".into(), "--profile".into(), "tui".into(), "remove".into(), native_id.into()])?;
     } else if h == "hermes" {
         run(
             target,
@@ -1229,6 +1306,27 @@ mod tests {
         assert!(identity("hermes", tmp.path()).is_err());
         fs::write(tmp.path().join("plugin.yaml"), "{}").unwrap();
         assert!(distribution_identity("hermes", tmp.path(), &record).is_err());
+    }
+
+    #[test]
+    fn deepseek_inventory_keeps_disabled_bundles_and_reports_broken_profiles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profiles/tui");
+        let target = json!({"root":tmp.path(), "harness":"deepseek"});
+        assert!(scan(&target).unwrap().0.is_empty());
+        write(&profile.join("package.json"), &json!({"dependencies":{"demo":"1","plain":"1"},
+            "dsh":{"profile":{"bundles":[]}}})).unwrap();
+        for (name, extra) in [("demo", json!({"bundle":{"patch":"./layer.yml"}})), ("plain", Value::Null)] {
+            write(&profile.join("node_modules").join(name).join("package.json"),
+                &json!({"name":name, "version":"1", "dsh":extra})).unwrap();
+        }
+        let entries = scan(&target).unwrap().0;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["enabled"], false);
+        assert!(install(&target, "plugin", tmp.path(), ("other","2"), Some("demo"), "update")
+            .unwrap_err().to_string().contains("would enable"));
+        write(&profile.join("package.json"), &json!({"dsh":{"profile":{"bundles":{}}}})).unwrap();
+        assert!(scan(&target).is_err());
     }
 
     #[test]

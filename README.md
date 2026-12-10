@@ -51,8 +51,10 @@ A check immediately after a successful sync shows those harnesses as **In sync**
 
 | Workflow | Harnesses |
 | --- | --- |
-| Desktop plugin management | Claude Code, Codex, OpenCode, Pi, Hermes Agent, Antigravity CLI |
-| Factory adapter targets | Claude Code, Codex, VS Code Copilot, OpenCode, Pi, Hermes Agent, Antigravity CLI |
+| Desktop plugin management | Claude Code, Codex, OpenCode, Pi, Hermes Agent, DeepSeek Harness, Antigravity CLI |
+| Factory adapter targets | Claude Code, Codex, VS Code Copilot, OpenCode, Pi, Hermes Agent, DeepSeek Harness, Antigravity CLI |
+
+Muro manages DeepSeek bundles in the `tui` profile under `DSH_HOME`. Its native package commands require pnpm on PATH. [Tested harness versions](https://github.com/acaprino/mukade/blob/develop/docs/verification/harness-support.md)
 
 Activation, hooks, and MCP delivery depend on the host. A built adapter includes an `INSTALL.md` for its host. [Delivery contract](docs/adr/ADR-0016-delivery-form-and-self-registering-releases.md) · [Live host runs](docs/verification/2026-11-12-all-hosts-live.md)
 

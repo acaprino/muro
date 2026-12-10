@@ -16,6 +16,7 @@ from .vscode_copilot_adapter import write_vscode_copilot_adapter
 from .custom_instructions import DIRECTORY as CUSTOM_DIRECTORY, RECEIPT as CUSTOM_RECEIPT
 from .entries import ENTRIES_FILE, entry_description
 from .claude_adapter import write_claude_policy
+from .deepseek_adapter import write_deepseek_adapter
 from .hermes_adapter import write_hermes_adapter, write_hermes_servers
 from .routing import LEGACY_HANDOFF, STRUCTURED_HANDOFF
 from .system_section import WORKING_DIRECTORY, capability_title, injected_text, turn_reminder
@@ -28,7 +29,7 @@ _LAUNCHER = '''from pathlib import Path
 import sys
 sys.dont_write_bytecode = True  # A workspace-installed skill must leave its files untouched.
 package = Path(__file__).resolve().parent
-if not (package / "ROUTER.md").is_file() and package.name in {"claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot"} and (package.parent.parent / "ROUTER.md").is_file():
+if not (package / "ROUTER.md").is_file() and package.name in {"claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "deepseek", "vscode-copilot"} and (package.parent.parent / "ROUTER.md").is_file():
     package = package.parent.parent
 archive = package / "muro-runtime.zip"
 if not archive.is_file() and not (package / "muro" / "runtime.py").is_file():
@@ -42,7 +43,7 @@ raise SystemExit(runtime_main(["--package", str(package), *sys.argv[1:]]))
 # adapter folder is its own marketplace (`write_adapters`); a repository that publishes a release in
 # a subfolder gets one at its root (`write_repository_marketplaces`).
 MARKETPLACE_FILES = {"claude-code": ".claude-plugin/marketplace.json", "codex": ".agents/plugins/marketplace.json"}
-HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "vscode-copilot")
+HOSTS = ("claude-code", "codex", "pi", "opencode", "hermes", "antigravity", "deepseek", "vscode-copilot")
 
 
 def _skill_description(plugin: dict, capabilities: list | None = None, entries: list | None = None) -> str:
@@ -133,7 +134,7 @@ def _claude_preapproval(slug: str) -> str:
 
 
 # The hosts whose user-only command is a skill folder (docs/verification/2026-12-05-host-command-forms.md).
-COMMAND_SKILL_HOSTS = ("claude-code", "codex", "vscode-copilot")
+COMMAND_SKILL_HOSTS = ("claude-code", "codex", "vscode-copilot", "deepseek")
 # Codex keeps a skill from the model with its own file, not with a frontmatter key.
 _CODEX_EXPLICIT_ONLY = "policy:\n  allow_implicit_invocation: false\n"
 
@@ -369,7 +370,7 @@ use the commands below to continue or refine the work.
 def _install_steps(host: str, plugin: dict, reviews_hooks: bool) -> str:
     """The host's own install command for this adapter folder, and what is active after it.
 
-    Each command was run on the real host before it was written here; Hermes was not, so it gets none.
+    Each recipe installs the complete host adapter.
     """
     slug, here = plugin["slug"], "<path of this folder>"
     active = "Everything this release declares is active"
@@ -386,6 +387,11 @@ def _install_steps(host: str, plugin: dict, reviews_hooks: bool) -> str:
     elif host == "pi":
         steps = (f"```sh\npi install {here}\n```\n\nAdd `-l` to install for the current project only. "
                  f"{active} from the next run: there is no further step.")
+    elif host == "hermes":
+        steps = (f'Run `muro install "{here}" --harness hermes --home "<Hermes home>"`. '
+                 "Muro prepares a local Git source and enables the plugin through Hermes.")
+    elif host == "deepseek":
+        steps = f'Run `dsh plugin --profile tui add "file:{here}"` with pnpm on PATH. Select the same profile when starting dsh.'
     elif host == "antigravity":
         steps = (f"```sh\nagy plugin install {here}\n```\n\n"
                  "Antigravity IDE shares `~/.gemini/config` with `agy`, so plugins installed here are available to "
@@ -613,6 +619,8 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             write_opencode_adapter(root, plugin, bool(policy), placeholder_launches(host_delivery), reminder=reminder,
                                    commands=[{"name": command["name"], "description": command["description"],
                                               "text": command_body(plugin, command, host)} for command in commands])
+        elif host == "deepseek":
+            write_deepseek_adapter(root, plugin, placeholder_launches(host_delivery), commands)
         elif host == "hermes":
             write_hermes_adapter(root, plugin, bool(policy), reminder=reminder)
             servers = agent_plugins_mcp(host_delivery, "${PLUGIN_ROOT}")
