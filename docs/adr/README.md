@@ -400,3 +400,10 @@ Antigravity, Pi, OpenCode and Hermes), uniform **Umbrella Folding** into derived
 model-visible skills without mutating `.mp` archives or `project-cache`, multi-plugin `muro eval --trigger --fleet`
 evaluation, and user-symptom trigger harmonization/review rules. Proposed: decisions are the owner's; the text
 is not separately approved.
+
+Manual note outside the generated index: [ADR-0046: Project runs on Hermes Agent and OpenCode, with no dollar budget
+said before they start](ADR-0046-project-runs-on-hermes-and-opencode.md) records the owner request of 2026-12-10:
+a project run takes Claude Code, Hermes Agent or OpenCode (isolated from the work folder by `--ignore-rules` and by
+three `OPENCODE_*` variables, proved on Windows with Hermes Agent 1.0.0 and OpenCode 2.5.1), only Claude Code holds a
+dollar budget and the dialog says so before any other run starts, and Codex, Pi, DeepSeek Harness and Antigravity CLI
+are refused with the reason observed. Proposed: decisions are the owner's; the text is not separately approved.

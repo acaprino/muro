@@ -5,13 +5,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Job, Plugin } from '../src/types.ts';
 import {
-  ADAPTATION_RUN_MINUTES, AI_RUN_NOTE, BUDGET_HINT, CHANGED, DEFAULT_BUDGET, MAX_BUDGET, MOVE_FROZEN_HELP, MOVE_TO_HELP, NEEDS_CLAUDE, NOT_CANCELLABLE, NO_RELEASE_REPOSITORY, PROJECT_RUN_MINUTES, RELEASE_ABOUT,
+  ADAPTATION_RUN_MINUTES, AI_RUN_NOTE, BUDGET_HINT, CHANGED, DEFAULT_BUDGET, MAX_BUDGET, MOVE_FROZEN_HELP, MOVE_TO_HELP, CODEX_CANNOT, NOT_PROVED, NOT_CANCELLABLE, NO_RELEASE_REPOSITORY, PROJECT_RUN_MINUTES, RELEASE_ABOUT,
   RELEASE_INIT, RELEASE_INIT_HINT, RELEASE_NOTE, REPOSITORY_FIELDS, SAVING_PHASE, VERSION_STEPS,
   agentRefusal, busyReason, canCancel, editBlockedReason, changePayload, checkBudget, checkFolder, checkInputs, checkInstructions, checkRecords, checkRepository, checkSlug, checkSource, checkText,
   defaultStep, deletePayload, editPayload, endedBetween, inputLines, instructionDiff, isFullPath, jobTitle, lastOver, newProjectPayload, newRecordId,
   operationWords, outcomeOf, parseBudget, releasePayload, releasedLine, repositoryOf, runLimit, runningJob, runningOn, slugOf, startedAt, upsertJob,
   EXTRACT_HARNESSES, extractPayload, extractedLine, indexProjectPlugins, ACTIONS_NOTE, activityLine, exporterUpgrade, missingBuilds, rebuildPayload,
-  adaptationTitle, costLabel, frozenNeedsCommit, moveTarget, newProjectDefaults, phaseWords,
+  adaptationTitle, costLabel, holdsBudget, runNote, frozenNeedsCommit, moveTarget, newProjectDefaults, phaseWords,
 } from '../src/pages/project/write/jobs.ts';
 import { createTransport } from './fake-transport.js';
 
@@ -39,7 +39,8 @@ test('Sync and Projects match an existing project plugin by source, legacy link 
 test('the constants are the runtime\'s: the default and the largest budget, and the agent it needs', () => {
   assert.equal(DEFAULT_BUDGET, 5);
   assert.equal(MAX_BUDGET, 100);
-  assert.equal(NEEDS_CLAUDE, 'Making and changing a project needs Claude Code (the only agent Muro can hold to a budget). Choose Claude Code in Settings → AI.');
+  assert.match(CODEX_CANNOT, /^Codex cannot make or change a project: it runs Muro's work folder read-only/);
+  assert.match(NOT_PROVED, /needs Claude Code, Hermes Agent or OpenCode/);
   assert.equal(CHANGED, 'The project file changed since it was opened: open it again and repeat the change');
   assert.deepEqual(VERSION_STEPS.map(s => s.value), ['patch', 'minor', 'major']);
   assert.match(AI_RUN_NOTE, /^Claude Code does it on this computer with its own credentials, and spends at most the budget below\./);
@@ -186,11 +187,26 @@ test('the words of each operation, its default version step and the agent refusa
     assert.ok(words.does.endsWith('.') && words.about.endsWith('.'), operation);
   }
   assert.deepEqual(CHANGE_OPERATIONS.map(defaultStep), ['patch', 'minor', 'minor', 'patch', 'patch']);
-  assert.equal(agentRefusal({ ai: { harness: 'codex' }, agent: 'claude-code' }), NEEDS_CLAUDE, 'the harness of the AI settings wins over the old agent');
-  assert.equal(agentRefusal({ agent: 'codex' }), NEEDS_CLAUDE);
-  assert.equal(agentRefusal({ ai: { harness: 'claude-code' }, agent: 'claude-code' }), null);
+  assert.equal(agentRefusal({ ai: { harness: 'codex' }, agent: 'claude-code' }), CODEX_CANNOT, 'the harness of the AI settings wins over the old agent');
+  assert.equal(agentRefusal({ agent: 'codex' }), CODEX_CANNOT);
+  for (const agent of ['pi', 'deepseek', 'antigravity']) assert.equal(agentRefusal({ ai: { harness: agent } }), NOT_PROVED, agent);
+  for (const agent of ['claude-code', 'hermes', 'opencode']) assert.equal(agentRefusal({ ai: { harness: agent } }), null, agent);
   assert.equal(agentRefusal({}), null);
   assert.equal(agentRefusal(undefined), null);
+});
+
+test('only Claude Code holds a dollar budget; for Hermes Agent and OpenCode the page says before the run what holds it instead', () => {
+  assert.equal(holdsBudget({ ai: { harness: 'claude-code' } }), true);
+  assert.equal(holdsBudget(undefined), true);
+  for (const agent of ['hermes', 'opencode']) {
+    assert.equal(holdsBudget({ ai: { harness: agent } }), false, agent);
+    const note = runNote({ ai: { harness: agent } });
+    assert.match(note, /cannot hold .+ to a dollar budget: nothing caps what it spends but the time, since each of its steps stops after 120 minutes, and Cancel/, agent);
+  }
+  assert.match(runNote({ ai: { harness: 'opencode' } }), /Muro shows what OpenCode says the run cost once it ends\./);
+  assert.match(runNote({ ai: { harness: 'hermes' } }), /Hermes does not say what a run cost\./);
+  assert.equal(runNote({ ai: { harness: 'claude-code' } }), AI_RUN_NOTE);
+  assert.equal(costLabel('Harmonize', '5', false), 'Harmonize · no dollar limit', 'the button never names a limit nobody holds');
 });
 
 // ---------- the requests ----------
@@ -382,9 +398,20 @@ test('a change is refused as the runtime refuses it, before any run starts, and 
 test('Codex is refused before a run, for a change and for a new project', async () => {
   const fake = createTransport('projects');
   fake.behind.settings({ ai: { engine: 'harness', harness: 'codex', budget_usd: 0.5, api_base: '', model: '', api_key_env: 'MURO_API_KEY' }, agent: 'codex' });
-  await assert.rejects(fake.request('project_job', harmonize(fake)), { message: NEEDS_CLAUDE });
-  await assert.rejects(fake.request('create_project', NEW_PROJECT), { message: NEEDS_CLAUDE });
+  await assert.rejects(fake.request('project_job', harmonize(fake)), { message: CODEX_CANNOT });
+  await assert.rejects(fake.request('create_project', NEW_PROJECT), { message: CODEX_CANNOT });
   assert.deepEqual(await jobsOf(fake), []);
+});
+
+test('Hermes Agent runs a project with no budget, and the run it records names it', async () => {
+  const fake = createTransport('projects');
+  fake.behind.settings({ ai: { engine: 'harness', harness: 'hermes', budget_usd: 0.5, api_base: '', model: '', api_key_env: 'MURO_API_KEY' }, agent: 'hermes' });
+  await fake.request('project_job', harmonize(fake));
+  const [started] = await jobsOf(fake);
+  assert.equal(started.budget_usd, null, 'no budget is recorded that held nothing');
+  fake.behind.finish();
+  const after: any = await fake.request('project', { id: 'sample' });
+  assert.deepEqual([after.history[0].engine, after.history[0].budget_usd], ['hermes', null]);
 });
 
 test('one AI run goes at a time, an adaptation counts, and the project that is being changed is not edited or deleted', async () => {

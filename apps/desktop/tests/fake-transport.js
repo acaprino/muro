@@ -362,7 +362,9 @@ export function createTransport(scenario = 'default') {
   const CHANGED = 'The project file changed since it was opened: open it again and repeat the change';
   // The phases of a project run that the runtime's cancel and the page depend on (project_jobs.rs), and the limit of a project run (jobs::run).
   const AGENT_PHASE = 'AI intake and harmonization', SAVING_PHASE = 'Building and saving the project', PROJECT_RUN_MINUTES = 120;
-  const NEEDS_CLAUDE = 'Making and changing a project needs Claude Code (the only agent Muro can hold to a budget). Choose Claude Code in Settings → AI.';
+  const PROJECT_AGENTS = ['claude-code', 'hermes', 'opencode'];
+  const CODEX_CANNOT = "Codex cannot make or change a project: it runs Muro's work folder read-only and refuses every command there (Codex 0.175 on Windows), and trusting the folder would let the project's own files configure it. Choose Claude Code, Hermes Agent or OpenCode in Settings → AI.";
+  const NOT_PROVED = "Making and changing a project needs Claude Code, Hermes Agent or OpenCode: Muro has not proved that this agent works unattended without the project's own files configuring it. Choose one of them in Settings → AI.";
   const OPERATIONS = ['harmonize', 'add_input', 'remove_input', 'move_pin', 'instructions'];
   const isControl = c => /\p{Cc}/u.test(c);
   const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -385,8 +387,10 @@ export function createTransport(scenario = 'default') {
   const isSlug = slug => slug.length <= 64 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug);
   // What `Path::is_absolute` takes on Windows, where the runtime runs: a drive and a separator, or a share.
   const isAbsolute = path => /^[A-Za-z]:[\\/]/.test(path) || /^\\\\[^\\/]/.test(path);
-  // `validate_budget` and the runtime's default: a missing, null or non-numeric budget is 5.
+  function agentOf() { return reg.settings.ai?.harness ?? reg.settings.agent ?? 'claude-code'; }
+  // `validate_budget` and the runtime's default: a missing, null or non-numeric budget is 5; an agent that holds no dollar budget has none.
   const budgetOf = payload => {
+    if (agentOf() !== 'claude-code') return null;
     const budget = typeof payload.budget_usd === 'number' && Number.isFinite(payload.budget_usd) ? payload.budget_usd : 5;
     if (!(budget > 0 && budget <= 100)) throw new Error('The AI budget must be above 0 and at most 100 USD');
     return budget;
@@ -479,11 +483,14 @@ export function createTransport(scenario = 'default') {
     const info = entry.info, version = bumpVersion(info.plugin.version, step), time = nowIso();
     Object.assign(info.plugin, { version });
     Object.assign(info.project, { version, changed: time });
-    info.history = [{ id: `${info.plugin.slug}-v${version}`, time, version, status: 'completed', budget_usd: budget, engine: 'claude-code', operation: title, pins: Object.fromEntries(info.inputs.map(i => [i.id, i.release || i.commit])), changelog: `${title}.` }, ...info.history];
+    info.history = [{ id: `${info.plugin.slug}-v${version}`, time, version, status: 'completed', budget_usd: budget, engine: agentOf(), operation: title, pins: Object.fromEntries(info.inputs.map(i => [i.id, i.release || i.commit])), changelog: `${title}.` }, ...info.history];
     info.changelog = `# ${info.plugin.name} ${version}\n\n- ${title}.\n\n${info.changelog}`;
     rewrite(entry);
   };
-  const agentCheck = () => { if ((reg.settings.ai?.harness ?? reg.settings.agent ?? 'claude-code') !== 'claude-code') throw new Error(NEEDS_CLAUDE); };
+  const agentCheck = () => {
+    const agent = agentOf();
+    if (!PROJECT_AGENTS.includes(agent)) throw new Error(agent === 'codex' ? CODEX_CANNOT : NOT_PROVED);
+  };
   const ensureIdle = () => {
     const going = jobs.find(j => j.status === 'running' && j.operation !== 'rebuild');
     if (going) throw new Error(`Another AI run is in progress (${going.title ?? going.phase ?? 'an adaptation'}): wait for it to finish, or cancel it in Activity`);

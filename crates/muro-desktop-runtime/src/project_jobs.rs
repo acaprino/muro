@@ -31,9 +31,19 @@ pub const OPERATIONS: [&str; 5] = ["harmonize", "add_input", "remove_input", "mo
 pub const CHECKING: &str = "Checking the inputs against their upstreams";
 /// The phase of the AI's own work.
 pub const AI_PHASE: &str = "AI intake and harmonization";
-/// What a page says when the coding agent of the AI settings is not Claude Code.
-pub const NEEDS_CLAUDE: &str =
-    "Making and changing a project needs Claude Code (the only agent Muro can hold to a budget). Choose Claude Code in Settings → AI.";
+/// The coding agents a project run can start (ADR-0046): each can work unattended with nothing in the work folder
+/// configuring it. Only Claude Code holds a dollar budget; Hermes Agent and OpenCode are held by the run's time limit
+/// and by Cancel, and the page says so before the run starts.
+pub const PROJECT_AGENTS: [&str; 3] = ["claude-code", "hermes", "opencode"];
+/// What a page says when the coding agent of the AI settings is Codex, which cannot make a project.
+pub const CODEX_CANNOT: &str =
+    "Codex cannot make or change a project: it runs Muro's work folder read-only and refuses every command there (Codex 0.175 on Windows), and trusting the folder would let the project's own files configure it. Choose Claude Code, Hermes Agent or OpenCode in Settings → AI.";
+/// What a page says for an agent Muro has not proved for projects.
+pub const NOT_PROVED: &str =
+    "Making and changing a project needs Claude Code, Hermes Agent or OpenCode: Muro has not proved that this agent works unattended without the project's own files configuring it. Choose one of them in Settings → AI.";
+/// How long Hermes Agent is told its run may take (`--run-budget`): a little less than `PROJECT_LIMIT`, so it hears
+/// of the end before Muro stops it.
+const HERMES_RUN_BUDGET: u64 = 115 * 60;
 /// What the factory says, and the page repeats, when the file changed while a change was prepared.
 pub const CHANGED: &str = "The project file changed since it was opened: open it again and repeat the change";
 /// How long each step of a project run may take: the AI run, and each factory command around it (starting or
@@ -157,10 +167,15 @@ fn repository(value: &Value) -> Result<Option<(String, String, String)>> {
     Ok(Some((url, branch, prefix)))
 }
 
-fn budget(payload: &Value) -> Result<f64> {
+/// The dollar budget of a run of `agent`: the request's, checked, for an agent that holds one; none for the others,
+/// whatever the request says, so no budget is recorded that held nothing.
+fn budget(payload: &Value, agent: &str) -> Result<Option<f64>> {
+    if !holds_budget(agent) {
+        return Ok(None);
+    }
     let budget = payload["budget_usd"].as_f64().unwrap_or(5.0);
     muro_registry::ai::validate_budget(budget)?;
-    Ok(budget)
+    Ok(Some(budget))
 }
 
 /// How the version moves: `patch`, `minor` or `major` (the factory's steps).
@@ -238,14 +253,65 @@ fn apply_instructions(work: &Path, edits: &[(String, Option<String>)]) -> Result
 
 // --- the AI run ---------------------------------------------------------------------------------------
 
-/// The coding agent of the AI settings, which must be Claude Code: the only one a dollar budget holds.
+/// The coding agent of the AI settings, which must be one of `PROJECT_AGENTS`.
 fn agent(registry: &Value) -> Result<&'static str> {
     let harness = registry["settings"]["ai"]["harness"]
         .as_str()
         .or(registry["settings"]["agent"].as_str())
         .unwrap_or("claude-code");
-    ensure!(harness == "claude-code", NEEDS_CLAUDE);
-    Ok("claude-code")
+    match PROJECT_AGENTS.iter().find(|agent| **agent == harness) {
+        Some(agent) => Ok(*agent),
+        None if harness == "codex" => bail!(CODEX_CANNOT),
+        None => bail!(NOT_PROVED),
+    }
+}
+
+/// How an agent is started on a task: its arguments, the variables set for it, and the task as it was given (kept
+/// in the run's `prompt.txt`).
+#[derive(Clone, Default)]
+struct AgentCall {
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    prompt: String,
+}
+
+/// What starts `agent` on `task`. Nothing in the work folder may configure the agent, since a project file can come
+/// from anyone: Claude Code reads only the person's user settings and holds the dollar `budget` (`jobs::agent_args`);
+/// Hermes Agent skips the folder's AGENTS.md, SOUL.md, .cursorrules and the like (`--ignore-rules`), approves its own
+/// commands (`--yolo`) and is told the time it has (`--run-budget`); OpenCode skips the folder's opencode.json,
+/// .opencode/ and Claude Code's files (the three variables) and approves its own commands (`--auto`). Neither of the
+/// two holds a dollar budget: `budget` is theirs to ignore. Proved on Windows with Hermes Agent 1.0.0 and OpenCode
+/// 2.5.1 against a work folder planted with those files (docs/verification/2026-12-10-project-agents.md).
+fn agent_call(agent: &str, task: &str, budget: f64, model: &str) -> Result<AgentCall> {
+    muro_registry::ai::validate_harness_model(model)?;
+    let words = |all: &[&str]| all.iter().map(|word| (*word).to_owned()).collect::<Vec<String>>();
+    let (args, env) = match agent {
+        "claude-code" => (jobs::agent_args("claude-code", task, budget, model)?, vec![]),
+        "hermes" => {
+            let mut args = words(&["chat", "-q", task, "--oneshot", "-Q", "--yolo", "--ignore-rules", "--source", "tool"]);
+            args.extend(["--run-budget".to_owned(), HERMES_RUN_BUDGET.to_string()]);
+            args.extend(crate::models::model_args(model));
+            (args, vec![])
+        }
+        "opencode" => {
+            let mut args = words(&["run", "--auto", "--archived", "--standalone", "--format", "json"]);
+            args.extend(crate::models::model_args(model));
+            args.push(task.to_owned());
+            let env = ["OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_CLAUDE_CODE"]
+                .iter()
+                .map(|name| ((*name).to_owned(), "1".to_owned()))
+                .collect();
+            (args, env)
+        }
+        "codex" => bail!(CODEX_CANNOT),
+        _ => bail!(NOT_PROVED),
+    };
+    Ok(AgentCall { args, env, prompt: task.to_owned() })
+}
+
+/// Whether `agent` holds the run to a dollar budget: only Claude Code does.
+fn holds_budget(agent: &str) -> bool {
+    agent == "claude-code"
 }
 
 /// One AI run at a time, for projects and adaptation alike: the page says so before anything starts.
@@ -401,11 +467,14 @@ struct Run {
     identity: Vec<String>,
     expect: Option<String>,
     edits: Vec<(String, Option<String>)>,
-    /// The agent's arguments of a new project; a change composes its own once its inputs are checked (`change_args`).
-    agent_args: Vec<String>,
+    /// The coding agent of the run (`PROJECT_AGENTS`); empty for a rebuild, which runs none.
+    agent: &'static str,
+    /// How the agent is started on a new project; a change composes its own once its inputs are checked (`change_args`).
+    call: AgentCall,
     title: String,
     step: String,
-    budget: f64,
+    /// The dollar budget, for an agent that holds one (`holds_budget`).
+    budget: Option<f64>,
     /// `create`, a change of `OPERATIONS`, or `rebuild`.
     operation: String,
     /// The request of a change, and the inputs and name of its project, for the task the AI is given.
@@ -516,7 +585,7 @@ fn prepare_inputs(run: &Run, factory: &Factory, skip: &[String]) -> Result<Vec<M
 
 /// The agent's arguments for a change, once its inputs are checked: the task of its operation for what is left to the
 /// AI (`moving`, for a Move pin), and the pins Muro already moved, which the AI leaves where they are.
-fn change_args(run: &Run, factory: &Factory, moving: &[(String, String)], moved: &[Moved]) -> Result<Vec<String>> {
+fn change_args(run: &Run, factory: &Factory, moving: &[(String, String)], moved: &[Moved]) -> Result<AgentCall> {
     let mut payload = run.payload.clone();
     if run.operation == "move_pin" {
         payload["moves"] = json!(moving.iter().map(|(id, to)| json!({"input": id, "to": to})).collect::<Vec<_>>());
@@ -530,7 +599,7 @@ fn change_args(run: &Run, factory: &Factory, moving: &[(String, String)], moved:
         ));
     }
     let text = prompt(&factory.root().to_string_lossy(), factory.python(), &run.work.to_string_lossy(), &run.name, &run.project_id, &text);
-    jobs::agent_args("claude-code", &text, run.budget, &run.model)
+    agent_call(run.agent, &text, run.budget.unwrap_or(0.0), &run.model)
 }
 
 /// The version of the factory a rebuild uses, from its `muro/__init__.py`; None when it cannot be read.
@@ -547,7 +616,7 @@ fn run_factory(run: &Run, factory: &Factory, args: Vec<String>, label: &str) -> 
     jobs::run_for(&run.dir, &python, &all, &run.dir, label, PROJECT_LIMIT, true)
 }
 
-/// What starts the agent: Claude Code as Mukade resolves it. A debug build (the tests') runs instead the Python
+/// What starts the agent: the run's agent as Mukade resolves it. A debug build (the tests') runs instead the Python
 /// script the settings name under `TEST_AGENT_SETTING`, with the factory's Python and the same arguments.
 fn agent_command(run: &Run, factory: &Factory, args: &[String]) -> Result<(String, Vec<String>)> {
     if cfg!(debug_assertions) {
@@ -557,7 +626,7 @@ fn agent_command(run: &Run, factory: &Factory, args: &[String]) -> Result<(Strin
             return Ok((factory.python().to_owned(), all));
         }
     }
-    Ok((crate::cli::resolve_executable(&run.data, "claude-code")?, args.to_vec()))
+    Ok((crate::cli::resolve_executable(&run.data, run.agent)?, args.to_vec()))
 }
 
 /// At the start of a run: the work folders (`jobs/<id>/work`) of the project runs that failed, were cancelled or
@@ -670,12 +739,12 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
     };
     if ai {
         let instructions = muro_registry::instructions::read_directory(&run.work.join("custom-instructions"))?.files;
-        let args = if run.create.is_some() { run.agent_args.clone() } else { change_args(run, &factory, &moving, &moved)? };
-        fs::write(run.dir.join("prompt.txt"), args.get(1).cloned().unwrap_or_default())?;
+        let call = if run.create.is_some() { run.call.clone() } else { change_args(run, &factory, &moving, &moved)? };
+        fs::write(run.dir.join("prompt.txt"), &call.prompt)?;
         state["phase"] = json!(AI_PHASE);
         jobs::write_state(&run.dir, state)?;
-        let (exe, args) = agent_command(run, &factory, &args)?;
-        jobs::run_agent(&run.dir, &exe, &args, &run.work, "The AI run", PROJECT_LIMIT, state)?;
+        let (exe, args) = agent_command(run, &factory, &call.args)?;
+        jobs::run_agent_with(&run.dir, &exe, &args, &call.env, &run.work, "The AI run", PROJECT_LIMIT, state)?;
         ensure!(
             muro_registry::instructions::read_directory(&run.work.join("custom-instructions"))?.files == instructions,
             "The AI changed the custom instruction files; they are the owner's and must stay as they are. Nothing was saved"
@@ -713,7 +782,10 @@ fn execute(data: &Path, run: &Run, state: &mut Value, saved: &mut bool) -> Resul
         commit.push("--packaged-inputs".to_owned());
     }
     if ai {
-        commit.extend(["--engine=claude-code".to_owned(), format!("--budget={}", run.budget)]);
+        commit.push(format!("--engine={}", run.agent));
+        if let Some(budget) = run.budget {
+            commit.push(format!("--budget={budget}"));
+        }
         if let Some(cost) = state["cost_usd"].as_f64() {
             commit.push(format!("--cost={cost}"));
         }
@@ -820,7 +892,7 @@ fn new_job(data: &Path) -> Result<(String, PathBuf)> {
 /// checks that need nothing but the request are made before the run is paid for.
 pub fn create(data: &Path, payload: &Value) -> Result<Value> {
     let current = registry(data)?;
-    agent(&current)?;
+    let agent = agent(&current)?;
     let name = line(&payload["name"], "The project name")?;
     let slug = payload["slug"].as_str().unwrap_or("").trim().to_owned();
     ensure!(!is_device_name(&slug), "The plugin id {slug} is a name Windows keeps for a device: choose another");
@@ -853,7 +925,7 @@ pub fn create(data: &Path, payload: &Value) -> Result<Value> {
     }
     let request = request_text(&payload["request"], "The request")?;
     let repo = repository(&payload["repository"])?;
-    let budget = budget(payload)?;
+    let budget = budget(payload, agent)?;
     ensure_idle(data)?;
     let factory = Factory::from_settings(&current["settings"])?;
     let (id, dir) = new_job(data)?;
@@ -866,7 +938,7 @@ pub fn create(data: &Path, payload: &Value) -> Result<Value> {
     );
     let text = prompt(&factory.root().to_string_lossy(), factory.python(), &work.to_string_lossy(), &name, &slug, &task_text);
     let model = muro_registry::ai::harness_model(&current["settings"]);
-    let agent_args = jobs::agent_args("claude-code", &text, budget, model)?;
+    let call = agent_call(agent, &text, budget.unwrap_or(0.0), model)?;
     // `--option=value`: a value a person typed that begins with a dash is still that option's value.
     let identity = vec![format!("--slug={slug}"), format!("--name={name}"), format!("--author={author}")];
     let mut create = identity.clone();
@@ -875,10 +947,10 @@ pub fn create(data: &Path, payload: &Value) -> Result<Value> {
     }
     let title = format!("New project {name}");
     let state = json!({"id":id,"kind":"project","project_id":slug,"operation":"create","title":title,"time":jobs::now(),
-        "status":"running","phase":"Starting the project","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"file":file,
+        "status":"running","phase":"Starting the project","budget_usd":budget,"agent":agent,"model":model,"log_path":dir.join("output.log"),"file":file,
         "message":"The AI makes the project; nothing is installed"});
     let run = Run { data: data.to_owned(), dir, work, file, settings: current["settings"].clone(), create: Some(create), identity, expect: None,
-        edits: vec![], agent_args, title, step: "none".into(), budget, operation: "create".to_owned(), payload: payload.clone(),
+        edits: vec![], agent, call, title, step: "none".into(), budget, operation: "create".to_owned(), payload: payload.clone(),
         inputs: vec![], name: name.clone(), project_id: slug.clone(), model: model.to_owned() };
     launch(data, run, state)
 }
@@ -891,12 +963,12 @@ pub fn change(data: &Path, payload: &Value) -> Result<Value> {
     let operation = payload["operation"].as_str().unwrap_or("");
     ensure!(OPERATIONS.contains(&operation), "Unknown change {operation}: it is one of {}", OPERATIONS.join(", "));
     let current = registry(data)?;
-    agent(&current)?;
+    let agent = agent(&current)?;
     let file = projects::listed_file(&current, id)?;
     let digest = payload["digest"].as_str().unwrap_or("");
     ensure!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "Open the project again: the change names no version of its file");
     ensure!(list::file_digest(&file)? == digest, CHANGED);
-    let budget = budget(payload)?;
+    let budget = budget(payload, agent)?;
     let step = step(payload, if matches!(operation, "add_input" | "remove_input") { "minor" } else { "patch" })?;
     ensure_idle(data)?;
     let factory = Factory::from_settings(&current["settings"])?;
@@ -916,17 +988,17 @@ pub fn change(data: &Path, payload: &Value) -> Result<Value> {
     let model = muro_registry::ai::harness_model(&current["settings"]);
     // The arguments are checked now, so a model the agent cannot be given is refused before the run; the task itself
     // is composed once the inputs are checked (`change_args`).
-    jobs::agent_args("claude-code", &task_text, budget, model)?;
+    agent_call(agent, &task_text, budget.unwrap_or(0.0), model)?;
     let message = if operation == "move_pin" {
         "Muro checks each input first: a pin whose read files are the same moves with no AI run. The file is replaced only when the build succeeds"
     } else {
         "Muro checks the inputs first, then the AI changes the project; the file is replaced only when the build succeeds"
     };
     let state = json!({"id":job,"kind":"project","project_id":id,"operation":operation,"title":title,"time":jobs::now(),
-        "status":"running","phase":"Opening the project","budget_usd":budget,"model":model,"log_path":dir.join("output.log"),"file":file,
+        "status":"running","phase":"Opening the project","budget_usd":budget,"agent":agent,"model":model,"log_path":dir.join("output.log"),"file":file,
         "message":message});
     let run = Run { data: data.to_owned(), dir, work, file, settings: current["settings"].clone(), create: None, identity: vec![],
-        expect: Some(digest.to_owned()), edits, agent_args: vec![], title, step, budget, operation: operation.to_owned(),
+        expect: Some(digest.to_owned()), edits, agent, call: AgentCall::default(), title, step, budget, operation: operation.to_owned(),
         payload: payload.clone(), inputs, name, project_id: id.to_owned(), model: model.to_owned() };
     launch(data, run, state)
 }
@@ -952,7 +1024,7 @@ pub fn rebuild(data: &Path, payload: &Value) -> Result<Value> {
         "status":"running","phase":"Opening the project","budget_usd":null,"model":"","log_path":dir.join("output.log"),"file":file,
         "message":"No AI run: Muro builds the project again; the file is replaced only when the build succeeds"});
     let run = Run { data: data.to_owned(), dir, work, file, settings: current["settings"].clone(), create: None, identity: vec![],
-        expect: Some(digest.to_owned()), edits: vec![], agent_args: vec![], title, step, budget: 0.0, operation: "rebuild".to_owned(),
+        expect: Some(digest.to_owned()), edits: vec![], agent: "", call: AgentCall::default(), title, step, budget: None, operation: "rebuild".to_owned(),
         payload: payload.clone(), inputs: vec![], name: id.to_owned(), project_id: id.to_owned(), model: String::new() };
     launch(data, run, state)
 }

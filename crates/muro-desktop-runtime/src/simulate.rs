@@ -408,7 +408,7 @@ fn through_harness(data: &Path, factory: &Factory, manifest: &Path, task: &str, 
             let answer = codex_answer(&message).map_err(|error| exec::with_output(error, &done))?;
             (answer, Value::Null, if chosen.is_empty() { Value::Null } else { json!(chosen) })
         }
-        _ => bail!("The AI harness must be claude-code or codex"),
+        _ => bail!("Muro simulates a request with Claude Code or Codex only: choose one of them in Settings → AI, or use the API engine"),
     };
     let mut result = judge(factory, manifest, &prepared.context, &answer, work, cancelled)?;
     let object = result.as_object_mut().context("The validation did not answer with an object")?;

@@ -313,7 +313,8 @@ const FALLBACK_ADAPT = 'claude-code';
 /** Whether Adapt can start with this engine, and what its dialog says first. The coding agent runs on this computer whatever engine answers the simulator: with the API chosen the dialog says so. */
 function adaptWords(engine: Engine): { codex: boolean; said: string } {
   const agent = harnessNames[engine.harness] ?? engine.harness;
-  const codex = engine.harness === 'codex';
+  // Only Claude Code holds the dollar budget an adaptation is given (jobs::agent_args): every other agent is refused here, as the runtime refuses it.
+  const codex = engine.harness !== 'claude-code';
   const lead = engine.api ? `Adapting a plugin needs a coding agent on this computer: ${agent}. It` : agent;
   return { codex, said: codex ? ADAPT_NEEDS_CLAUDE : `${lead} builds this plugin for the harness you choose, with your custom instructions, and validates the result. It uses ${agent}'s own credentials and spends at most the budget below.` };
 }

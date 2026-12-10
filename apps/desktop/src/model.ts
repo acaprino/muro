@@ -235,8 +235,8 @@ export interface AutoSyncPolicy { installUpdate:boolean; restore:boolean; remove
 export function autoSyncPolicy(settings:Partial<Snapshot['registry']['settings']>|null|undefined):AutoSyncPolicy {
  return { installUpdate: settings?.auto_install_update !== false, restore: settings?.auto_restore !== false, removeUnlisted: settings?.auto_remove_unlisted === true };
 }
-/** Coding agents the runtime can run as an AI engine today. */
-export const AI_HARNESSES = ['claude-code', 'codex'] as const;
+/** Coding agents the AI settings can name (the registry's `ai::HARNESSES`). Each task says what it takes: a project run Claude Code, Hermes Agent or OpenCode, a simulation Claude Code or Codex, an adaptation Claude Code. */
+export const AI_HARNESSES = ['claude-code', 'codex', 'hermes', 'opencode'] as const;
 export const isAiHarness = (harness:string):boolean => (AI_HARNESSES as readonly string[]).includes(harness);
 /** Dynamic coding-agent options built from the user's configured harnesses: AI-capable harnesses are selectable (always keeping Claude Code and the saved agent reachable so project runs remain possible), and sync-only harnesses appear in a labeled secondary group. */
 export function configuredAiAgents(targets:readonly Target[], current:string):{ options:{value:string;label:string}[]; syncOnly:{value:string;label:string;name:string}[] } {

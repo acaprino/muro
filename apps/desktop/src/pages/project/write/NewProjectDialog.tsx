@@ -8,8 +8,8 @@ import { engineOf, modelLine } from '../../../model.ts';
 import { useRegistry } from '../../../state/registry.tsx';
 import { message, unknownTo } from '../../../words.ts';
 import {
-  AI_RUN_NOTE, BUDGET_HINT, DEFAULT_BUDGET, REPOSITORY_FIELDS, agentRefusal, busyReason, checkBudget, checkFolder, checkInputs, checkRepository, checkSlug, checkText,
-  costLabel, newProjectDefaults, newProjectPayload, operationWords, slugOf,
+  BUDGET_HINT, DEFAULT_BUDGET, REPOSITORY_FIELDS, agentRefusal, busyReason, checkBudget, checkFolder, checkInputs, checkRepository, checkSlug, checkText,
+  costLabel, holdsBudget, newProjectDefaults, newProjectPayload, operationWords, runNote, slugOf,
 } from './jobs.ts';
 import type { Listed } from './jobs.ts';
 import { useJobs } from './useJobs.tsx';
@@ -157,7 +157,7 @@ export function NewProjectDialog({ open, onOpenChange, listed, restoreFocusTo, f
       footer={(
         <>
           <Button variant="outline" disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form={formId} loading={sending} loadingText="Starting…" disabled={refusal !== null || busy !== null}>{costLabel(words.submit, form.budget)}</Button>
+          <Button type="submit" form={formId} loading={sending} loadingText="Starting…" disabled={refusal !== null || busy !== null}>{costLabel(words.submit, form.budget, holdsBudget(snapshot?.registry.settings))}</Button>
         </>
       )}
     >
@@ -199,10 +199,12 @@ export function NewProjectDialog({ open, onOpenChange, listed, restoreFocusTo, f
             </Column>
           </Disclosure>
         </div>
-        <FormField id={fieldId('budget')} label="Maximum budget (USD)" help={BUDGET_HINT} error={say('budget')}>
-          <Input short="sm" autoComplete="off" inputMode="decimal" {...text('budget')} />
-        </FormField>
-        <Text as="p" variant="note">{words.does} {AI_RUN_NOTE}</Text>
+        {holdsBudget(snapshot?.registry.settings) ? (
+          <FormField id={fieldId('budget')} label="Maximum budget (USD)" help={BUDGET_HINT} error={say('budget')}>
+            <Input short="sm" autoComplete="off" inputMode="decimal" {...text('budget')} />
+          </FormField>
+        ) : null}
+        <Text as="p" variant="note">{words.does} {runNote(snapshot?.registry.settings)}</Text>
         {refusal ? <RefusalLine>{refusal}</RefusalLine> : <Text as="p" variant="note">{modelLine(engineOf(snapshot?.registry.settings))}</Text>}
         {busy ? <Text as="p" variant="muted" role="status">{busy}</Text> : null}
         {failure ? <RefusalLine>{failure}</RefusalLine> : null}

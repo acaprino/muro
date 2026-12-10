@@ -9,7 +9,10 @@ use url::{Host, Url};
 /// What a refused key setting says. It never repeats the value: it may be a key pasted by mistake.
 pub const KEY_REFUSED: &str = "The key setting must name an environment variable, not hold a key";
 pub const ENGINES: [&str; 2] = ["harness", "api"];
-pub const HARNESSES: [&str; 2] = ["claude-code", "codex"];
+/// The coding agents the AI settings can name. What each can do differs: making a project takes Claude Code, Hermes
+/// Agent or OpenCode (the runtime's `project_jobs::PROJECT_AGENTS`), simulating a request and listing models take
+/// Claude Code or Codex, and adapting a plugin takes Claude Code; each refuses the others in its own words.
+pub const HARNESSES: [&str; 4] = ["claude-code", "codex", "hermes", "opencode"];
 const KEYS: [&str; 7] = ["engine", "harness", "harness_model", "budget_usd", "api_base", "model", "api_key_env"];
 /// The longest name accepted for the key's variable: the same limit as `muro/agent.py` and the settings page.
 const NAME_LIMIT: usize = 64;
@@ -106,7 +109,7 @@ pub fn validate(ai: &Value) -> Result<()> {
     ensure!(ENGINES.contains(&engine), "The AI engine must be harness or api");
     ensure!(
         HARNESSES.contains(&text("harness")?),
-        "The AI harness must be claude-code or codex"
+        "The AI harness must be claude-code, codex, hermes or opencode"
     );
     validate_harness_model(text("harness_model")?)?;
     validate_budget(ai["budget_usd"].as_f64().unwrap_or(f64::NAN))?;
