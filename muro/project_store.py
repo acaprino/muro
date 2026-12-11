@@ -31,7 +31,7 @@ ALREADY_RELEASED = "the same version was already released from another file: cha
 # The factory's own repository on GitHub and the prefix of its release tags (`.github/release.json`): what the
 # caller of a store names. The workflow that a store calls, and the file a store keeps its caller in.
 MURO_REPOSITORY = "acaprino/muro"
-MURO_TAG_PREFIX = "muro-v"
+MURO_TAG_PREFIX = "v"
 STORE_WORKFLOW = ".github/workflows/project-store.yml"
 CALLER_PATH = ".github/workflows/release.yml"
 # A version or a tag becomes a file name, a Git ref and a shell argument: letters, digits, dot, underscore

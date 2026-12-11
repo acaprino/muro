@@ -110,3 +110,13 @@ is unchanged.
 Run `python -m pytest -q tests/test_apache_notice_gate.py`,
 `python muro_build.py --check-sources` and build a fresh release; read the
 Apache source's block in `NOTICE.md`.
+
+## Amendment of 2026-12-11: filled boilerplate placed directly after `END OF TERMS AND CONDITIONS`
+
+An Apache-2.0 sub-package encountered on 2026-12-11 (`packages/color-intelligence/LICENSE`, `Copyright 2026 Color Engine Authors`) placed the filled Apache boilerplate notice (`Copyright <year> <owner>` and `Licensed under the Apache License, Version 2.0 ... limitations under the License.`) directly after `END OF TERMS AND CONDITIONS`, omitting the two how-to instruction paragraphs (`APPENDIX: How to apply the Apache License to your work.` and `To apply the Apache License to your work...`).
+
+Owner chose Option 2 (2026-12-11): extend `_apache_template` and `copyright_notices` in `muro/sources.py` so that when `APPENDIX: How to apply the Apache License to your work.` is absent and `END OF TERMS AND CONDITIONS` is followed only by blank lines, one plain `Copyright` line matching `_APACHE_NOTICE`, and the verbatim Apache boilerplate notice, the gate restores the canonical appendix instructions and placeholder before comparing with `_APACHE_SHA`, and `copyright_notices` extracts that one copyright line for `NOTICE.md`.
+
+With that restoration in place, `_APACHE_SHA` immediately caught a second difference inside the same upstream file: Section 8 ("Limitation of Liability") replaced `consequential damages` with `exemplary damages`. Under INV-001, that sub-package stays rejected by the license gate because its Section 8 terms differ from the canonical Apache-2.0 text.
+
+All invariants hold unchanged: any altered word in Sections 1–9, any text inserted between `END OF TERMS AND CONDITIONS` and `Copyright`, any altered or missing boilerplate sentence after `Copyright`, any second copyright line, or any added rider fails `_APACHE_SHA`. Per-task runtime cost: zero (runs only during `check-sources`, `license-check` and `build`).

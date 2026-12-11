@@ -632,7 +632,7 @@ What it does, in a scratch folder that is removed at the end:
 
 `--init` adds `.github/workflows/release.yml`, the caller of [project-store.md](project-store.md) for the project's
 branch, in the same commit, when no file under `.github/workflows/` of the repository contains `project-store.yml`. It
-is pinned to this Muro: `uses: acaprino/muro/.github/workflows/project-store.yml@muro-v<this Muro's version>`. An
+is pinned to this Muro: `uses: acaprino/muro/.github/workflows/project-store.yml@v<this Muro's version>`. An
 existing caller is never rewritten, and an existing `release.yml` that is not a caller is refused, not replaced. When
 the file is already there and only the caller is missing, the caller is pushed alone (`<name>: the release workflow`);
 that push starts no release, so the workflow is run by hand. Without `--init` a repository with no caller is released

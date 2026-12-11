@@ -285,7 +285,17 @@ def read_blobs(repo: Path, commit: str, names: list[str]) -> dict[str, bytes]:
 
 
 _LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE", "LICENCE.txt", "LICENCE.md", "COPYING")
+_APACHE_END = "END OF TERMS AND CONDITIONS"
 _APACHE_APPENDIX = "APPENDIX: How to apply the Apache License to your work."
+_APACHE_INSTRUCTIONS = (
+    'APPENDIX: How to apply the Apache License to your work.\n\n'
+    'To apply the Apache License to your work, attach the following boilerplate notice, '
+    'with the fields enclosed by brackets "[]" replaced with your own identifying information. '
+    "(Don't include the brackets!)  The text should be enclosed in the appropriate comment "
+    "syntax for the file format. We also recommend that a file or class name and description "
+    'of purpose be included on the same "printed page" as the copyright notice for easier '
+    "identification within third-party archives."
+)
 _APACHE_PLACEHOLDER = "Copyright [yyyy] [name of copyright owner]"
 _APACHE_NOTICE = re.compile(r"Copyright (?:\(c\) |© )?\d{4}(?:-\d{4})? [^\[\]\r\n]{1,100}")
 
@@ -294,18 +304,29 @@ def _apache_template(text: str) -> str:
     """Restore the appendix placeholder when it holds one plain copyright line.
 
     The appendix asks licensors to replace its bracketed fields with their own
-    identifying information, so a filled notice is still the approved license.
-    Nothing else is normalized: the terms remain compared with the template.
+    identifying information, and some attach that filled boilerplate directly
+    after END OF TERMS AND CONDITIONS without repeating the how-to instructions.
+    Nothing else is normalized: the terms and boilerplate remain compared with the template.
     """
-    head, found, appendix = text.partition(_APACHE_APPENDIX)
-    if not found or _APACHE_PLACEHOLDER in appendix:
+    head, found, tail = text.partition(_APACHE_APPENDIX)
+    has_appendix = bool(found)
+    if has_appendix:
+        prefix = head + found
+    else:
+        head, end_found, tail = text.partition(_APACHE_END)
+        if not end_found:
+            return text
+        prefix = f"{head}{end_found}\n\n{_APACHE_INSTRUCTIONS}\n"
+    if _APACHE_PLACEHOLDER in tail:
         return text
-    lines = appendix.splitlines()
+    lines = tail.splitlines()
     notices = [index for index, line in enumerate(lines) if line.strip().startswith("Copyright")]
-    if len(notices) != 1 or not _APACHE_NOTICE.fullmatch(lines[notices[0]].strip()):
+    if (len(notices) != 1
+            or (not has_appendix and any(line.strip() for line in lines[:notices[0]]))
+            or not _APACHE_NOTICE.fullmatch(lines[notices[0]].strip())):
         return text
     lines[notices[0]] = _APACHE_PLACEHOLDER
-    return head + found + "\n".join(lines)
+    return prefix + "\n".join(lines)
 
 
 def license_section(src: dict[str, Any]) -> dict[str, str] | None:
@@ -356,6 +377,8 @@ def copyright_notices(data: bytes, license_type: str, section: dict[str, str] | 
         return [line.strip() for line in header.splitlines() if re.match(r"Copyright\b", line.strip(), re.I)]
     if license_type == "Apache-2.0":
         _, found, appendix = text.partition(_APACHE_APPENDIX)
+        if not found:
+            _, found, appendix = text.partition(_APACHE_END)
         return [line.strip() for line in appendix.splitlines() if _APACHE_NOTICE.fullmatch(line.strip())] if found else []
     return []
 

@@ -1,6 +1,6 @@
 {
   "app": "Muro",
-  "tagPrefix": "muro-v",
+  "tagPrefix": "v",
   "files": [
     "muro/__init__.py",
     "package.json",

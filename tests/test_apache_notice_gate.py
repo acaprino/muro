@@ -25,6 +25,13 @@ def filled(notice, text=APACHE):
     return text.replace(PLACEHOLDER, notice).encode("utf-8")
 
 
+def filled_without_appendix_heading(notice, text=APACHE):
+    head, found, tail = text.partition("APPENDIX: How to apply the Apache License to your work.")
+    assert found and tail.count(PLACEHOLDER) == 1
+    boilerplate = tail[tail.index(PLACEHOLDER):].replace(PLACEHOLDER, notice)
+    return f"{head}\n   {boilerplate}".encode("utf-8")
+
+
 @pytest.mark.parametrize("notice", [
     "Copyright 2026 Mainfunc, Inc.",
     "Copyright (c) 2019-2026 Example Authors",
@@ -114,3 +121,27 @@ def test_apache_release_notice_lists_only_the_real_copyright_line(portable_proje
     assert [line.strip() for line in block.splitlines()[1:] if line.strip()] == ["Copyright 2026 Mainfunc, Inc."]
     assert "This product includes software developed at Mainfunc, Inc." in notice
     assert "Modified by Muro" in (result / "capabilities" / "x.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("notice", [
+    "Copyright 2026 Mainfunc, Inc.",
+    "Copyright (c) 2019-2026 Example Authors",
+    "Copyright © 2024 The Example Project Contributors",
+])
+def test_filled_boilerplate_directly_after_end_of_terms_is_accepted(notice):
+    from muro.sources import copyright_notices
+    raw = filled_without_appendix_heading(notice, WRAPPED)
+    assert _license_matches(raw, "Apache-2.0")
+    assert _license_matches(raw.replace(b"\n", b"\r\n"), "Apache-2.0")
+    assert copyright_notices(raw, "Apache-2.0") == [notice]
+
+
+@pytest.mark.parametrize("mutated", [
+    lambda raw: raw.replace(b"END OF TERMS AND CONDITIONS", b"END OF TERMS AND CONDITIONS\n\n   Extra heading"),
+    lambda raw: raw + b"\n   Non-commercial use only.\n",
+    lambda raw: raw.replace(b"consequential damages", b"exemplary damages"),
+    lambda raw: raw[:raw.index(b"Licensed under the Apache License")],
+])
+def test_omitted_appendix_heading_still_fails_closed_on_any_term_or_boilerplate_change(mutated):
+    raw = filled_without_appendix_heading("Copyright 2026 Example Authors")
+    assert not _license_matches(mutated(raw), "Apache-2.0")

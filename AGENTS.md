@@ -728,10 +728,10 @@ repository (owner request of 2026-11-19, ADR-0011 amendment). This repository re
   SHA-256 GitHub records, and talks to it through what it prints as JSON; a form Muro needs and the tool lacks is
   added to the tool and released there first. Mukade is the one such tool today (`scripts/desktop_tools.py`,
   ADR-0023); `imago-shell` is the window's library, not a tool, and stays a crate.
-- The factory and its desktop app, `muro-v<version>` (version in `muro/__init__.py`, `__version__`, and in the desktop's files `.github/release.json` lists): released
+- The factory and its desktop app, `v<version>` (before 0.0.11, `muro-v<version>`) (version in `muro/__init__.py`, `__version__`, and in the desktop's files `.github/release.json` lists): released
   at every merge of `develop` into `main` by `.github/workflows/release.yml` (see "Git"). The GitHub Release
   carries `Muro-<version>-windows-x64.zip`, the portable folder the release build makes. `__version__` is raised
-  only with `release.mjs bump` on `develop`; do not create `muro-v*` tags by hand.
+  only with `release.mjs bump` on `develop`; do not create `v*` tags by hand.
 - A project, `<tag_prefix><version>` (the version in its `sources.json`, `plugin.version`; the prefix in its
   `project.json`), is released by pushing its file to its repository, with `muro project release FILE.mp` or
   **Release…** in the app. The store workflow of that repository runs `--validate`, `--check-sources`, a build
@@ -786,7 +786,7 @@ program, otherwise nowhere.
   version in every file `.github/release.json` lists, and `CHANGELOG.md` gets its section `## <version>`: what changed
   for whoever uses the app. The pull request has a body. Its check "version and changelog" refuses it without them; it
   is merged when that check and Verify are green.
-- The merge builds the program with the release profile of `Cargo.toml` and publishes the tag `muro-v<version>` and its
+- The merge builds the program with the release profile of `Cargo.toml` and publishes the tag `v<version>` and its
   GitHub Release, with the `CHANGELOG.md` section as its notes. Nothing is committed to `main`. A published version
   is never replaced and its tag never moves; nothing is published when the build fails.
 - Never create a tag or a release by hand, and never change a version except with `release.mjs bump` on `develop`.
