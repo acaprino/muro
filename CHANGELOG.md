@@ -3,6 +3,11 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.11
+
+- The factory license gate accepts Apache-2.0 `LICENSE` files whose filled copyright notice follows `END OF TERMS AND CONDITIONS` directly without the `APPENDIX:` instruction heading, while still failing closed on any altered license term.
+- Releases now use `v<version>` tags consistently across the suite.
+
 ## 0.0.10
 
 - A project can be made and changed with Hermes Agent or OpenCode, besides Claude Code. Before the run starts, Muro says that it cannot hold them to a dollar budget: only the time limit and Cancel stop them.
