@@ -248,6 +248,7 @@ def _walk(call, consumer, task, decision, names, material, fixtures, probe=None)
         step = call(consumer, "plan", **task, payload=decision, confirm=True)
         mid = step["map_id"]
     prior = {}
+    restricted = {}
     for i, name in enumerate(names):
         cap = material.by_id[step_capability(name)]
         _check(step["step_id"] == name and step["capability"] == cap.id and step.get("intent") == intents.get(name),
@@ -261,8 +262,11 @@ def _walk(call, consumer, task, decision, names, material, fixtures, probe=None)
             return "direct"
         _check(step["mode"] == "step" and step["map_id"] == mid and step["remaining_steps"] == names[i + 1:],
                "Map binding or step order changed")
-        _check(all(_recorded(consumer, v, step["recorded_outputs"].get(k)) for k, v in prior.items()),
-               "Prior output lost")
+        for key, value in prior.items():
+            if key in restricted and restricted[key] not in cap.reads:
+                _check(key not in step["recorded_outputs"], "Restricted output reached an undeclared reader")
+            else:
+                _check(_recorded(consumer, value, step["recorded_outputs"].get(key)), "Prior output lost")
         if i:
             resumed = call(consumer, "resume")
             _check((resumed["map_id"], resumed["step_id"]) == (mid, name), "Resume changed position")
@@ -271,6 +275,8 @@ def _walk(call, consumer, task, decision, names, material, fixtures, probe=None)
         checks = [dict(name=k, status=status if probe and not i else "pass", evidence="Replay fixture")
                   for k in step["checks"]]
         prior.update(zip(step_output_keys(name, cap.outputs), values.values()))
+        if cap.restricted_handoff:
+            restricted.update(zip(step_output_keys(name, cap.outputs), cap.outputs))
         step = call(consumer, "step", map_id=mid, capability=name, payload=dict(outputs=values, checks=checks))
     _check(step["mode"] == "completed", "Unfinished map")
     if probe:

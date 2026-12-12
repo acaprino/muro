@@ -32,6 +32,7 @@ def test_codex_plugin_declares_instructions_for_every_session_boundary_and_subag
     root = release / 'adapters/codex'
     manifest = json.loads((root / 'plugin.json').read_text(encoding='utf-8'))
     assert manifest['name'] == 'policy-probe'
+    assert manifest['extensions']['com.openai']['hooks'] == './hooks/hooks.json'
     hooks = json.loads((root / 'hooks/hooks.json').read_text(encoding='utf-8'))['hooks']
     assert set(hooks) == {'SessionStart', 'SubagentStart'}
     injected = (root / 'policy.md').read_text(encoding='utf-8')

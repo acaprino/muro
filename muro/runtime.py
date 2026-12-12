@@ -10,6 +10,7 @@ import json
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import socket
 import time
 from typing import Any
@@ -479,10 +480,22 @@ class Coordinator:
 
     _CHECK_SHAPE = {"name": "<one of checks>", "status": "pass|fail|not-tested", "evidence": "<what was run or observed>"}
 
+    def _inputs_for(self, cap: Capability, state: dict[str, Any] | None = None) -> dict[str, str]:
+        """Only declared reads cross tasks. Map-local outputs are shared unless the producer opts out."""
+        saved = self._direct_outputs()
+        inputs = {key: saved[key] for key in cap.reads if key in saved}
+        if state is not None:
+            for ref in state["plan"]:
+                producer = self.capabilities[step_capability(ref)]
+                for key, stored in zip(producer.outputs, step_output_keys(ref, producer.outputs)):
+                    if stored in state["outputs"] and (not producer.restricted_handoff or key in cap.reads):
+                        inputs[stored] = state["outputs"][stored]
+        return inputs
+
     def _step(self, plan: list[str], state: dict[str, Any]) -> dict[str, Any]:
         if not plan:
             return self._checks_result(state)
-        merged_outputs = {**self._direct_outputs(), **state["outputs"]}
+        merged_outputs = self._inputs_for(self.capabilities[step_capability(plan[0])], state)
         result = self._instruction(plan[0], state["task"], "step", state["map_id"], recorded_outputs=merged_outputs,
                                    classification=state["classification"])
         remaining = list(plan[1:])
@@ -695,7 +708,8 @@ class Coordinator:
             if self.capabilities[step_capability(plan[0])].resumable:
                 # Declared by the catalog, not inferred: this step is long enough to need a resumable map.
                 return {"mode": "confirm", "task": task, "plan": plan, "approval": "not-needed"}
-            return self._instruction(plan[0], task, "direct", recorded_outputs=self._direct_outputs(), classification=route)
+            cap = self.capabilities[step_capability(plan[0])]
+            return self._instruction(plan[0], task, "direct", recorded_outputs=self._inputs_for(cap), classification=route)
         return {"mode": "confirm", "task": task, "plan": plan}
 
     def confirm(
@@ -880,7 +894,9 @@ class Coordinator:
             raise ValueError(f"Unexpected outputs for {cap.id}: {', '.join(sorted(set(outputs) - required))}")
         texts = {key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) and value else value
                  for key, value in outputs.items()}
-        bad = sorted(key for key, value in texts.items() if not isinstance(value, str) or not value.strip())
+        # Empty structured values must not pass just because the transport serialized them first.
+        bad = sorted(key for key, value in texts.items() if not isinstance(value, str) or not value.strip()
+                     or re.fullmatch(r"\{\s*\}|\[\s*\]", value.strip()))
         if bad:
             raise ValueError(f"Output values must be nonempty strings: {', '.join(bad)} "
                              f"{'is' if len(bad) == 1 else 'are'} not. Nothing was recorded")
@@ -991,9 +1007,8 @@ class Coordinator:
             raise ValueError(f"Unknown capability: {capability}")
         if self._has_active_map():
             return {"mode": "active-map", "instructions": "Resume the active work or classify a new or amended task."}
-        saved = self._direct_outputs()
         return {"mode": "inputs", "state_dir": str(self.state_dir), "package_root": str(self.package_root),
-                "recorded_outputs": {key: saved[key] for key in self.capabilities[capability].reads if key in saved}}
+                "recorded_outputs": self._inputs_for(self.capabilities[capability])}
 
     def record_direct(self, outputs: dict[str, str], capability: str) -> dict[str, Any]:
         if not isinstance(outputs, dict):
@@ -1007,7 +1022,7 @@ class Coordinator:
             current = self._direct_outputs()
             current.update(outputs)
             self._save_direct_outputs(current)
-        return {"mode": "direct-recorded", "capability": capability, "recorded_outputs": current}
+        return {"mode": "direct-recorded", "capability": capability, "recorded_outputs": outputs}
 
     def _save_direct_outputs(self, outputs: dict[str, str]) -> None:
         tmp = self.context_outputs_path.with_suffix(".json.tmp")

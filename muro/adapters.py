@@ -592,6 +592,10 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
             portable = {"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
                         "name": plugin["slug"], "version": plugin["version"],
                         "description": plugin_doc["description"]}
+            registered = codex_hooks(delivery, plugin["command"], plugin["name"], bool(policy))
+            if registered:
+                # The root Agent Plugins manifest disables implicit discovery of native hooks.
+                portable["extensions"] = {"com.openai": {"hooks": "./hooks/hooks.json"}}
             (root / "plugin.json").write_text(json.dumps(portable, indent=2), encoding="utf-8", newline="\n")
             (root / ".codex-plugin").mkdir()
             compatibility = {"name": plugin["slug"], "version": plugin["version"],
@@ -604,7 +608,6 @@ def write_adapters(dist: Path, plugin: dict, package_source: Path, capabilities:
                                         "category": "Productivity"}]}
             (root / MARKETPLACE_FILES[host]).parent.mkdir(parents=True)
             (root / MARKETPLACE_FILES[host]).write_text(json.dumps(marketplace, indent=2), encoding="utf-8", newline="\n")
-            registered = codex_hooks(delivery, plugin["command"], plugin["name"], bool(policy))
             if registered:
                 (root / "hooks").mkdir()
                 (root / "hooks/hooks.json").write_text(json.dumps(registered, indent=2), encoding="utf-8", newline="\n")

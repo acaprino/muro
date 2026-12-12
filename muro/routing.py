@@ -66,6 +66,7 @@ def catalog_entries(rows: list[RouterRow], capabilities: dict[str, Capability]) 
              "hooks": copy.deepcopy(capabilities[row.id].hooks),
              "conflicts": list(capabilities[row.id].conflicts),
              "reads": list(capabilities[row.id].reads),
+             **({"restricted_handoff": True} if capabilities[row.id].restricted_handoff else {}),
              "needs": copy.deepcopy(capabilities[row.id].needs),
              "resumable": capabilities[row.id].resumable} for row in rows]
 

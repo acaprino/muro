@@ -518,3 +518,12 @@ separately from mechanical validation; neither alone proves general reliability.
 Optional audit tables must be inside
 HTML comments so they are not parsed as router rows. Do not claim intake, AI
 selection, runtime checks or host integration were verified unless evidence exists.
+
+## Scope of saved results
+
+Declare the output keys each consumer needs in `reads`. Only these saved
+values follow it across requests. Within a map, declare
+`restricted_handoff: true` on a producer whose results should reach only
+explicit readers. Trace each such handoff to both a legitimate reader and
+a nearby operation that must receive none of those results. Keep evidence
+types and limitations visible if a reader produces a derived output.

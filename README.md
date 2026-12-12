@@ -163,3 +163,11 @@ Open issues with the harness, plugin source, and the relevant sync or build resu
 ## License
 
 [Apache-2.0](LICENSE). See the [harness logo credits](docs/assets/branding/harnesses/README.md) for third-party marks.
+
+### Context passed between tasks
+
+Saved outputs reach later tasks through the consumer's `reads` declaration.
+For material that also needs limited distribution within a single map, see
+[restricted handoffs](docs/adr/ADR-0043-coordinator-transport-and-state.md).
+The Codex adapter declares its hooks in the root manifest's `com.openai`
+extension. Review them in `/hooks` after installing the complete plugin.

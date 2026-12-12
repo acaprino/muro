@@ -105,3 +105,15 @@ producer must have at least one passing check, with any remaining checks passed 
 and a consumer must declare the key in `reads`. Otherwise the superseded direct value is removed.
 Instance-qualified results remain in the map. Unrelated direct values survive. Repeating completion
 leaves subsequent direct writes intact. The host still judges whether an input applies to a new brief.
+
+## 2026-12-12 · Scope of recorded outputs
+
+A new request receives saved outputs through its declared `reads`, including
+when the request opens a map. A direct receipt contains only the outputs just
+written. Ordinary steps within one map retain the earlier shared context.
+A producer can declare `restricted_handoff: true` to limit each output to its
+declared readers there too. Repeated producers keep their qualified keys.
+The restriction is bound to the catalog digest and applies on resume.
+The coordinator controls context supplied to a step. Files and previous chat
+turns remain subject to the host's permissions. Empty JSON arrays and objects
+are refused consistently across both text and structured transport.

@@ -70,6 +70,8 @@ class Capability:
     # AI-declared: a check that applies only in some tasks, with that case in plain language. When the
     # host judges that it does not hold, it records the check as not-applicable with the reason.
     check_conditions: dict[str, str] = field(default_factory=dict)
+    # Within a shared map only declared readers may receive this producer's outputs.
+    restricted_handoff: bool = False
 
     def checks_for(self, intent: str | None) -> list[str]:
         """The checks a step serving `intent` answers; None is a step reached only through `after`."""
@@ -259,7 +261,7 @@ def installed_name_errors(plugin: dict[str, Any], roots: list[Path], shortcuts: 
 # ----------------------------------------------------------------------
 CAP_FIELDS = ("id", "role", "when", "after", "outputs", "checks", "intents", "tools", "hooks", "conflicts")
 ALLOWED_CAP_FIELDS = frozenset(CAP_FIELDS) | {"reads", "needs", "output_types", "resumable", "intent_checks",
-                                              "check_conditions"}
+                                              "check_conditions", "restricted_handoff"}
 CHECK_STATUSES = frozenset({"pass", "fail", "not-tested", "not-applicable"})
 
 
@@ -407,6 +409,9 @@ def parse_capability(path: Path) -> Capability:
     front.setdefault("resumable", False)  # optional: declared step weight, never inferred from step count
     if not isinstance(front["resumable"], bool):
         raise ValueError(f"{path}: resumable must be true or false")
+    front.setdefault("restricted_handoff", False)
+    if not isinstance(front["restricted_handoff"], bool):
+        raise ValueError(f"{path}: restricted_handoff must be true or false")
     front.setdefault("output_types", {})  # optional thirteenth field: output verification hints
     if not isinstance(front["output_types"], dict) or any(
         not isinstance(k, str) or k not in front.get("outputs", []) or v not in {"path", "text", "external"}
@@ -481,6 +486,7 @@ def parse_capability(path: Path) -> Capability:
         needs=front["needs"],
         output_types=dict(front["output_types"]),
         resumable=front["resumable"],
+        restricted_handoff=front["restricted_handoff"],
         intent_checks={key: list(names) for key, names in front["intent_checks"].items()},
         check_conditions=dict(front["check_conditions"]),
     )

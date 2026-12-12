@@ -381,3 +381,7 @@ and the skill-to-intent mapping in `## Sources`.
 
 The output is AI-authored catalog data for the Harmonizer. Python will validate
 its shape and references, not invent, correct or infer its semantic classifications.
+
+When the source distinguishes evidence intended only for specific consumers,
+consider `restricted_handoff: true` on the producer. Name the allowed output
+keys in each consumer's `reads` and preserve restrictions on derived results.

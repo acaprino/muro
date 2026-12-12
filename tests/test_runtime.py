@@ -178,3 +178,44 @@ def test_repeated_producers_do_not_promote_one_arbitrary_brief(package, tmp_path
         step = co.step_atomic(payload, step["map_id"], step["step_id"])
     assert step["mode"] == "completed"
     assert co.native_inputs("pacing-spec")["recorded_outputs"] == {}
+
+
+def test_saved_context_is_scoped_across_direct_and_mapped_work(package, tmp_path):
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct(BRIEF_OUTPUTS, "story-brief")
+    other = {"claims_table": "unrelated", "corrections": "none"}
+    receipt = co.record_direct(other, "fact-check")
+    assert receipt["recorded_outputs"] == other
+    direct = proposed(co, "Pace the opening", ["pacing-spec"])
+    expected = {key: BRIEF_OUTPUTS[key] for key in ["angle", "outline"]}
+    assert direct["recorded_outputs"] == co.native_inputs("pacing-spec")["recorded_outputs"] == expected
+    task = "Refresh the brief and pace it"
+    step = co.confirm(task, proposed(co, task, ["story-brief", "pacing-spec"])["plan"])
+    assert step["recorded_outputs"] == {}
+    co.record(BRIEF_OUTPUTS, step["map_id"], "story-brief")
+    assert co.resume()["recorded_outputs"] == BRIEF_OUTPUTS
+
+
+def test_restricted_results_reach_only_explicit_readers_on_resume(package, tmp_path):
+    path = package / "capabilities/story-brief.md"
+    original = path.read_text(encoding="utf-8")
+    before = Coordinator(package, tmp_path).digest
+    path.write_text(original.replace("id: story-brief", "id: story-brief\nrestricted_handoff: true"), encoding="utf-8")
+    co = Coordinator(package, tmp_path)
+    assert co.digest != before
+    task = "Make a brief then pace the opening"
+    step = co.confirm(task, proposed(co, task, ["story-brief", "pacing-spec"])["plan"])
+    co.record(BRIEF_OUTPUTS, step["map_id"], "story-brief")
+    assert Coordinator(package, tmp_path).resume()["recorded_outputs"] == {
+        "angle": BRIEF_OUTPUTS["angle"], "outline": BRIEF_OUTPUTS["outline"]}
+    path.write_text(original.replace("id: story-brief", "id: story-brief\nrestricted_handoff: 1"), encoding="utf-8")
+    with pytest.raises(ValueError, match="restricted_handoff"):
+        Coordinator(package, tmp_path)
+
+
+@pytest.mark.parametrize("empty", [{}, [], " { } ", "[\n ]"])
+def test_empty_structured_output_is_refused_before_persistence(package, tmp_path, empty):
+    co = Coordinator(package, tmp_path / "consumer")
+    with pytest.raises(ValueError, match="nonempty"):
+        co.record_direct(dict(BRIEF_OUTPUTS, angle=empty), "story-brief")
+    assert co._direct_outputs() == {}
