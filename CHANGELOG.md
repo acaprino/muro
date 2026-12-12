@@ -9,7 +9,7 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - A rejected source import or catalog edit in the API runner leaves the original catalog intact, so you can retry it.
 - The coordinator shares saved results only with steps that declare they use them. A completed workflow replaces outdated results with verified ones or retires them. Authors can also limit who receives a sensitive result within the same workflow.
 - Codex can discover session and subagent hooks in newly exported plugins. You still control whether to trust them.
-- The desktop app uses Sigrid 0.0.33.
+- The desktop app pairs Imago 0.0.7 with Sigrid 0.0.34 for the window frame and themes.
 
 ## 0.0.11
 
