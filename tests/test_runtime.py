@@ -5,7 +5,7 @@ import shutil
 import pytest
 
 from muro.state_location import state_directory
-from muro.runtime import Coordinator
+from muro.runtime import RESTRICTED_PLACEHOLDER, Coordinator
 from routing_helpers import FIXTURE, copy_delivery, copy_prompts, decision, declare_prerequisite, proposed
 
 
@@ -191,7 +191,8 @@ def test_saved_context_is_scoped_across_direct_and_mapped_work(package, tmp_path
     assert direct["recorded_outputs"] == co.native_inputs("pacing-spec")["recorded_outputs"] == expected
     task = "Refresh the brief and pace it"
     step = co.confirm(task, proposed(co, task, ["story-brief", "pacing-spec"])["plan"])
-    assert step["recorded_outputs"] == {}
+    # The producer receives its own saved brief to refresh it, and nothing it neither reads nor produces.
+    assert step["recorded_outputs"] == BRIEF_OUTPUTS
     co.record(BRIEF_OUTPUTS, step["map_id"], "story-brief")
     assert co.resume()["recorded_outputs"] == BRIEF_OUTPUTS
 
@@ -219,3 +220,140 @@ def test_empty_structured_output_is_refused_before_persistence(package, tmp_path
     with pytest.raises(ValueError, match="nonempty"):
         co.record_direct(dict(BRIEF_OUTPUTS, angle=empty), "story-brief")
     assert co._direct_outputs() == {}
+
+
+FACT_CHECK = {"claims_table": "Three claims traced to their sources.", "corrections": "None needed."}
+
+
+def _walk_map(co, step, outputs):
+    """Hand every step its fixture outputs with passing checks until the map completes."""
+    while step["mode"] == "step":
+        checks = [{"name": name, "status": "pass", "evidence": "fixture"} for name in step["checks"]]
+        step = co.step_atomic({"outputs": outputs[step["capability"]], "checks": checks}, step["map_id"], step["step_id"])
+    return step
+
+
+def test_a_producer_receives_its_own_saved_outputs_on_a_new_request(package, tmp_path):
+    # "Revise last week's document": the producer's own saved result is its input, without listing it in reads.
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct(FACT_CHECK, "fact-check")
+    co.record_direct(BRIEF_OUTPUTS, "story-brief")
+    direct = proposed(co, "Revise last week's fact check", ["fact-check"])
+    assert direct["mode"] == "direct" and direct["recorded_outputs"] == FACT_CHECK
+    assert co.native_inputs("fact-check")["recorded_outputs"] == FACT_CHECK
+    task = "Revise last week's brief"
+    step = co.confirm(task, proposed(co, task, ["story-brief"])["plan"])
+    assert step["mode"] == "step" and step["recorded_outputs"] == BRIEF_OUTPUTS
+    assert Coordinator(package, tmp_path / "consumer").resume()["recorded_outputs"] == BRIEF_OUTPUTS
+
+
+def test_saved_outputs_skip_a_capability_that_neither_reads_nor_produces_them(package, tmp_path):
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct(FACT_CHECK, "fact-check")
+    co.record_direct(BRIEF_OUTPUTS, "story-brief")
+    direct = proposed(co, "Plan a series of hive stories", ["series-concept"])
+    assert direct["mode"] == "direct" and direct["recorded_outputs"] == {}
+    assert co.native_inputs("series-concept")["recorded_outputs"] == {}
+    assert co.native_inputs("pacing-spec")["recorded_outputs"] == {key: BRIEF_OUTPUTS[key] for key in ("angle", "outline")}
+
+
+def test_map_completion_refreshes_a_producers_saved_output_no_other_capability_reads(package, tmp_path):
+    co = Coordinator(package, tmp_path / "consumer")
+    old = {"claims_table": "Last week's table.", "corrections": "Last week's corrections."}
+    co.record_direct(old, "fact-check")
+    task = "Check the claims again and pace the story"
+    step = co.confirm(task, proposed(co, task, ["fact-check", "pacing-spec"])["plan"])
+    assert step["capability"] == "fact-check" and step["recorded_outputs"] == old
+    pacing = {"pacing-plan": "slow", "reduced-motion": "off"}
+    assert _walk_map(co, step, {"fact-check": FACT_CHECK, "pacing-spec": pacing})["mode"] == "completed"
+    # Only its producer receives claims_table: the checked value replaces the old one instead of removing it,
+    # and outputs that were never saved directly stay in the map.
+    assert co._direct_outputs() == FACT_CHECK
+    assert co.native_inputs("fact-check")["recorded_outputs"] == FACT_CHECK
+
+
+def test_a_restricted_output_stays_out_of_the_map_file_but_reaches_its_reader(package, tmp_path):
+    path = package / "capabilities/story-brief.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("id: story-brief", "id: story-brief\nrestricted_handoff: true"),
+                    encoding="utf-8")
+    co = Coordinator(package, tmp_path / "consumer")
+    task = "Make a brief then pace the opening"
+    step = co.confirm(task, proposed(co, task, ["story-brief", "pacing-spec"])["plan"])
+    nxt = co.record(BRIEF_OUTPUTS, step["map_id"], "story-brief")
+    assert nxt["capability"] == "pacing-spec"
+    assert nxt["recorded_outputs"] == {key: BRIEF_OUTPUTS[key] for key in ("angle", "outline")}
+    text = (co.state_dir / "map.md").read_text(encoding="utf-8")
+    assert nxt["map_path"] == str(co.state_dir / "map.md")
+    assert all(value not in text for value in BRIEF_OUTPUTS.values())
+    assert all(f"- {key}: {RESTRICTED_PLACEHOLDER}" in text for key in BRIEF_OUTPUTS)
+    assert co._state()["outputs"] == BRIEF_OUTPUTS
+    end = co.record({"pacing-plan": "slow reveal", "reduced-motion": "static"}, step["map_id"], "pacing-spec")
+    assert end["mode"] == "checks"
+    assert "- pacing-plan: slow reveal" in (co.state_dir / "map.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("empty", ['[{}]', '[[]]', '""', '" "', 'null', '{"a": {}}', '{"a": [null, ""]}',
+                                   [{}], [[]], {"a": {}}, [None, ""]])
+def test_an_output_whose_json_holds_no_content_is_refused(package, tmp_path, empty):
+    co = Coordinator(package, tmp_path / "consumer")
+    with pytest.raises(ValueError, match="Output values must be nonempty strings: angle is not"):
+        co.record_direct(dict(BRIEF_OUTPUTS, angle=empty), "story-brief")
+    assert co._direct_outputs() == {}
+
+
+@pytest.mark.parametrize("value", ['0', 'false', '- [ ] write tests', '{"a": 1}', '["", "x"]', 'one hive, one year',
+                                   '{not json'])
+def test_an_output_with_content_is_recorded_as_given(package, tmp_path, value):
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct(dict(BRIEF_OUTPUTS, angle=value), "story-brief")
+    assert co._direct_outputs()["angle"] == value
+
+
+def test_a_contentless_value_saved_before_the_check_does_not_reach_readers(package, tmp_path):
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct(BRIEF_OUTPUTS, "story-brief")
+    co.context_outputs_path.write_text(json.dumps(dict(BRIEF_OUTPUTS, angle="[{}]", outline="null")), encoding="utf-8")
+    assert co.native_inputs("pacing-spec")["recorded_outputs"] == {}
+    assert co.native_inputs("story-brief")["recorded_outputs"] == {
+        key: BRIEF_OUTPUTS[key] for key in ("audience", "voice")}
+
+
+def test_a_passing_map_refreshes_a_saved_value_an_earlier_runtime_accepted_without_content(package, tmp_path):
+    # An earlier runtime refused only a top-level {} or []: such a value is not handed out, but its key is still
+    # saved, so the map's checked result replaces it instead of being dropped with it.
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct(BRIEF_OUTPUTS, "story-brief")
+    co.context_outputs_path.write_text(json.dumps(dict(BRIEF_OUTPUTS, angle='{"points": []}')), encoding="utf-8")
+    assert co.native_inputs("pacing-spec")["recorded_outputs"] == {"outline": BRIEF_OUTPUTS["outline"]}
+    co.record_direct({"claims_table": "Two claims traced.", "corrections": "None."}, "fact-check")
+    assert json.loads(co.context_outputs_path.read_text(encoding="utf-8"))["angle"] == '{"points": []}'
+    task = "Refresh the brief"
+    step = co.confirm(task, proposed(co, task, ["story-brief"])["plan"])
+    refreshed = dict(BRIEF_OUTPUTS, angle="B2", outline="three seasons")
+    assert _walk_map(co, step, {"story-brief": refreshed})["mode"] == "completed"
+    assert co.native_inputs("pacing-spec")["recorded_outputs"] == {"angle": "B2", "outline": "three seasons"}
+
+
+def test_a_repeated_restricted_producer_receives_its_earlier_instance_and_a_non_reader_does_not(package, tmp_path):
+    path = package / "capabilities/story-brief.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("id: story-brief", "id: story-brief\nrestricted_handoff: true"),
+                    encoding="utf-8")
+    co = Coordinator(package, tmp_path / "consumer")
+    task = "Write two briefs, check their claims, then pace the second"
+    answer = decision(co, task, ["story-brief", "story-brief", "fact-check", "pacing-spec"])
+    for index, selection in enumerate(answer["selections"][:2], 1):
+        selection["step_id"] = f"story-brief#{index}"
+    step = co.confirm(task, co.propose(task, classification=answer)["plan"])
+    assert step["step_id"] == "story-brief#1" and step["recorded_outputs"] == {}
+    first, second = dict(BRIEF_OUTPUTS, angle="angle 1"), dict(BRIEF_OUTPUTS, angle="angle 2")
+    step = co.record(first, step["map_id"], "story-brief#1")
+    # Its own outputs count as read, so the second instance receives the first one's restricted results.
+    assert step["step_id"] == "story-brief#2"
+    assert step["recorded_outputs"] == {f"story-brief#1.{key}": value for key, value in first.items()}
+    step = co.record(second, step["map_id"], "story-brief#2")
+    assert step["capability"] == "fact-check" and step["recorded_outputs"] == {}
+    step = co.record(FACT_CHECK, step["map_id"], "fact-check")
+    assert step["capability"] == "pacing-spec"
+    assert step["recorded_outputs"] == dict(FACT_CHECK, **{f"story-brief#{index}.{key}": brief[key]
+                                                         for index, brief in ((1, first), (2, second))
+                                                         for key in ("angle", "outline")})

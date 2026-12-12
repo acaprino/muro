@@ -10,6 +10,8 @@ import sys
 import pytest
 
 from muro import build_release
+from muro.adapters import write_adapters
+from muro.factory import runtime_source
 
 
 POLICY = 'Keep the full scope. Quotes " and ${data} are text; café remains intact.'
@@ -64,6 +66,37 @@ def test_codex_plugin_declares_instructions_for_every_session_boundary_and_subag
     note = (root / 'INSTALL.md').read_text(encoding='utf-8')
     assert 'developer' in note and 'trust' in note
     assert 'does not register' not in note
+
+
+def test_codex_root_manifest_names_no_hooks_when_the_adapter_registers_none(portable_project, tmp_path):
+    # Every valid release registers a hook (a skill brings the Muro system section, a package without one has
+    # always-on text), so the adapters are written again from a release's own files with nothing to register.
+    release = build_release(portable_project / 'sources.json', portable_project, tmp_path / 'release')
+    dist = tmp_path / 'nothing registered'
+    dist.mkdir()
+    for name in ('ROUTER.md', 'NOTICE.md', 'sources.json', 'GUIDE.html', 'guide-examples.json'):
+        shutil.copy2(release / name, dist / name)
+    for folder in ('capabilities', 'prompts', 'LICENSES'):
+        shutil.copytree(release / folder, dist / folder)
+    plugin = json.loads((release / 'sources.json').read_text(encoding='utf-8'))['plugin']
+    write_adapters(dist, plugin, runtime_source(portable_project), capabilities=[], delivery=None, factory_runtime=False)
+    root = dist / 'adapters/codex'
+    assert not (root / 'hooks').exists() and not (root / 'policy.md').exists()
+    manifest = json.loads((root / 'plugin.json').read_text(encoding='utf-8'))
+    assert manifest['name'] == plugin['slug'] and 'extensions' not in manifest
+    note = (root / 'INSTALL.md').read_text(encoding='utf-8')
+    assert 'com.openai' not in note and '/hooks' not in note
+    # The release it was written from registers hooks, names them in the root manifest and says where they load.
+    built = release / 'adapters/codex'
+    assert json.loads((built / 'plugin.json').read_text(encoding='utf-8'))['extensions'] == {
+        'com.openai': {'hooks': './hooks/hooks.json'}}
+    assert (built / 'hooks/hooks.json').is_file()
+    installed = (built / 'INSTALL.md').read_text(encoding='utf-8')
+    assert '`com.openai` extension' in installed and 'before 0.175.0' in installed
+    # Only discovery was observed on that client: the note must not claim the hooks ran there.
+    assert 'discovered live on Codex CLI 0.177.3' in installed and 'not trusted or run there' in installed
+    assert 'run live' not in installed
+    assert '/hooks' in installed
 
 
 def test_broken_session_policy_reports_failure_instead_of_silently_going_missing(portable_project, tmp_path):

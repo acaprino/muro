@@ -117,3 +117,25 @@ The restriction is bound to the catalog digest and applies on resume.
 The coordinator controls context supplied to a step. Files and previous chat
 turns remain subject to the host's permissions. Empty JSON arrays and objects
 are refused consistently across both text and structured transport.
+
+Amendment of 2026-12-12, after the adversarial verification of the scoped handoff: a capability's own
+outputs count as read by it. The saved values a capability receives are those whose key is in its
+`reads` or in its `outputs`, on a direct step, a map step, a resume and a native `inputs` call alike, so
+"revise last week's document" hands the producer its own saved result again, as 0.0.11 did. Listing an
+own output in `reads` stays refused, because it is implicit. Within a map the same rule decides which
+outputs of a restricted producer a step gets: a repeated restricted producer receives its earlier
+instance's results. Because every producer reads its own outputs, map completion now refreshes an
+existing saved key with a reusable result (one producer, not instance-qualified, at least one passing
+check and the others passed or inapplicable) whether or not another capability reads it; a superseded
+value that is not reusable is still removed. A text output carries content only if it is not empty
+after trimming and, when it parses as JSON, holds at least one non-empty string, number or boolean
+at any depth: `[{}]`, `[[]]`, `""` and `null` are refused like `{}` and `[]`, on both transports,
+while Markdown such as `- [ ] write tests`, `0` and `false` are content. Saved direct values that
+carry none are no longer handed to readers; their keys stay saved, so a map's checked result still
+replaces them at completion. On the native path the generated skill has the host call `inputs` for a
+link marked to load saved inputs and also to revise a result the same procedure saved before. The
+store lab accepts a later instance of a restricted producer with or without its earlier instance's
+results, because the carried runtime answers and one from 0.0.12 withholds them. `map.md` stays the
+progress record that every step can open: a restricted producer's outputs appear there as a
+placeholder, and `state.json` keeps their values. Capability bodies read earlier outputs only from
+`recorded_outputs`.

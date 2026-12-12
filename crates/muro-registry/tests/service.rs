@@ -3798,6 +3798,8 @@ mod fleet_surface_sync {
                         "name": spec.slug,
                         "version": spec.version,
                         "description": spec.name,
+                        // As muro/adapters.py writes it beside a hooks.json.
+                        "extensions": {"com.openai": {"hooks": "./hooks/hooks.json"}},
                     }))
                     .unwrap(),
                 )
@@ -4079,6 +4081,21 @@ mod fleet_surface_sync {
         let installed_beta = codex_home.join("plugins/cache/muro-beta/beta/1.0.0");
         assert!(!installed_alpha.join("hooks/hooks.json").exists());
         assert!(!installed_alpha.join("policy.md").exists());
+        // The root manifest no longer names the removed hooks file; beta's still names its kept one.
+        let alpha_manifest: Value =
+            serde_json::from_slice(&fs::read(installed_alpha.join("plugin.json")).unwrap())
+                .unwrap();
+        assert!(
+            alpha_manifest.get("extensions").is_none(),
+            "{alpha_manifest}"
+        );
+        assert_eq!(alpha_manifest["name"], "alpha", "{alpha_manifest}");
+        let beta_manifest: Value =
+            serde_json::from_slice(&fs::read(installed_beta.join("plugin.json")).unwrap()).unwrap();
+        assert_eq!(
+            beta_manifest["extensions"]["com.openai"]["hooks"],
+            "./hooks/hooks.json"
+        );
         let beta_hooks = fs::read_to_string(installed_beta.join("hooks/hooks.json")).unwrap();
         assert!(!beta_hooks.contains("session-context"), "{beta_hooks}");
         assert!(!beta_hooks.contains("b64decode"), "{beta_hooks}");

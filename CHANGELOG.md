@@ -3,6 +3,12 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.13
+
+- When a later request revises a result that a capability saved before, the coordinator hands that result back to the capability. `map.md` no longer shows a restricted result, and a result made only of empty JSON values is refused whichever way it is sent.
+- When Sync removes Muro's session hooks from a Codex plugin, it also removes the manifest entry that pointed at them, so Codex never loads a plugin that names a missing hooks file.
+- The Codex install notes of exported plugins say that their hooks need Codex 0.175.0 or later.
+
 ## 0.0.12
 
 - Before a plugin store publishes a project, Muro now starts the packaged launchers and replays the project's example routes offline. The GitHub Actions report shows which intents still need an example.

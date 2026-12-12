@@ -57,6 +57,7 @@ class Capability:
     hooks: list[dict[str, Any]] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     # Output keys of other capabilities this one uses when they are recorded (optional data flow).
+    # Its own outputs count as read without being listed (`receives`).
     reads: list[str] = field(default_factory=list)
     # Conditional prerequisites: {capability, label, when, reason}. The host AI judges `when` per task;
     # `label` is its AI-written summary for graph arrows, at most 5 words.
@@ -88,6 +89,14 @@ class Capability:
         else:
             raise ValueError(f"Capability {self.id} declares no checks for intent {intent}")
         return [name for name in self.checks if name in scoped]
+
+    def receives(self, key: str) -> bool:
+        """Whether a recorded output key reaches this capability: one it reads, or one of its own outputs.
+
+        A producer revising its earlier result needs that result, so its own outputs are read implicitly
+        (ADR-0043); `reads` lists only other capabilities' keys.
+        """
+        return key in self.reads or key in self.outputs
 
     @property
     def after_str(self) -> str:
@@ -638,7 +647,8 @@ def validate_capabilities_and_router(
             errors.append(f"Capability {c.id}: duplicate reads entry")
         for key in c.reads:
             if key in c.outputs:
-                errors.append(f"Capability {c.id}: reads its own output {key}")
+                errors.append(f"Capability {c.id}: reads its own output {key}; a capability receives its own "
+                              "outputs without listing them")
             elif not any(key in other.outputs for other in capabilities if other.id != c.id):
                 errors.append(f"Capability {c.id}: reads {key}, which no other capability produces")
     for r in router_rows:

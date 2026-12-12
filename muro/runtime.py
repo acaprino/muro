@@ -10,7 +10,6 @@ import json
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import re
 import socket
 import time
 from typing import Any
@@ -38,6 +37,37 @@ from .routing import (
 
 # Release generation reads this declaration without executing a package-supplied runtime.
 COORDINATOR_PROTOCOL = 1
+
+# What map.md shows for an output of a producer that declares restricted_handoff: state.json keeps the value,
+# and the coordinator hands it only to the capabilities that receive it.
+RESTRICTED_PLACEHOLDER = "(restricted: passed only to its declared readers)"
+
+
+def has_content(text: str) -> bool:
+    """Whether a text output carries content. JSON that holds only empty values ({}, [[]], "", null) carries none.
+
+    Text that is not JSON, numbers and booleans are content.
+    """
+    stripped = text.strip()
+    if not stripped:
+        return False
+    try:
+        pending = [json.loads(stripped)]
+    except (ValueError, RecursionError):
+        return True
+    # Iterative, so a deeply nested value cannot exhaust the stack after json.loads accepted it.
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, str):
+            if value.strip():
+                return True
+        elif value is not None:
+            return True
+    return False
 
 _LEGACY_DEFAULT_DETECTORS: list[dict[str, Any]] = [
     {
@@ -246,7 +276,8 @@ class Coordinator:
             raise ValueError(f"Legacy workflow state must be a regular file: {previous}")
         return previous if previous.is_file() else path
 
-    def _direct_outputs(self) -> dict[str, str]:
+    def _saved_outputs(self) -> dict[str, str]:
+        """Every saved direct output as stored. The writers keep these keys, so a map can still refresh one."""
         path = self._saved_path(self.context_outputs_path)
         if not path.is_file():
             return {}
@@ -255,6 +286,11 @@ class Coordinator:
         except (OSError, json.JSONDecodeError):
             return {}
         return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and v.strip()} if isinstance(data, dict) else {}
+
+    def _direct_outputs(self) -> dict[str, str]:
+        """The saved direct outputs that may be handed out."""
+        # A contentless value saved before has_content guarded record --direct must not reach readers either.
+        return {key: value for key, value in self._saved_outputs().items() if has_content(value)}
 
     def _raw_state_or_none(self) -> dict[str, Any] | None:
         path = self._saved_path(self.state_path)
@@ -362,7 +398,11 @@ class Coordinator:
         temp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temp.replace(self.state_path)
         plan = "\n".join(f"- {cap}" for cap in state["plan"])
-        outputs = "\n".join(f"- {key}: {value}" for key, value in state["outputs"].items())
+        # map.md is the progress record every step can open: a restricted value stays in state.json only.
+        restricted = {stored for ref in state["plan"] if self.capabilities[step_capability(ref)].restricted_handoff
+                      for stored in step_output_keys(ref, self.capabilities[step_capability(ref)].outputs)}
+        outputs = "\n".join(f"- {key}: {RESTRICTED_PLACEHOLDER if key in restricted else value}"
+                             for key, value in state["outputs"].items())
         results = "\n".join(f"- {r['name']} ({r['capability']}): {r['status']} — {r['evidence']}" for r in state["results"])
         classification = json.dumps(state.get("classification"), ensure_ascii=False, indent=2)
         status_line = f"Status: {state.get('map_status', 'active')}\n\n" if "map_status" in state else "\n"
@@ -481,14 +521,16 @@ class Coordinator:
     _CHECK_SHAPE = {"name": "<one of checks>", "status": "pass|fail|not-tested", "evidence": "<what was run or observed>"}
 
     def _inputs_for(self, cap: Capability, state: dict[str, Any] | None = None) -> dict[str, str]:
-        """Only declared reads cross tasks. Map-local outputs are shared unless the producer opts out."""
-        saved = self._direct_outputs()
-        inputs = {key: saved[key] for key in cap.reads if key in saved}
+        """Saved outputs cross tasks only to a capability that receives them: its reads and its own outputs.
+
+        Map-local outputs are shared unless the producer declares restricted_handoff.
+        """
+        inputs = {key: value for key, value in self._direct_outputs().items() if cap.receives(key)}
         if state is not None:
             for ref in state["plan"]:
                 producer = self.capabilities[step_capability(ref)]
                 for key, stored in zip(producer.outputs, step_output_keys(ref, producer.outputs)):
-                    if stored in state["outputs"] and (not producer.restricted_handoff or key in cap.reads):
+                    if stored in state["outputs"] and (not producer.restricted_handoff or cap.receives(key)):
                         inputs[stored] = state["outputs"][stored]
         return inputs
 
@@ -892,11 +934,10 @@ class Coordinator:
             raise ValueError(f"Missing outputs for {cap.id}: {', '.join(missing)}")
         if set(outputs) != required:
             raise ValueError(f"Unexpected outputs for {cap.id}: {', '.join(sorted(set(outputs) - required))}")
-        texts = {key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) and value else value
+        texts = {key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
                  for key, value in outputs.items()}
-        # Empty structured values must not pass just because the transport serialized them first.
-        bad = sorted(key for key, value in texts.items() if not isinstance(value, str) or not value.strip()
-                     or re.fullmatch(r"\{\s*\}|\[\s*\]", value.strip()))
+        # One rule for both transports: an object handed over and its JSON text carry the same content.
+        bad = sorted(key for key, value in texts.items() if not isinstance(value, str) or not has_content(value))
         if bad:
             raise ValueError(f"Output values must be nonempty strings: {', '.join(bad)} "
                              f"{'is' if len(bad) == 1 else 'are'} not. Nothing was recorded")
@@ -1002,7 +1043,7 @@ class Coordinator:
             return self._step(remaining, candidate)
 
     def native_inputs(self, capability: str) -> dict[str, Any]:
-        """Return the saved inputs declared by the host's chosen capability, without starting work."""
+        """Return the saved outputs the host's chosen capability receives (`_inputs_for`), without starting work."""
         if not isinstance(capability, str) or capability not in self.capabilities:
             raise ValueError(f"Unknown capability: {capability}")
         if self._has_active_map():
@@ -1019,7 +1060,7 @@ class Coordinator:
         with self._transaction():
             if self._has_active_map():
                 raise ValueError("An active map owns the handoff. Resume it or classify the separate task.")
-            current = self._direct_outputs()
+            current = self._saved_outputs()
             current.update(outputs)
             self._save_direct_outputs(current)
         return {"mode": "direct-recorded", "capability": capability, "recorded_outputs": outputs}
@@ -1030,16 +1071,18 @@ class Coordinator:
         tmp.replace(self.context_outputs_path)
 
     def _refreshed_handoffs(self, state: dict[str, Any], saved: dict[str, str]) -> dict[str, str]:
-        """Only refresh existing direct keys with checked, unambiguous outputs a consumer reads."""
+        """Refresh existing direct keys with checked, unambiguous outputs; remove the other superseded ones.
+
+        Every producer receives its own outputs, so a reusable output always has a reader.
+        """
         updated = saved.copy()
-        reads = {key for cap in self.capabilities.values() for key in cap.reads}
         checks = self._effective_checks(state)
         for step in state["plan"]:
             statuses = set(checks[step].values())
             reusable = "#" not in step and "pass" in statuses and statuses <= {"pass", "not-applicable"}
             for key in self.capabilities[step_capability(step)].outputs:
                 if key in saved:
-                    if reusable and key in reads:
+                    if reusable:
                         updated[key] = state["outputs"][key]
                     else:
                         updated.pop(key, None)
@@ -1048,7 +1091,9 @@ class Coordinator:
     def _finish(self, state: dict[str, Any]) -> dict[str, Any]:
         """Retire superseded direct outputs before unlocking the native path, under the map lock."""
         if state.get("map_status") != "completed":
-            saved = self._direct_outputs()
+            # Stored keys, not the handed-out ones: a contentless value an earlier runtime accepted is still
+            # replaced by this map's checked result.
+            saved = self._saved_outputs()
             updated = self._refreshed_handoffs(state, saved) if saved else saved
             if updated != saved:
                 self._save_direct_outputs(updated)

@@ -6,8 +6,8 @@ import json
 from pathlib import Path, PurePosixPath
 import shutil
 
-from .delivery import (DELIVERY_FILE, PACKAGE_SERVER_FILE, agent_plugins_mcp, antigravity_hooks, antigravity_mcp,
-                       claude_code_hooks,
+from .delivery import (CODEX_HOOKS_DECLARED, DELIVERY_FILE, PACKAGE_SERVER_FILE, agent_plugins_mcp, antigravity_hooks,
+                       antigravity_mcp, claude_code_hooks,
                        claude_code_mcp, codex_hooks, install_note, mcp_servers, package_server, placeholder_launches,
                        session_text, vscode_copilot_mcp)
 from .antigravity_adapter import write_antigravity_adapter
@@ -201,8 +201,9 @@ Use it also for a proposal, a continuation of mapped work or a request to resume
 
 {links}
 
-1. For a link marked **load saved inputs first**, call `coordinate` on `{plugin['slug']}-coordinator`
-   with action `inputs`, absolute project and capability ID (the filename without .md) before opening it.
+1. For a link marked **load saved inputs first**, or to revise a result the same procedure saved before,
+   call `coordinate` on `{plugin['slug']}-coordinator` with action `inputs`, absolute project and
+   capability ID (the filename without .md) before opening it.
    CLI: `python "{launcher}" inputs --project "<project>" --capability <id>`. Also use this check before
    changing files, sending data or saving a handoff, or if you need `<state_dir>`. For an active map,
    continue under Coordinated work.
@@ -382,7 +383,8 @@ def _install_steps(host: str, plugin: dict, reviews_hooks: bool) -> str:
         steps = f"```sh\ncodex plugin marketplace add {here}\ncodex plugin add {slug}@{slug}\n```\n\n"
         steps += ("Then open `/hooks` in Codex, trust this plugin's hooks and start a new thread. Codex skips every "
                   "plugin's hooks until its user reviews them, and asks again when a release changes them, so what "
-                  "this release declares is not active on Codex until that review. No package can skip it."
+                  "this release declares is not active on Codex until that review. No package can skip it. "
+                  f"{CODEX_HOOKS_DECLARED}"
                   if reviews_hooks else "The skills are available from the next thread.")
     elif host == "pi":
         steps = (f"```sh\npi install {here}\n```\n\nAdd `-l` to install for the current project only. "

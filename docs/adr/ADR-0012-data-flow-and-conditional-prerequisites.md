@@ -85,3 +85,12 @@ capabilities of a chosen intent. Data-flow labels show three keys at most.
   the runtime catalog.
 
 The decisions are the owner's; this wording is not separately approved.
+
+## Amendment note of 2026-12-12: `reads` also scopes handoffs
+
+`reads` is no longer information only. Since ADR-0043 ("2026-12-12 · Scope of
+recorded outputs" and its amendment), it also decides which saved outputs reach
+a consumer across requests, and which outputs of a producer that declares
+`restricted_handoff: true` it receives inside a map. A capability's own outputs
+count as read without being listed, and listing one stays refused. `reads` is
+still never a prerequisite: it adds no step and orders none.
