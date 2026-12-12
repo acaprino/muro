@@ -3,6 +3,14 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.12
+
+- Before a plugin store publishes a project, Muro now starts the packaged launchers and replays the project's example routes offline. The GitHub Actions report shows which intents still need an example.
+- A rejected source import or catalog edit in the API runner leaves the original catalog intact, so you can retry it.
+- The coordinator shares saved results only with steps that declare they use them. A completed workflow replaces outdated results with verified ones or retires them. Authors can also limit who receives a sensitive result within the same workflow.
+- Codex can discover session and subagent hooks in newly exported plugins. You still control whether to trust them.
+- The desktop app uses Sigrid 0.0.33.
+
 ## 0.0.11
 
 - The factory license gate accepts Apache-2.0 `LICENSE` files whose filled copyright notice follows `END OF TERMS AND CONDITIONS` directly without the `APPENDIX:` instruction heading, while still failing closed on any altered license term.
