@@ -7,6 +7,26 @@ Raccolta di letteratura scientifica (2024–2026) a supporto dell'architettura d
 3. **Routing semantico e per intent** (preselezione esplicita vs collasso implicito, composizione multi-step produttore→consumatore, compatibilità di insieme).
 4. **Attivazione semantica automatica, triggering e tenuta multi-turno** (zero-load, black-hole skills, over-triggering/astensione, reminder locali ed eval a stadi).
 
+## Dalla ricerca alla verifica
+
+Per una modifica a skill o prompt, scegli una prova che possa smentire il miglioramento.
+Questa tabella traduce risultati di ricerca in scelte di MURO. Le misure pubblicate valgono
+per gli esperimenti degli autori. Per MURO usa il [protocollo dello store](../project-store.md#store-lab)
+e il [registro delle prove](../verification/2026-12-12-store-lab.md).
+
+| Studio | Scelta per MURO | Controprova |
+| --- | --- | --- |
+| [SkillRouter](https://arxiv.org/abs/2603.22455) studia ciò che si perde quando si vede solo la descrizione | Porta il tratto decisivo dell'operazione nell'intent e nella voce di scoperta. Lascia la procedura nel corpo. | Cambia un solo vincolo per passare all'intent vicino. Ripeti con il produttore fuori dal focus. |
+| [MCP Tool Descriptions Are Smelly!](https://arxiv.org/abs/2602.14878) rileva costi e regressioni anche dopo aver ampliato le descrizioni | Mantieni compatti compito, limiti ed effetto. Mostra il dettaglio al passo attivo. | A parità di compito verifica selezione, argomenti ed esito. Riporta byte, passi e token misurati separatamente. |
+| [Lost in the Middle](https://arxiv.org/abs/2307.03172) osserva la sensibilità alla posizione dell'informazione nel contesto | Esponi i collegamenti essenziali in `outputs` e `reads`. Mantieni l'indice del resto del catalogo. | Ripeti la valutazione cieca variando la posizione della voce. Il replay di una decisione scritta non misura questo effetto. |
+| [SkillsBench](https://arxiv.org/abs/2602.12670) confronta compiti appaiati con verificatori deterministici | Confronta versione precedente e candidata sullo stesso progetto e con lo stesso host. | Verifica l'artefatto con un controllo indipendente e un esempio difettoso che deve fallire. |
+| [τ-bench](https://arxiv.org/abs/2406.12045) misura stato finale e affidabilità tra esecuzioni | Controlla cosa rimane disponibile al turno successivo. Valuta l'attivazione in sessioni indipendenti. | Salva un dato, sostituiscilo con un risultato verificato, ripeti con evidenza mancante e controlla che una seconda chiusura non cancelli scritture più recenti. |
+
+Per una fusione applica anche [ADR-0041](../adr/ADR-0041-research-driven-harmonization-routing-and-sync-overlaps.md).
+Mantieni una condizione esplicita per ogni metodo distinto e confronta fonte, responsabilità,
+eccezioni e controlli dei singoli rami. Il modello giudica le relazioni. Il laboratorio può
+mostrare se un percorso dichiarato funziona e quali alternative restano senza prova.
+
 ## Struttura della cartella
 
 - [`2026-12-01-skill-harmonization-and-routing.md`](2026-12-01-skill-harmonization-and-routing.md) — Rassegna ragionata completa su armonizzazione, catalogo e routing con 5 proposte di evoluzione per Muro.

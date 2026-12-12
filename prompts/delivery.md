@@ -13,6 +13,13 @@ itself whatever it needs: session text, hooks, MCP servers, tools, skills. That 
 mean it should. Each thing that activates by itself is paid for in every session
 by a user who may be doing something unrelated, so each one needs its own reason.
 
+Check the handoff from the user's side. Compare an explicit command with a
+natural request for the same result and a mention that asks for no action.
+Keep the command's task, target capabilities and argument handling aligned
+with the entry. A mention grants no permission to run it. Put selection cues
+where the host chooses, detailed instructions at the active step, and test
+data in the evaluation suite. Never inject reports into session policy.
+
 ## The content stays the source's
 
 You choose the form and the place of each part. Two layers (owner,

@@ -210,7 +210,7 @@ def test_agent_review_writes_the_finding_file(tmp_path):
     endpoint = FakeEndpoint([json.dumps({"files": {"REVIEW.md": "## holds\n- all"}, "notes": "done"})])
     try:
         code = run_step("review", None, {}, root, endpoint.base, "test-model", "k", 2,
-                        validate=lambda: (0, "unused"))
+                        validate=lambda candidate: (0, "unused"))
     finally:
         endpoint.close()
     assert code == 0 and endpoint.calls == 1
@@ -225,7 +225,7 @@ def test_agent_rejected_paths_get_a_repair_round(tmp_path):
     ])
     try:
         code = run_step("review", None, {}, root, endpoint.base, "test-model", "k", 2,
-                        validate=lambda: (0, "unused"))
+                        validate=lambda candidate: (0, "unused"))
     finally:
         endpoint.close()
     assert code == 0 and endpoint.calls == 2
@@ -237,7 +237,7 @@ def test_agent_gives_up_after_rounds(tmp_path):
     endpoint = FakeEndpoint(["no json here at all"])
     try:
         code = run_step("review", None, {}, root, endpoint.base, "test-model", "k", 2,
-                        validate=lambda: (0, "unused"))
+                        validate=lambda candidate: (0, "unused"))
     finally:
         endpoint.close()
     assert code == 1 and endpoint.calls == 2
@@ -286,7 +286,7 @@ def test_agent_removes_stale_files_from_a_rejected_round(tmp_path):
     reports = iter([(1, "capabilities/zz-bogus.md: bad frontmatter"), (0, "OK")])
     try:
         code = run_step("harmonize", None, {}, root, endpoint.base, "test-model", "k", 2,
-                        validate=lambda: next(reports))
+                        validate=lambda candidate: next(reports))
     finally:
         endpoint.close()
     assert code == 0 and endpoint.calls == 2

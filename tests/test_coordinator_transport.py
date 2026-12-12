@@ -201,7 +201,7 @@ def test_seven_adapter_transports(portable_project, tmp_path):
     assert inputs["mode"] == "inputs" and inputs["recorded_outputs"] == {}
     assert call(launchers[1], project, "inputs", capability="report")["recorded_outputs"] == {"x": "verified"}
     for launcher in launchers[3:]:
-        assert call(launcher, project, "plan", task=task, payload=response(catalog, ["x"]))["recorded_outputs"]["x"] == "verified"
+        assert call(launcher, project, "plan", task=task, payload=response(catalog, ["x"]))["recorded_outputs"] == {}
     assert list(project.iterdir()) == []
 
     # A workspace install (e.g. VS Code Copilot) also runs without creating Python cache files.

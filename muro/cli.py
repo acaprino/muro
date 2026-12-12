@@ -123,6 +123,9 @@ def _run_validate(manifest: dict, project_root: Path, *, release: bool = False) 
         for e in errs:
             print(e, file=sys.stderr)
         return 1
+    if release:
+        from .evals import validate_package_examples
+        validate_package_examples(project_root)
     print("OK: capabilities and ROUTER.md valid")
     return 0
 
@@ -506,12 +509,12 @@ def _run_agent(step: str, source_id: str | None, manifest: dict, project_root: P
     except ValueError as e:
         print(e, file=sys.stderr)
         return 1
-    def validate() -> tuple[int, str]:
+    def validate(candidate: Path) -> tuple[int, str]:
         if step == "intake":
-            return _intake_check(manifest, project_root)
+            return _intake_check(manifest, candidate)
         # `release`: the build's checks that need no owner, so a missing server review comes back to the model as an
         # error it can repair, and not as a refusal of the build that follows `absorb` with no round left.
-        return _captured(lambda: _run_validate(manifest, project_root, release=True))
+        return _captured(lambda: _run_validate(manifest, candidate, release=True))
     try:
         return run_step(step, source_id, manifest, project_root,
                         api_base, model, api_key, rounds, validate)

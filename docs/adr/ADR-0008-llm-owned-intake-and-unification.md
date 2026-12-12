@@ -92,3 +92,13 @@ LLM review of synthetic examples is recorded separately from automated checks
 and real source/host integration. Neither valid Markdown nor a successful test
 proves AI authorship or general semantic quality. See
 `docs/verification/2026-11-10-llm-owned-factory.md` for executed evidence.
+
+## Implementation update of 2026-12-12
+
+The API runner validates each attempt against a private copy of the input catalog. It checks the
+existing evaluation cases and guide decisions at harmonization. Only files in an accepted answer
+replace their counterparts. A file omitted by a retry retains its original content. A concurrent
+change to catalog inputs aborts the run. The runner restores earlier replacements on a write error.
+Each replacement is atomic on the local filesystem. A machine crash between replacements still
+requires recovery. A review must contain text and an unsuccessful attempt keeps the previous report.
+These checks concern the mechanics of writing the decision. The model still owns its meaning.

@@ -104,6 +104,22 @@ keyword checker, scoring script or fixed checklist to perform it for you.
 - **Gaps.** Where the evidence is insufficient to judge, report the missing
   intake instead of guessing.
 
+## Counterexamples and evidence
+
+For each changed boundary, first predict the result from the source and user
+request, then challenge the recorded choice. Try its closest alternative, a
+negation or a follow-up with changed input. Check the actual result a user
+can observe. Name the smallest example that breaks the decision or state
+what would disprove it. Check commands as well as natural requests.
+
+Trace each capability and intent pair to an explicit case. Check alternatives,
+both outcomes of conditional prerequisites, repeated steps and prior outputs
+that should be retired or retained. If a store lab report is supplied, use
+`uncovered_intents` and `graph_only` to identify gaps. A missing report leaves
+execution unverified. Separate evidence from source reading, replay, blind
+model decisions and live use. Byte counts describe text size. Only a tokenizer
+or provider usage can support token counts. Cite evidence briefly per finding.
+
 ## What a review never does
 
 This review rewrites nothing by itself: no capability, router row, policy text

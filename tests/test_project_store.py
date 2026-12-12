@@ -441,7 +441,7 @@ def test_every_action_is_pinned_by_commit_as_in_the_other_workflows():
     known = {match.groups() for path in WORKFLOWS.glob("*.yml") if path != WORKFLOW
              for match in USES.finditer(path.read_text(encoding="utf-8"))}
     used = [match.groups() for match in USES.finditer(TEXT)]
-    assert len(used) == 6
+    assert len(used) == 7
     for action, ref, version in used:
         assert re.fullmatch(r"[0-9a-f]{40}", ref) and version, (action, ref)
         assert (action, ref, version) in known, f"{action}@{ref} is pinned nowhere else in this repository"
@@ -456,16 +456,27 @@ def test_two_pushes_do_not_release_at_once():
     assert re.search(r"\nconcurrency:\n  group: project-store-\$\{\{ github\.ref \}\}\n  cancel-in-progress: false\n", TEXT)
 
 
-def test_the_gate_runs_the_checks_in_order_and_gives_the_tests_their_two_folders():
+def test_the_gate_runs_the_checks_in_order_and_gives_the_tests_their_three_folders():
     run = shell(GATE)
     order = ["project verify", "project unpack", " identity ", " decide ", "--validate", "--check-sources", "--build --out",
-             "build-packaged --unpacked", "python -m pytest -q"]
+             "build-packaged --unpacked", "python -m muro.store_lab", "python -m pytest -q"]
     assert [run.index(step) for step in order] == sorted(run.index(step) for step in order)
     assert 'MURO_PROJECT="$RUNNER_TEMP/project" python -m pytest -q "$TESTS"' in run
     assert "MURO_ROOT: ${{ github.workspace }}/factory" in GATE
-    assert GATE.count("if: steps.tag.outputs.action == 'release'") == 4      # a file already released is not gated again
+    assert "MURO_BUILD: ${{ runner.temp }}/build/${{ steps.project.outputs.slug }}" in GATE
+    assert GATE.count("if: steps.tag.outputs.action == 'release'") == 4  # only new releases rebuild and run pytest
     assert "'release' && !inputs.packaged_inputs\n" in GATE
     assert "'release' && inputs.packaged_inputs\n" in GATE
+
+
+def test_store_lab_gates_even_retries_without_repository_tests_and_keeps_failures():
+    lab, upload = GATE.split("- name: Store lab\n")[1].split("- name: Store lab report")
+    assert "if:" not in lab and "continue-on-error" not in GATE
+    assert "github.token" not in lab and "muro.store_lab" not in PUBLISH
+    assert 'options+=(--build "$RUNNER_TEMP/build")' in lab
+    assert 'STORE_PROJECT_SHA256: ${{ steps.project.outputs.sha256 }}' in lab
+    assert 'steps.lab.outcome == \'failure\'' in upload and "actions/upload-artifact@" in upload
+    assert 'path: ${{ runner.temp }}/store-lab.json' in upload and "if-no-files-found: error" in upload
 
 
 def test_the_store_is_what_the_file_carries_and_only_generated_paths_are_committed():

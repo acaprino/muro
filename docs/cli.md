@@ -57,6 +57,24 @@ path references. Prints `OK: capabilities and ROUTER.md valid` or one error per 
 muro validate --manifest tests/fixtures/package/sources.json
 ```
 
+### `python -m muro.store_lab UNPACKED --report FILE [--store DIR] [--build DIR]`
+
+Run the offline [store lab](project-store.md#store-lab) from a Muro checkout on a trusted,
+verified project. It executes the carried release in temporary consumer directories.
+Pass the repository root for optional `.github/store-lab.json` data and the **parent**
+of the rebuilt plugin for comparison. The report's parent directory must exist.
+
+```sh
+python -m muro project verify "$file" --cache "$work/cache"
+python -m muro project unpack "$file" --out "$work/project"
+python -m muro.store_lab "$work/project" --store "$store" --report "$work/lab.json"
+```
+
+Use a fresh work directory. Exit 1 indicates a failed lab check. Read `stage` and `error`.
+On exit 0 inspect `uncovered_intents`, `graph_only` and the available probes.
+The lab consumes authored decisions. The separate `muro eval` commands prepare blind trials
+and score decisions supplied by a model.
+
 ### `muro check-sources [--manifest PATH] [--offline-pins]`
 
 Verifies every pinned source against its upstream: the commit, the release

@@ -346,9 +346,16 @@ skills and plugins are normally installed, taken from the sources' own manifests
 and skill names. The install notes tell the user to switch them off, because an
 installed original competes with the coordinator for the same requests.
 
-Maintain `eval-cases.json`: representative requests in the users' own language
-with the expected `status` and ordered capabilities. For operations sharing a
-capability, declare the expected intent in `expect.selections`. Include close
+Maintain `eval-cases.json` with representative requests in the users' own
+language. After each intake, merge, split or re-pin, trace every supported
+capability and intent pair to a case. Keep earlier cases unless the source
+or the requested result changed, and record why. For each selected route
+give the ordered `capabilities` and matching `expect.selections` with explicit
+`capability`, `intent`, repeated `step_id` and `needs` judgments where applicable.
+In eval cases each judgment has only `requires` and `applies`. Give each valid
+alternative its own complete expectation. If an old expectation leaves a
+choice genuinely open, preserve it and report the gap. Never choose the first
+intent just to make a replay run. Include close
 contrastive near-miss pairs for confusable neighbor capabilities and intents
 where one change in the request changes the operation, an applicable
 and an inapplicable conditional prerequisite, repeated steps when supported,
@@ -356,6 +363,12 @@ and cases for `no_match` and `needs_clarification`. Write them as a user would, 
 with capability or intent names. They are scored against a real model's decisions;
 when a case fails, decide whether the catalog wording or the expectation is wrong
 and record which.
+
+For each changed handoff, check the producer and consumer in both directions.
+Describe what the consumer can reuse, what invalidates it and what to do if it
+is missing. Walk a follow-up that changes the input. Check that the focused
+catalog still exposes both ends and the decisive exclusion. Keep examples and
+verification details out of the always-on text.
 
 Optionally maintain `trigger-eval-cases.json` beside `eval-cases.json` to test
 outer-turn skill activation (Jump 1, before `plan` is called): include in-scope
@@ -505,3 +518,12 @@ separately from mechanical validation; neither alone proves general reliability.
 Optional audit tables must be inside
 HTML comments so they are not parsed as router rows. Do not claim intake, AI
 selection, runtime checks or host integration were verified unless evidence exists.
+
+## Scope of saved results
+
+Declare the output keys each consumer needs in `reads`. Only these saved
+values follow it across requests. Within a map, declare
+`restricted_handoff: true` on a producer whose results should reach only
+explicit readers. Trace each such handoff to both a legitimate reader and
+a nearby operation that must receive none of those results. Keep evidence
+types and limitations visible if a reader produces a derived output.

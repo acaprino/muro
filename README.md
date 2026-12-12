@@ -33,6 +33,7 @@ Muro is a Windows app for managing plugins across coding-agent harnesses. Choose
 - **Review a sync before applying it.** Muro compares the desired list with installed plugins and shows the changes and their reasons. **Activity** records what happened.
 - **Compose a plugin in Projects.** A portable `.mp` file carries source pins, licenses, and harmonization decisions. Inspect its decision graph, replay a documented example, export for a harness, or send the project to Sync.
 - **Deliver the same package in native forms.** The factory validates the package catalog, pins, and licenses, then stages the adapters and an offline guide.
+- **Check a store before publication.** The [store lab](docs/project-store.md#store-lab) runs the exported launchers, replays authored routes offline and saves a JSON report in GitHub Actions.
 
 ## Quick start
 
@@ -136,12 +137,22 @@ python muro_build.py --manifest tests/fixtures/package/sources.json --validate
 
 A valid fixture prints `OK: capabilities and ROUTER.md valid`. For a real package, prepare its pinned sources and use `python -m muro build` with its manifest. The build uses Git to verify source pins. Open the staged `GUIDE.html` to explore its example paths, and follow the target adapter's `INSTALL.md` to test it in a harness. [Factory commands](docs/cli.md) · [Example package](tests/fixtures/package/)
 
+The API runner validates intake and harmonization edits before applying them. A rejected attempt
+leaves the original catalog available for the next try. On map completion, the coordinator refreshes
+previously saved direct inputs from checked, unambiguous replacements and retires superseded values.
+
+After changing a source, prompt or catalog, [verify the carried release](docs/project-store.md#store-lab).
+The JSON report lists missing intent coverage and alternatives that could only be checked on the graph.
+Review those gaps even when the lab passes. Use blind evaluations for model selection and real projects
+for the final result. [Worked example and evidence](docs/verification/2026-12-12-store-lab.md)
+
 ## Documentation
 
 | Task | Guide |
 | --- | --- |
 | Manage installed plugins or work with `.mp` files | [Desktop guide](docs/desktop.md) |
 | Inspect or script the registry | [Desktop CLI](docs/desktop-cli.md) · [Example requests](examples/desktop/README.md) |
+| Harmonize, challenge and verify a release | [Factory commands](docs/cli.md) · [Store lab](docs/project-store.md#store-lab) · [Research](docs/papers/README.md) |
 | Understand packaging and routing decisions | [Architecture decisions](docs/adr/README.md) · [Functional requirements](docs/frd/README.md) |
 | Build the desktop app from source | [Source setup](docs/desktop.md#run-from-source) |
 
@@ -152,3 +163,11 @@ Open issues with the harness, plugin source, and the relevant sync or build resu
 ## License
 
 [Apache-2.0](LICENSE). See the [harness logo credits](docs/assets/branding/harnesses/README.md) for third-party marks.
+
+### Context passed between tasks
+
+Saved outputs reach later tasks through the consumer's `reads` declaration.
+For material that also needs limited distribution within a single map, see
+[restricted handoffs](docs/adr/ADR-0043-coordinator-transport-and-state.md).
+The Codex adapter declares its hooks in the root manifest's `com.openai`
+extension. Review them in `/hooks` after installing the complete plugin.
