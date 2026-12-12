@@ -7,6 +7,14 @@ lists, regex/substring matching, a fixed taxonomy, classification by repository 
 or a script that generates meaning, roles or relationships. The host LLM performs
 the intake; successful file preparation is not completed intake.
 
+For each new or changed operation, trace one real request from the source
+section or command to the intended result. Identify the smallest change in
+the request or project that would change the owner, require a prior output,
+or rule the operation out. Give the Harmonizer that example and its boundary
+in the existing intake record. Include the observable result and what would
+disprove it. Report missing evidence instead of treating a tool's success
+message as proof. Keep the detailed procedure in its packaged source.
+
 ## Scope comes from the sources
 
 Owner Markdown under the package's `custom-instructions/` is additional intake

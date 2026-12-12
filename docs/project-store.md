@@ -181,6 +181,61 @@ The same file can add `cases` in the format of `eval-cases.json`. Give each stor
 and explicit selections for each selected route. These cases supplement the project's suite.
 The report lists any `uncovered_intents` so the author can add a specific exercise.
 
+### Review a change
+
+1. Work from a copy of the verified project. Keep the last accepted file and its SHA-256.
+   Record the source change, the outcome it serves, its closest alternative and the observable
+   difference. Revisit existing consumers, exclusions, commands and policy after every merge or re-pin.
+   If a package carries its own prompts or runtime, review the override too.
+2. Update the project's routing cases for portable behavior. Give a selected case the ordered
+   `capabilities` and matching `selections`. Use a separate complete expectation for each valid
+   alternative. Repeat a capability with distinct `step_id` values. Include each conditional
+   prerequisite's `requires` and `applies`. Reserve store fixtures for repository-specific exercises.
+   Only the project's cases go into the ordinary blind routing evaluation.
+3. Keep the candidate separate until it validates, builds and passes the lab. A prompt shipped to
+   users changes the release and needs a new package version. A classification rule change also
+   changes the catalog binding. Prepare new decisions on the new context. Keep the original result
+   available if a retry fails.
+4. Run store tests on the same candidate. Challenge a successful tool exit with a deliberately broken
+   artifact. Inspect the result a user receives. For each changed producer check a second turn with a
+   current input and one with an obsolete input. The lab samples one eligible handoff per project.
+   Use store tests for additional links and effects specific to a tool or host.
+
+### Read the evidence
+
+| Signal | How to act |
+| --- | --- |
+| `status: failed` | Read `stage` and `error`. Reproduce the smallest failure on that file. Keep the negative case when fixing it. |
+| `uncovered_intents` | Add a realistic request and its expected capability and intent. Count pairs because an intent can occur on different stack variants. |
+| `graph_only` | Review the request and its source. Supply the intended operation and conditional judgments only when justified. Preserve unresolved alternatives and report them. |
+| `outcomes`, `replays` | Each completed route gets two passes with the same authored decision. The result checks the exported coordinator's behavior in focused and full views. |
+| `handoffs`, `refusals` | Zero means no such probe completed. Confirm that a suitable route exists before making a claim about state or rejection. |
+| `trigger_cases_validated` | Counts well-formed cases with known skills. A fresh host must still decide whether to invoke or abstain. |
+| `catalog_bytes` | Compare compact UTF-8 catalog payloads for the same cases. Measure model tokens, cache behavior, costs and latency separately. |
+
+The two coverage lists are findings for review. A passing run can contain either. For a live comparison,
+keep prompts, project state, model, tools and permissions matched across versions except for the change
+under study. Record the version, sample size, misses, extra activations, wrong routes, final state and cost.
+Report unavailable trials explicitly.
+
+### Separate blind trials
+
+When the suites exist, prepare each trial in a fresh directory. Give the evaluator only the generated
+blind material. Keep the authored answers, label mapping, prior reports and replay results out of its
+context. Use separate fresh sessions for repeated activation trials. Save decisions outside the workbench.
+
+```sh
+python -m muro eval prepare --manifest "$project/sources.json" --out "$work/routes"
+python -m muro eval prepare --manifest "$project/sources.json" --trigger --runs 3 --out "$work/triggers"
+python -m muro eval score "$answers/routes.json" --manifest "$project/sources.json"
+python -m muro eval score "$answers/triggers" --manifest "$project/sources.json" --trigger
+```
+
+Three trials illustrate the procedure. Choose and record the actual sample size.
+For co-installed packages use `--trigger --fleet` with the target's actual skill budget and unmanaged
+count. Test a reported symptom, a request spanning two packages and a similar request requiring neither.
+See the [research notes](papers/README.md#dalla-ricerca-alla-verifica).
+
 ## The repository's own tests
 
 They run on the unpacked file, before anything is written, with a token that only reads. Three environment

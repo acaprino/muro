@@ -96,3 +96,12 @@ Confirming a new or revised map replaces the saved map. Explicitly preserved evi
 Catalog and input lookups read previous state in place. On resume or the first state write, the coordinator can import
 `state.json`, `map.md` and `context-outputs.json` from the exact previous profile entry or the project's legacy plugin
 directory. The old directory and any historical copies remain available in their original location.
+
+## Implementation update of 2026-12-12
+
+On the first completion of a map, both completion paths reconcile direct handoffs under the
+existing writer lock. Only keys previously saved directly are eligible for replacement. A single
+producer must have at least one passing check, with any remaining checks passed or inapplicable,
+and a consumer must declare the key in `reads`. Otherwise the superseded direct value is removed.
+Instance-qualified results remain in the map. Unrelated direct values survive. Repeating completion
+leaves subsequent direct writes intact. The host still judges whether an input applies to a new brief.

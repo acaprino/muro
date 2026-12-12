@@ -103,13 +103,23 @@ def _delivery_rules(project_root: Path) -> str:
     return "\n\n" + path.read_text(encoding="utf-8").strip() + "\n"
 
 
-def _fresh_workbench(directory: Path, generated: set[str]) -> None:
+def _fresh_workbench(directory: Path, generated: set[str], *, keep: str | None = None) -> None:
     """Replace a previous preparation, but only when everything in it was written by Muro."""
     if directory.exists():
         foreign = sorted(p.name for p in directory.iterdir() if p.name not in generated)
         if foreign:
             raise ValueError(f"{directory} holds files Muro did not write ({', '.join(foreign)}); move them first")
         import shutil
+        if keep is not None and (directory / keep).is_file():
+            if directory.is_symlink() or (directory / keep).is_symlink():
+                raise ValueError(f"Cannot retain a linked result in {directory}")
+            for item in directory.iterdir():
+                if item.name != keep:
+                    if item.is_dir() and not item.is_symlink():
+                        shutil.rmtree(item)
+                    else:
+                        item.unlink()
+            return
         shutil.rmtree(directory)
     directory.mkdir(parents=True)
 
@@ -273,7 +283,7 @@ def harmonize_prompt(project_root: Path, output_dir: Path) -> Path:
     return output_dir
 
 
-def review_prompt(project_root: Path, output_dir: Path) -> Path:
+def review_prompt(project_root: Path, output_dir: Path, *, keep_result: bool = False) -> Path:
     """Bundle the recorded decisions with the review protocol for an agent.
 
     A package's own prompts directory overrides per file: a package without its
@@ -291,7 +301,9 @@ def review_prompt(project_root: Path, output_dir: Path) -> Path:
     custom_files = collect_custom(project_root)
     prompt += _catalog_context(project_root, custom_files)
     prompt += f"\n\n{_REVIEW_PROTOCOL}\n"
-    _fresh_workbench(output_dir, {"PROMPT.md", "REVIEW.md", "custom-instructions"})
+    # An API retry must not erase the last accepted report while waiting for the model.
+    _fresh_workbench(output_dir, {"PROMPT.md", "REVIEW.md", "custom-instructions"},
+                     keep="REVIEW.md" if keep_result else None)
     snapshot_custom(custom_files, output_dir)
     (output_dir / "PROMPT.md").write_text(prompt, encoding="utf-8")
     return output_dir

@@ -393,6 +393,20 @@ def _trigger_package(project_root: Path) -> tuple[TriggerMaterial, list[dict]]:
     return material, document["cases"]
 
 
+def validate_package_examples(project_root: Path) -> None:
+    """Check optional eval suites and example decisions against the candidate catalog."""
+    from .guide import _examples
+
+    material = None
+    if (project_root / CASES_FILE).is_file():
+        material, _ = _package(project_root)
+    if (project_root / TRIGGER_CASES_FILE).is_file():
+        _trigger_package(project_root)
+    if (project_root / "guide-examples.json").is_file():
+        material = material or classifier_material(project_root)
+        _examples(project_root, material.rows, material.by_id, material.digest, material.conflicts)
+
+
 def _trigger_contexts(cases: list[dict], digest: str, *, blind: bool = False) -> dict[str, dict[str, str]]:
     contexts = {
         ("case_" + hashlib.sha256(case["id"].encode("utf-8")).hexdigest()[:16] if blind else case["id"]):

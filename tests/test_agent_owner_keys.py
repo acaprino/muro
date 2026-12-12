@@ -43,7 +43,7 @@ def disk(project, **keys):
 def step(project, name, rounds=2):
     manifest = json.loads((project / "sources.json").read_text(encoding="utf-8"))
     return run_step(name, "demo" if name == "intake" else None, manifest, project, "https://unused.invalid",
-                    "fixture", "", rounds, lambda: (0, "valid"))
+                    "fixture", "", rounds, lambda candidate: (0, "valid"))
 
 
 BOTH = {"package_server": DECLARATION, "server_choice": CHOICE}

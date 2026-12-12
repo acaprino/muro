@@ -676,6 +676,36 @@ model with `--model`, and record both in the result. `--strict-mcp-config` also
 drops the MCP servers a plugin registers: leave it out for a package that
 declares `mcp_servers` (run of 2026-11-21).
 
+## After every intake, re-pin or harmonization
+
+Follow [Store lab](docs/project-store.md#store-lab) before handing off a package.
+The [verification record](docs/verification/2026-12-12-store-lab.md) separates
+measured results from [research guidance](docs/papers/README.md#dalla-ricerca-alla-verifica).
+Keep package-specific decisions, commands and test data in the store.
+
+1. Trace changed source operations to their delivery, discovery entry, intent,
+   output, consumer and applicable check. Revisit existing neighbors and the
+   opposite direction of each handoff. Preserve the source rule and cite any
+   change needed for coexistence. Keep detailed guidance at the step that uses it.
+2. Maintain an explicit case for every supported capability and intent pair.
+   Include a close counterexample and follow-ups for changed boundaries.
+   Record each acceptable alternative separately, including repeated step IDs
+   and conditional prerequisites. Report ambiguous expectations for human or
+   host review. Never invent a judgment or remove a hard case to turn a run green.
+3. Keep the last accepted catalog while preparing a revision. Validate the
+   candidate and its examples together. On rejection retry from the original
+   inputs. Recheck the source evidence before changing an expected result.
+4. Run the lab on the verified file's carried release, including custom runtimes.
+   Read the JSON even on success. Resolve or explain each `uncovered_intents`
+   and `graph_only` entry. Check declared commands, manual equivalents, refusals,
+   resume, superseded direct outputs and repeated completion. Reuse `MURO_BUILD`
+   in store tests. Exercise real artifacts and the smallest failure that a
+   successful return code might miss.
+5. Separate replay, blind routing, blind activation and live host evidence.
+   Record case counts, versions, failures and what was not run. Compare matched
+   focused and full views in UTF-8 bytes. Claim token or cost savings only with
+   matching tokenizer or usage data. Run fleet tests when co-installation matters.
+
 ## Adding or re-pinning a source
 
 Look for published releases first. Pin the newest non-draft, non-prerelease tag
@@ -734,8 +764,10 @@ repository (owner request of 2026-11-19, ADR-0011 amendment). This repository re
   only with `release.mjs bump` on `develop`; do not create `v*` tags by hand.
 - A project, `<tag_prefix><version>` (the version in its `sources.json`, `plugin.version`; the prefix in its
   `project.json`), is released by pushing its file to its repository, with `muro project release FILE.mp` or
-  **Release…** in the app. The store workflow of that repository runs `--validate`, `--check-sources`, a build
-  and the repository's own tests on the file unpacked, then writes the plugin store from the release the file
+  **Release…** in the app. A new version validates and builds from verified remote pins or the packaged inputs.
+  The read-only job runs the store lab before the repository's own tests. The lab also checks interrupted
+  releases and manual reruns of published files. Pin the caller and any explicit `muro_ref` to the same
+  available factory revision. After a successful gate the publishing job writes the store from the release the file
   carries and publishes the tag with the file, `<slug>-<version>.zip` and the SHA-256 of each (ADR-0034,
   `docs/project-store.md`). Nothing in this repository builds, tags or publishes a package; the package
   releases published here before packages had repositories of their own stay among this repository's

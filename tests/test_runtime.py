@@ -111,3 +111,70 @@ def test_scroll_request_with_stated_behavior_needs_no_pacing_or_brief_step(packa
                       ["scroll-build-gsap"], {"stack:gsap"})
     assert result["mode"] == "direct"
     assert result["capability"] == "scroll-build-gsap"
+
+
+@pytest.mark.parametrize("atomic", [False, True])
+@pytest.mark.parametrize("status", ["pass", "not-tested"])
+def test_completed_map_supersedes_direct_handoff(package, tmp_path, atomic, status):
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct({**BRIEF_OUTPUTS, "angle": "old"}, "story-brief")
+    co.record_direct({"claims_table": "other", "corrections": "none"}, "fact-check")
+    task = "Refresh the brief and pace it"
+    step = co.confirm(task, proposed(co, task, ["story-brief", "pacing-spec"])["plan"])
+    mid = step["map_id"]
+    for cap, values in [("story-brief", BRIEF_OUTPUTS), ("pacing-spec", {"pacing-plan": "slow", "reduced-motion": "off"})]:
+        checks = [dict(name=name, status=status, evidence="fixture") for name in step["checks"]]
+        if atomic:
+            step = co.step_atomic({"outputs": values, "checks": checks}, mid, cap)
+        else:
+            step = co.record(values, mid, cap)
+            co.record_check(checks, mid, cap)
+        if cap == "story-brief":
+            assert co.resume()["recorded_outputs"]["angle"] == BRIEF_OUTPUTS["angle"]
+            assert co.native_inputs("pacing-spec")["mode"] == "active-map"
+    if not atomic:
+        step = co.complete(mid)
+    assert step["mode"] == "completed"
+    fresh = Coordinator(package, tmp_path / "consumer")
+    saved = fresh.native_inputs("pacing-spec")["recorded_outputs"]
+    assert saved == ({"angle": BRIEF_OUTPUTS["angle"], "outline": BRIEF_OUTPUTS["outline"]} if status == "pass" else {})
+    assert fresh._direct_outputs()["claims_table"] == "other"
+    fresh.record_direct({**BRIEF_OUTPUTS, "angle": "newer"}, "story-brief")
+    fresh.complete(mid)
+    assert fresh.native_inputs("pacing-spec")["recorded_outputs"]["angle"] == "newer"
+
+
+def test_failed_completion_keeps_the_old_handoff_until_the_retry(package, tmp_path, monkeypatch):
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct({**BRIEF_OUTPUTS, "angle": "old"}, "story-brief")
+    task = "Refresh the brief"
+    step = co.confirm(task, proposed(co, task, ["story-brief"])["plan"])
+    mid = step["map_id"]
+    payload = {"outputs": BRIEF_OUTPUTS, "checks": [
+        dict(name=name, status="pass", evidence="fixture") for name in step["checks"]]}
+    with monkeypatch.context() as patch:
+        def fail(state):
+            raise OSError("map write failed")
+        patch.setattr(co, "_write_state", fail)
+        with pytest.raises(OSError, match="map write failed"):
+            co.step_atomic(payload, mid, "story-brief")
+    assert co._direct_outputs()["angle"] == "old"
+    assert co.native_inputs("pacing-spec")["mode"] == "active-map"
+    assert co.step_atomic(payload, mid, "story-brief")["mode"] == "completed"
+    assert co.native_inputs("pacing-spec")["recorded_outputs"]["angle"] == BRIEF_OUTPUTS["angle"]
+
+
+def test_repeated_producers_do_not_promote_one_arbitrary_brief(package, tmp_path):
+    co = Coordinator(package, tmp_path / "consumer")
+    co.record_direct({**BRIEF_OUTPUTS, "angle": "old"}, "story-brief")
+    task = "Write two separate briefs"
+    answer = decision(co, task, ["story-brief", "story-brief"])
+    for index, selection in enumerate(answer["selections"], 1):
+        selection["step_id"] = f"story-brief#{index}"
+    step = co.confirm(task, co.propose(task, classification=answer)["plan"])
+    for index in (1, 2):
+        payload = {"outputs": {**BRIEF_OUTPUTS, "angle": f"angle {index}"}, "checks": [
+            dict(name=name, status="pass", evidence="fixture") for name in step["checks"]]}
+        step = co.step_atomic(payload, step["map_id"], step["step_id"])
+    assert step["mode"] == "completed"
+    assert co.native_inputs("pacing-spec")["recorded_outputs"] == {}

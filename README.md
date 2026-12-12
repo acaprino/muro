@@ -137,12 +137,22 @@ python muro_build.py --manifest tests/fixtures/package/sources.json --validate
 
 A valid fixture prints `OK: capabilities and ROUTER.md valid`. For a real package, prepare its pinned sources and use `python -m muro build` with its manifest. The build uses Git to verify source pins. Open the staged `GUIDE.html` to explore its example paths, and follow the target adapter's `INSTALL.md` to test it in a harness. [Factory commands](docs/cli.md) · [Example package](tests/fixtures/package/)
 
+The API runner validates intake and harmonization edits before applying them. A rejected attempt
+leaves the original catalog available for the next try. On map completion, the coordinator refreshes
+previously saved direct inputs from checked, unambiguous replacements and retires superseded values.
+
+After changing a source, prompt or catalog, [verify the carried release](docs/project-store.md#store-lab).
+The JSON report lists missing intent coverage and alternatives that could only be checked on the graph.
+Review those gaps even when the lab passes. Use blind evaluations for model selection and real projects
+for the final result. [Worked example and evidence](docs/verification/2026-12-12-store-lab.md)
+
 ## Documentation
 
 | Task | Guide |
 | --- | --- |
 | Manage installed plugins or work with `.mp` files | [Desktop guide](docs/desktop.md) |
 | Inspect or script the registry | [Desktop CLI](docs/desktop-cli.md) · [Example requests](examples/desktop/README.md) |
+| Harmonize, challenge and verify a release | [Factory commands](docs/cli.md) · [Store lab](docs/project-store.md#store-lab) · [Research](docs/papers/README.md) |
 | Understand packaging and routing decisions | [Architecture decisions](docs/adr/README.md) · [Functional requirements](docs/frd/README.md) |
 | Build the desktop app from source | [Source setup](docs/desktop.md#run-from-source) |
 

@@ -2,7 +2,7 @@
 
 The same contract as a host-driven run (ADR-0008): the LLM does the intake,
 harmonization or review judgment on the prepared evidence; Python prepares,
-restricts where the answer may land, writes it, and validates it. The model is
+restricts where the answer may land and validates it before writing. The model is
 whatever the endpoint serves; the key comes from an environment variable and is
 never taken on the command line or written anywhere.
 """
@@ -11,10 +11,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Callable
 
 _TOP_LEVEL = {"ROUTER.md", "guide-examples.json", "entries.json", "delivery.json", "eval-cases.json",
@@ -100,7 +102,7 @@ def _parse_files(content: str) -> tuple[dict[str, str], str]:
         if start < 0 or end <= start:
             raise ValueError("the answer holds no JSON object")
         document = json.loads(text[start:end + 1])
-    files = document.get("files")
+    files = document.get("files") if isinstance(document, dict) else None
     if not isinstance(files, dict) or not files:
         raise ValueError('the JSON object has no non-empty "files" map')
     clean: dict[str, str] = {}
@@ -168,6 +170,46 @@ def _write_files(files: dict[str, str], root: Path, allowed: Callable[[str], boo
     return sorted(written)
 
 
+def _catalog_files(root: Path) -> dict[str, bytes]:
+    """Only the editable catalog and its validation inputs, never the build or upstream trees."""
+    for name in ("capabilities", "prompts"):
+        if (root / name).is_symlink():
+            raise ValueError(f"Cannot stage a linked {name} directory")
+    paths = [root / name for name in (*_TOP_LEVEL, "sources.json", "prompts/classify.md")]
+    paths.extend((root / "capabilities").glob("*.md"))
+    result = {}
+    for path in paths:
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"Expected a regular catalog file: {path}")
+        if path.is_file():
+            result[path.relative_to(root).as_posix()] = path.read_bytes()
+    return result
+
+
+def _publish(candidate: Path, root: Path, names: list[str], original: dict[str, bytes]) -> None:
+    """Replace each accepted file on the same filesystem. Restore earlier writes on I/O failure."""
+    backup = candidate.parent / "backup"
+    installed = []
+    try:
+        for name in names:
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if name in original:
+                saved = backup / name
+                saved.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, saved)
+                shutil.copymode(target, candidate / name)
+            (candidate / name).replace(target)
+            installed.append(name)
+    except OSError:
+        for name in reversed(installed):
+            if name in original:
+                (backup / name).replace(root / name)
+            else:
+                (root / name).unlink(missing_ok=True)
+        raise
+
+
 def _inline_evidence(workbench: Path) -> str:
     """The intake workbench's source.json, coverage.json and files/, inlined for an API model."""
     parts = ["\n\n## Inlined evidence (this API run has no file tools; ./files/ follows inline)\n"]
@@ -197,11 +239,12 @@ def _inline_evidence(workbench: Path) -> str:
 
 def run_step(step: str, source_id: str | None, manifest: dict, project_root: Path,
              api_base: str, model: str, api_key: str, rounds: int,
-             validate: Callable[[], tuple[int, str]]) -> int:
-    """Prepare the step, ask the endpoint, write the answer, validate. 0 on success."""
+             validate: Callable[[Path], tuple[int, str]]) -> int:
+    """Validate each complete answer on an isolated catalog before publishing its files."""
     from .factory import harmonize_prompt, prepare_intake, review_prompt
-    from .custom_instructions import collect, inventory
+    from .custom_instructions import collect, inventory, snapshot
 
+    original = _catalog_files(project_root)
     if step == "intake":
         source = next((s for s in manifest.get("sources", []) if s.get("id") == source_id), None)
         if not source:
@@ -216,60 +259,59 @@ def run_step(step: str, source_id: str | None, manifest: dict, project_root: Pat
         root, allowed = project_root, lambda p: p in _TOP_LEVEL or bool(_CAPABILITY.fullmatch(p))
         where, names = "the package directory", "capabilities/<kebab-id>.md, " + ", ".join(sorted(_TOP_LEVEL))
     elif step == "review":
-        workbench = review_prompt(project_root, project_root / ".muro" / "factory" / "review")
+        workbench = review_prompt(project_root, project_root / ".muro" / "factory" / "review", keep_result=True)
         prompt = (workbench / "PROMPT.md").read_text(encoding="utf-8")
         root, allowed = workbench, lambda p: p == "REVIEW.md"
         where, names = "the staged review directory", "REVIEW.md"
     else:
         raise ValueError(f"step must be one of {', '.join(STEPS)}")
 
-    input_snapshot = inventory(collect(workbench))
+    custom = collect(workbench)
+    input_snapshot = inventory(custom)
 
-    def verify_inputs():
+    def verify_inputs() -> None:
         if inventory(collect(project_root)) != input_snapshot:
             raise ValueError("custom-instructions changed during AI work; prepare again before writing results")
+        if _catalog_files(project_root) != original:
+            raise ValueError("Catalog changed during AI work; prepare again before writing results")
 
     contract = _contract(where, names) + (_NO_OWNER if step != "review" else "")
     messages = [{"role": "user", "content": prompt + contract}]
-    delivery = project_root / "delivery.json"
-    owner_before = (_owner_keys(delivery.read_text(encoding="utf-8", errors="replace")) if delivery.is_file() else None) \
-        or dict.fromkeys(_OWNER_KEYS)
+    delivery = original.get("delivery.json", b"").decode("utf-8", errors="replace")
+    owner_before = _owner_keys(delivery) or dict.fromkeys(_OWNER_KEYS)
     failure = ""
-    written_before: set[str] = set()
-    for round_index in range(max(1, rounds)):
+    for _ in range(max(1, rounds)):
         verify_inputs()
         content = _post_chat(api_base, api_key, model, messages)
         verify_inputs()
-        try:
-            files, notes = _parse_files(content)
-            _refuse_owner_keys(files, owner_before)  # before anything is written: a refusal leaves the file as it was
-            written = _write_files(files, root, allowed)
-            # A repair round returns the complete set again: a file an earlier,
-            # rejected round wrote and this round no longer names was a mistake,
-            # and leaving it would fail every later validation unrecoverably.
-            for stale in written_before - set(files):
-                target = root / stale
-                if target.is_file():
-                    target.unlink()
-            written_before = set(files)
-        except ValueError as exc:
-            failure = str(exc)
+        with TemporaryDirectory(dir=root, prefix=".muro-candidate-") as directory:
+            candidate = Path(directory) / "package"
+            try:
+                files, notes = _parse_files(content)
+                _refuse_owner_keys(files, owner_before)
+                if step != "review":
+                    snapshot({**original, **custom}, candidate)
+                written = _write_files(files, candidate, allowed)
+                if step == "review":
+                    if not files["REVIEW.md"].strip():
+                        raise ValueError("REVIEW.md is empty")
+                    code, report = 0, ""
+                else:
+                    code, report = validate(candidate)
+            except ValueError as exc:
+                code, report = 1, f"That answer was rejected: {exc}"
+            if code == 0:
+                verify_inputs()
+                _publish(candidate, root, written, original)
+                print(f"wrote {len(written)} file(s): " + ", ".join(written))
+                if notes:
+                    print(f"notes: {notes}")
+                if report:
+                    print(report)
+                return 0
+            failure = report
             messages += [{"role": "assistant", "content": content},
-                         {"role": "user", "content": f"That answer was rejected: {failure}. "
-                                                     "Return the corrected, complete JSON object and nothing else."}]
-            continue
-        print(f"wrote {len(written)} file(s): " + ", ".join(written))
-        if notes:
-            print(f"notes: {notes}")
-        if step == "review":
-            return 0
-        code, report = validate()
-        if code == 0:
-            print(report)
-            return 0
-        failure = report
-        messages += [{"role": "assistant", "content": content},
-                     {"role": "user", "content": "Validation rejected that catalog:\n" + report +
-                                                 "\nReturn the corrected, complete JSON object (all files again) and nothing else."}]
+                         {"role": "user", "content": report + "\nReturn the corrected, complete JSON object "
+                                                     "(all files again) and nothing else."}]
     print(f"step {step} failed after {max(1, rounds)} round(s): {failure}")
     return 1

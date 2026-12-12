@@ -36,6 +36,13 @@ decisions. A graph-only expectation remains visible in the report. The lab does 
 intent or judge a conditional prerequisite. Store-specific test data stays in the store.
 See [Store lab](../project-store.md#store-lab).
 
+The follow-up asks that agents retain the lessons from verification. Keep the procedure in the
+store guide and contributor instructions. The intake prompt captures boundaries, harmonization
+owns portable examples, delivery checks command handoffs, and review challenges the decision.
+The runtime classifier receives only the guidance needed to select and reuse work. This division
+keeps verification reports out of the user's session. An uncovered intent or graph-only route is
+a review finding. A failed executable check blocks publication. The two signals remain distinct.
+
 ## Context
 
 A Muro project is one `.mp` file (ADR-0028). It carries the package, the inputs at

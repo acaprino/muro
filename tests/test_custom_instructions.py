@@ -180,5 +180,5 @@ def test_api_response_cannot_overwrite_delivery_after_owner_edits(portable_proje
     manifest = json.loads((portable_project / "sources.json").read_text(encoding="utf-8"))
     with pytest.raises(ValueError, match="custom-instructions changed"):
         run_step("harmonize", None, manifest, portable_project, "https://unused.invalid", "fixture", "", 1,
-                 lambda: (1, "custom-instructions changed"))
+                 lambda candidate: (1, "custom-instructions changed"))
     assert target.read_bytes() == before
