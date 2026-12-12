@@ -33,6 +33,7 @@ Muro is a Windows app for managing plugins across coding-agent harnesses. Choose
 - **Review a sync before applying it.** Muro compares the desired list with installed plugins and shows the changes and their reasons. **Activity** records what happened.
 - **Compose a plugin in Projects.** A portable `.mp` file carries source pins, licenses, and harmonization decisions. Inspect its decision graph, replay a documented example, export for a harness, or send the project to Sync.
 - **Deliver the same package in native forms.** The factory validates the package catalog, pins, and licenses, then stages the adapters and an offline guide.
+- **Check a store before publication.** The [store lab](docs/project-store.md#store-lab) runs the exported launchers, replays authored routes offline and saves a JSON report in GitHub Actions.
 
 ## Quick start
 

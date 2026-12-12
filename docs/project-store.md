@@ -22,6 +22,7 @@ Design record: [ADR-0034](adr/ADR-0034-project-stores.md). The workflow:
 .agents/plugins/marketplace.json    generated: the Codex marketplace of the repository
 releases/<tag>.md                   generated: the notes of each release
 .github/workflows/release.yml       the caller below
+.github/store-lab.json              optional data for structured outputs
 tests/                              optional: the repository's own tests
 README.md, LICENSE                  the repository's own
 ```
@@ -96,16 +97,18 @@ The job `gate` reads only:
 2. It finds the project file: the input `project`, or the only `.mp` at the root. None or several is an error.
 3. It runs `muro project verify` and `muro project unpack`.
 4. It reads the identity and applies the rules below.
-5. For a version that has no tag yet, the package must validate and build before `python -m pytest -q <tests>`.
+5. For a version that has no tag yet, the package must validate and build.
    By default the gate verifies and fetches the source pins from their repositories. Set `packaged_inputs: true`
    to run the build on the vetted input copies the project carries when those pins are no longer available.
+6. The [store lab](#store-lab) checks the carried release. A new version then runs `python -m pytest -q <tests>`
+   when that directory exists. A failed check blocks publication.
 
 The job `publish` writes, and runs only for a release:
 
-6. It replaces `<slug>/` with the release the file carries, writes the root marketplaces
+7. It replaces `<slug>/` with the release the file carries, writes the root marketplaces
    (`muro marketplace . <slug>`) and writes `releases/<tag>.md`: the top entry of the file's `CHANGELOG.md` and
    one line that names the repository, the pushed commit, the SHA-256 of the file and Muro's commit.
-7. It commits those paths only, as `github-actions[bot]`, pushes the commit and the tag together, and creates
+8. It commits those paths only, as `github-actions[bot]`, pushes the commit and the tag together, and creates
    the GitHub release with `<slug>.mp`, `<slug>-<version>.zip` (the folder `<slug>/`) and the `.sha256` of each.
 
 What is published is what the file holds. The build of step 5 is a check, not what ships.
@@ -134,20 +137,58 @@ The tag decides what the run does:
 | The tag `<tag_prefix><version>` | The run |
 | --- | --- |
 | does not exist | releases |
-| exists, and the `.mp` of its GitHub release has the SHA-256 of the pushed file | does nothing and ends green, with a line in the summary |
+| exists, and the `.mp` of its GitHub release has the SHA-256 of the pushed file | runs the lab again without publishing |
 | exists, with another file | fails: "the same version was already released from another file: change the version" |
 | exists, was made from this file, and its release lacks the `.mp` | finishes the release an earlier run left half way |
 
 `publish` stops, red, when the branch moved after the push: run the workflow by hand to release the file the
 branch holds now.
 
+## Store lab
+
+The read-only job runs the lab even without a tests folder. A retry of an interrupted release and a manual
+rerun of an already published version check the carried release again. Only a new release compares its
+scripts, capabilities and prompts against the separate build. When updating a caller, pin the workflow
+and any explicit `muro_ref` to the same published revision that contains the lab.
+
+Run the same check in a Muro checkout with an unpacked, verified project you trust. It executes the
+project's Python launchers. Use `--build <output-directory>` to compare with a fresh build too.
+
+```sh
+python -m muro.store_lab <unpacked> --store <repository> --report store-lab.json
+```
+
+The Actions summary gives the counts. The `store-lab-<slug>-<attempt>` artifact contains the JSON report,
+including the failed stage if the check stops. It records catalog size in UTF-8 bytes for the focused
+and full views. Model token counts depend on the tokenizer.
+
+- The lab checks the adapters, discovery descriptions, session policy and declared commands.
+  It exercises the exported coordinator through MCP in fresh temporary projects.
+- It replays authored routes and alternatives in both views, with synthetic outputs and check evidence.
+  If the project has no routing suite it uses the guide examples. A capability-only expectation with
+  ambiguous intent or conditional prerequisites gets graph validation and appears in `graph_only`.
+- When applicable it tests refusals, resume, replacement of saved outputs, retirement of unchecked
+  outputs and repeated completion. A delivery-only project gets file and discovery checks.
+- Trigger cases are checked against exposed skills. The lab makes no model calls. Use the separate
+  model evaluations for classification quality and real host sessions for end-to-end behavior.
+
+For a custom output contract, put data in `.github/store-lab.json`. The lab copies each file from inside
+the store to each temporary project under its basename. File names must be distinct. The `outputs` object
+supplies values by declared output key. For example, a store that validates a local sample can use
+`{"files":["examples/sample.txt"],"outputs":{"draft":{"file":"sample.txt"}}}`.
+
+The same file can add `cases` in the format of `eval-cases.json`. Give each store case its own id
+and explicit selections for each selected route. These cases supplement the project's suite.
+The report lists any `uncovered_intents` so the author can add a specific exercise.
+
 ## The repository's own tests
 
-They run on the unpacked file, before anything is written, with a token that only reads. Two environment
+They run on the unpacked file, before anything is written, with a token that only reads. Three environment
 variables say where things are:
 
 - `MURO_ROOT`: the Muro checkout. It is also on `PYTHONPATH`, so `import muro` works.
 - `MURO_PROJECT`: the unpacked project (`sources.json`, `capabilities/`, `inputs/`, `release/<slug>/`, ...).
+- `MURO_BUILD` points to the freshly built plugin directory (`build/<slug>/`). Tests can reuse this build.
 
 Only `pytest` is installed for them.
 

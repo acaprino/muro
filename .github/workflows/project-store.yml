@@ -7,8 +7,8 @@ name: Project store
 #
 #   gate     the project file is found, verified and unpacked; its identity is checked against the repository and
 #            the branch it was pushed to; the version's tag says whether to release, finish, do nothing or fail;
-#            then the package validates, builds from pinned sources or their packaged copies, and the repository's
-#            own tests run on the unpacked file.
+#            a new version builds from pinned sources or their packaged copies. The store lab checks the carried
+#            release even on retries. New versions also run the repository's own tests.
 #   publish  <slug>/ becomes the release the file carries, the root marketplaces and releases/<tag>.md are written,
 #            those paths are committed and tagged, and the GitHub release gets the file, the plugin zip and the
 #            SHA-256 of each.
@@ -168,13 +168,33 @@ jobs:
       - name: Build from packaged inputs
         if: steps.tag.outputs.action == 'release' && inputs.packaged_inputs
         run: python "$STORE" build-packaged --unpacked "$RUNNER_TEMP/project" --out "$RUNNER_TEMP/build"
-      # MURO_ROOT is the Muro checkout and MURO_PROJECT the unpacked project. The tests are the repository's
-      # own code, so here Python finds their modules from the folder it is started in, as on their author's machine.
+      - name: Store lab
+        id: lab
+        env:
+          ACTION: ${{ steps.tag.outputs.action }}
+          STORE_PROJECT_SHA256: ${{ steps.project.outputs.sha256 }}
+        run: |
+          options=()
+          if [ "$ACTION" = release ]; then
+            options+=(--build "$RUNNER_TEMP/build")
+          fi
+          python -m muro.store_lab "$RUNNER_TEMP/project" --store "$GITHUB_WORKSPACE/store" \
+            --report "$RUNNER_TEMP/store-lab.json" "${options[@]}"
+      - name: Store lab report
+        if: ${{ !cancelled() && (steps.lab.outcome == 'success' || steps.lab.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-lab-${{ steps.project.outputs.slug }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/store-lab.json
+          if-no-files-found: error
+      # MURO_ROOT is the Muro checkout, MURO_PROJECT the unpacked project and MURO_BUILD the verified build.
+      # Python finds the repository's own test modules from the folder it is started in.
       - name: The repository's own tests
         if: steps.tag.outputs.action == 'release'
         working-directory: store
         env:
           TESTS: ${{ inputs.tests }}
+          MURO_BUILD: ${{ runner.temp }}/build/${{ steps.project.outputs.slug }}
           PYTHONSAFEPATH: ''
         run: |
           if [ -z "$TESTS" ] || [ ! -d "$TESTS" ]; then

@@ -5,7 +5,7 @@ title: A project's repository is a plugin store built from its project file
 status: Proposed
 author: Claude Code
 scope:
-  paths: [.github/workflows/project-store.yml, .github/scripts/project_store.py, muro/project_store.py, muro/project_release.py, docs/project-store.md, tests/test_project_store.py, tests/test_project_release.py, crates/muro-desktop-runtime/src/project_jobs.rs, apps/desktop/src/pages/project/write/ReleaseDialog.tsx]
+  paths: [.github/workflows/project-store.yml, .github/scripts/project_store.py, muro/project_store.py, muro/store_lab.py, muro/project_release.py, docs/project-store.md, tests/test_project_store.py, tests/test_store_lab.py, tests/test_project_release.py, crates/muro-desktop-runtime/src/project_jobs.rs, apps/desktop/src/pages/project/write/ReleaseDialog.tsx]
   modules: []
   domains: [projects, release, repositories]
 governs_symbols: []
@@ -22,6 +22,19 @@ below. The workflow, its rules and this text are implementation choices and are 
 separately approved. The workflow and the command ran once for real, on a probe
 repository (`docs/verification/2026-11-25-project-store.md`): see "Not run" for what
 that run does not show.
+
+## Amendment of 2026-12-12
+
+The owner asked for the lab in every store's verification pipeline. The implementation uses one
+mandatory step in the reusable workflow's read-only job. It exercises the actual release in the file
+before publication, including a retry of an interrupted release. A manual rerun can verify an already
+published file without changing it. The report survives a failed check. The repository's optional
+tests can reuse the build via `MURO_BUILD`.
+
+The lab checks transport, packaging and execution of authored decisions. The host still owns semantic
+decisions. A graph-only expectation remains visible in the report. The lab does not pick an ambiguous
+intent or judge a conditional prerequisite. Store-specific test data stays in the store.
+See [Store lab](../project-store.md#store-lab).
 
 ## Context
 
