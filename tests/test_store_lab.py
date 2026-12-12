@@ -6,7 +6,12 @@ from types import SimpleNamespace
 import pytest
 
 from muro import project, release, store_lab as lab
+from muro.coordinator_server import PAYLOAD
+from muro.jsonrpc import capture_command
 from muro.project_work import _packaged_inputs
+from muro.routing import step_capability, step_output_keys
+from muro.runtime import Coordinator, runtime_main
+from routing_helpers import copy_fixture, decision
 from test_project_file import SLUG, cache, make_package, upstream  # noqa: F401
 
 
@@ -154,3 +159,74 @@ def test_a_runtime_change_in_one_host_is_detected_before_replay(built, tmp_path)
     launcher.write_bytes(launcher.read_bytes() + b"\n")
     result = check(tmp_path, root, code=1)
     assert result["stage"] == "adapter/codex" and "runtime differs at muro.py" in result["error"]
+
+
+def _in_process(package):
+    """The walk's `call`, through the runtime's own command entry in this process instead of a served launcher."""
+    def call(consumer, action, *, payload=None, stack=(), confirm=False, direct=False, **text):
+        argv = [action, "--package", str(package), "--project", str(consumer), "--compact",
+                *(f"--stack={token}" for token in stack), *(f"--{key.replace('_', '-')}={value}" for key, value in text.items()),
+                *(["--confirm"] if confirm else []), *(["--direct"] if direct else [])]
+        if payload is not None:
+            argv.append(f"--{PAYLOAD[action]}={json.dumps(payload)}")
+        code, out = capture_command(lambda: runtime_main(argv))
+        assert code == 0, out
+        return json.loads(out)
+    return call
+
+
+def test_the_walk_holds_a_restricted_handoff_to_its_declared_readers(tmp_path):
+    # story-brief restricts its outputs; pacing-spec reads two of them and scroll-build-gsap none.
+    package = copy_fixture(tmp_path / "package")
+    path = package / "capabilities" / "story-brief.md"
+    unrestricted = path.read_text(encoding="utf-8")
+    path.write_text(unrestricted.replace("id: story-brief", "id: story-brief\nrestricted_handoff: true"), encoding="utf-8")
+    names = ["story-brief", "pacing-spec", "scroll-build-gsap"]
+    task = {"task": "Plan a story and build its scroll movement", "stack": ["stack:gsap"]}
+
+    def walk(consumer, material):
+        consumer.mkdir()
+        route = decision(Coordinator(package, consumer), task["task"], names, set(task["stack"]))
+        return lab._walk(_in_process(package), consumer, task, route, names, material, {})
+
+    material = SimpleNamespace(by_id=Coordinator(package, tmp_path).capabilities)
+    assert material.by_id["story-brief"].restricted_handoff
+    assert walk(tmp_path / "restricted", material) == "chain"
+    # A runtime that dropped the restriction hands audience and voice to pacing-spec: the walk must stop there.
+    path.write_text(unrestricted, encoding="utf-8")
+    with pytest.raises(ValueError, match="Restricted output reached an undeclared reader"):
+        walk(tmp_path / "leaking", material)
+
+
+def _inputs_before_self_read(self, cap, state=None):
+    """`Coordinator._inputs_for` as 0.0.12 shipped it: no capability received its own outputs."""
+    saved = self._direct_outputs()
+    inputs = {key: saved[key] for key in cap.reads if key in saved}
+    if state is not None:
+        for ref in state["plan"]:
+            producer = self.capabilities[step_capability(ref)]
+            for key, stored in zip(producer.outputs, step_output_keys(ref, producer.outputs)):
+                if stored in state["outputs"] and (not producer.restricted_handoff or key in cap.reads):
+                    inputs[stored] = state["outputs"][stored]
+    return inputs
+
+
+@pytest.mark.parametrize("carried", ["current", "0.0.12"])
+def test_the_walk_accepts_either_runtime_for_a_repeated_restricted_producer(tmp_path, monkeypatch, carried):
+    # The lab code is the pinned factory's, the runtime that answers is the carried release's: a store whose
+    # release came from 0.0.12 must not fail because its runtime withholds an instance's own earlier results.
+    if carried == "0.0.12":
+        monkeypatch.setattr(Coordinator, "_inputs_for", _inputs_before_self_read)
+    package = copy_fixture(tmp_path / "package")
+    path = package / "capabilities" / "story-brief.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("id: story-brief", "id: story-brief\nrestricted_handoff: true"),
+                    encoding="utf-8")
+    names = ["story-brief#1", "story-brief#2", "pacing-spec"]
+    task = {"task": "Write two briefs, then pace the second"}
+    consumer = tmp_path / "consumer"
+    consumer.mkdir()
+    route = decision(Coordinator(package, consumer), task["task"], ["story-brief", "story-brief", "pacing-spec"])
+    for index, selection in enumerate(route["selections"][:2], 1):
+        selection["step_id"] = f"story-brief#{index}"
+    material = SimpleNamespace(by_id=Coordinator(package, tmp_path).capabilities)
+    assert lab._walk(_in_process(package), consumer, task, route, names, material, {}) == "chain"

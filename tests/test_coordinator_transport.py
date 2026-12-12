@@ -196,12 +196,13 @@ def test_seven_adapter_transports(portable_project, tmp_path):
     assert direct["mode"] == "direct"
     stored = call(launchers[2], project, "record", capability="x", direct=True, payload={"x": "verified"})
     assert stored["recorded_outputs"]["x"] == "verified"
-    # A native skill only sees saved inputs its capability declares.
+    # A native skill sees the saved inputs its capability reads, and its own earlier outputs to revise them.
     inputs = call(launchers[1], project, "inputs", capability="x")
-    assert inputs["mode"] == "inputs" and inputs["recorded_outputs"] == {}
+    assert inputs["mode"] == "inputs" and inputs["recorded_outputs"] == {"x": "verified"}
     assert call(launchers[1], project, "inputs", capability="report")["recorded_outputs"] == {"x": "verified"}
     for launcher in launchers[3:]:
-        assert call(launcher, project, "plan", task=task, payload=response(catalog, ["x"]))["recorded_outputs"] == {}
+        assert call(launcher, project, "plan", task=task, payload=response(catalog, ["x"]))["recorded_outputs"] == {
+            "x": "verified"}
     assert list(project.iterdir()) == []
 
     # A workspace install (e.g. VS Code Copilot) also runs without creating Python cache files.

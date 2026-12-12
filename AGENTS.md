@@ -294,7 +294,10 @@ installation, publication or replacement of existing dist output without request
   checks, intents, tools, hooks, conflicts. `intents` is nonempty `{id, description, excludes}`
   data. Optional eleventh field `reads`: output keys of other capabilities used
   when recorded; AI-authored data flow for the guide, validated against producers,
-  never a prerequisite. Optional twelfth field `needs`: conditional prerequisites
+  never a prerequisite. It also scopes handoffs: saved outputs reach a capability
+  across requests only through its `reads` and its own outputs (implicit, never
+  listed), and optional `restricted_handoff: true` on a producer gives its outputs
+  inside a map only to those readers (ADR-0043). Optional twelfth field `needs`: conditional prerequisites
   `{capability, label, when, reason}`; `when` is plain language judged per task by
   the classifying AI, never by Python, which only requires a reasoned judgment
   for each and holds the plan to it. AI-written graph labels are 5 words at most

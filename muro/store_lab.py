@@ -263,8 +263,12 @@ def _walk(call, consumer, task, decision, names, material, fixtures, probe=None)
         _check(step["mode"] == "step" and step["map_id"] == mid and step["remaining_steps"] == names[i + 1:],
                "Map binding or step order changed")
         for key, value in prior.items():
-            if key in restricted and restricted[key] not in cap.reads:
+            if key in restricted and not cap.receives(restricted[key]):
                 _check(key not in step["recorded_outputs"], "Restricted output reached an undeclared reader")
+            elif key in restricted and restricted[key] not in cap.reads and key not in step["recorded_outputs"]:
+                # A later instance of a restricted producer: the carried runtime answers, and one from 0.0.12
+                # withholds its own earlier results (self-read came later), so only a value it hands over is checked.
+                continue
             else:
                 _check(_recorded(consumer, value, step["recorded_outputs"].get(key)), "Prior output lost")
         if i:

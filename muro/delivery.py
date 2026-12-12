@@ -621,6 +621,15 @@ def claude_code_hooks(document: dict[str, Any] | None, slug: str, name: str, *,
     return {"description": f"{name}: registered from this release's {DELIVERY_FILE}", "hooks": events}
 
 
+# Said in a Codex INSTALL.md wherever the adapter registers hooks. The 0.175.0 boundary was read in the Codex
+# source: at rust-v0.174.0 the plugin loader gives a plugin with a root Agent Plugins manifest no hooks at all,
+# at rust-v0.175.0 it loads the hooks that manifest's `com.openai` extension declares.
+CODEX_HOOKS_DECLARED = ("The hooks are declared in the `com.openai` extension of the root `plugin.json` (discovered "
+                        "live on Codex CLI 0.177.3, where they were listed for review in `/hooks`; not trusted or run "
+                        "there). Codex releases before 0.175.0 load no hooks from a plugin with a root manifest (read "
+                        "in the Codex source), so they need Codex 0.175.0 or later.")
+
+
 def codex_hooks(document: dict[str, Any] | None, slug: str, name: str, injected: bool = False) -> dict[str, Any] | None:
     """Codex's native developer-instruction channel, plus explicitly declared source hooks.
 
@@ -768,7 +777,7 @@ def install_note(document: dict[str, Any] | None, host: str, command: str, polic
         channels = {
             "deepseek": "the profile bundle's system prompt section",
             "claude-code": "a native `prompt.compose` module in `hooks/hooks.json`, adding a system-prompt section while preserving the host's other sections. Requires Claude Code mods (2.1.287+) enabled",
-            "codex": "`SessionStart` and `SubagentStart` in `hooks/hooks.json`, adding developer instructions on startup, resume, clear, compaction, fork and subagent creation. Codex's own hook trust review and feature policy still apply",
+            "codex": "`SessionStart` and `SubagentStart` in `hooks/hooks.json`, which the root `plugin.json` declares in its `com.openai` extension (Codex 0.175.0 or later: see Install), adding developer instructions on startup, resume, clear, compaction, fork and subagent creation. Codex's own hook trust review and feature policy still apply",
             "pi": "the native `before_agent_start` extension, adding a named system-prompt section on each run, including after compaction and session changes. Requires Pi's structured `systemPromptOptions.sections` API",
             "opencode": "the native package plugin's system-context hooks, preserving existing system parts and messages. Requires OpenCode's package plugin API (verified on 2.2.5)",
             "antigravity": ("the plugin's `rules/AGENTS.md`, which Antigravity merges into its rules while the plugin is enabled (run live on agy 1.5.19). Its own guide says always-on rules share a 20,000-token budget and a rule over it reaches the model as a path to read instead of its text: with large rules of your own or of other plugins, this policy may arrive that way (not run live)"

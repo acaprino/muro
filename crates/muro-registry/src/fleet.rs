@@ -984,8 +984,58 @@ fn strip_codex_session_hooks(root: &Path) -> Result<()> {
     if has_hooks {
         write_pretty_json_lf(&hooks_file, &doc)
     } else {
-        remove_file_and_empty_parent(&hooks_file, root)
+        remove_file_and_empty_parent(&hooks_file, root)?;
+        drop_codex_hooks_pointer(root, &hooks_file)
     }
+}
+
+/// The root Agent Plugins manifest names the hooks file in `extensions.com.openai.hooks`; once the
+/// strip has removed that file the pointer must go too, or Codex is handed a manifest naming a file
+/// the artifact no longer has. `.codex-plugin/plugin.json` is left alone: Muro writes no hooks there.
+fn drop_codex_hooks_pointer(root: &Path, hooks_file: &Path) -> Result<()> {
+    let manifest = root.join("plugin.json");
+    match fs::symlink_metadata(&manifest) {
+        Ok(meta) => {
+            ensure!(
+                !meta.file_type().is_symlink(),
+                "Linked Codex plugin.json is not supported"
+            );
+            ensure!(
+                meta.file_type().is_file(),
+                "Codex plugin.json is not a regular file"
+            );
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    }
+    let mut doc: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+    let Some(extensions) = doc.get_mut("extensions").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    let Some(openai) = extensions
+        .get_mut("com.openai")
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(());
+    };
+    // Only the pointer to the removed file dangles; one naming another file still resolves.
+    let names_removed_file = openai
+        .get("hooks")
+        .and_then(Value::as_str)
+        .is_some_and(|pointer| root.join(pointer) == hooks_file);
+    if !names_removed_file {
+        return Ok(());
+    }
+    openai.remove("hooks");
+    if openai.is_empty() {
+        extensions.remove("com.openai");
+    }
+    if extensions.is_empty()
+        && let Some(obj) = doc.as_object_mut()
+    {
+        obj.remove("extensions");
+    }
+    write_pretty_json_lf(&manifest, &doc)
 }
 
 fn rewrite_claude_policy(root: &Path, slug: &str, desired_policy: &str) -> Result<()> {
@@ -1734,14 +1784,181 @@ mod tests {
         }
     }
 
-    #[test]
-    fn base64_trampoline_session_context_hooks_are_detected_and_markers_are_rejected_in_prompt() {
+    /// A Muro `session-context` hook command in the trampoline shape `muro.delivery._command` emits.
+    fn session_context_trampoline() -> String {
         // Real payload shape emitted by `muro.delivery._command`:
         // {"run": ["python", "<package_root>/muro.py", "session-context", "--hook-event", "SessionStart"], "root": "${PLUGIN_ROOT}/skills/alpha"}
         let b64 = "eyJydW4iOiBbInB5dGhvbiIsICI8cGFja2FnZV9yb290Pi9tdXJvLnB5IiwgInNlc3Npb24tY29udGV4dCIsICItLWhvb2stZXZlbnQiLCAiU2Vzc2lvblN0YXJ0Il0sICJyb290IjogIiR7UExVR0lOX1JPT1R9L3NraWxscy9hbHBoYSJ9";
-        let trampoline = format!(
+        format!(
             "python -c \"import base64,json,os,shutil,string,subprocess,sys;p=json.loads(base64.b64decode('{b64}'));sys.exit(0)\""
+        )
+    }
+
+    /// A Codex adapter as `muro/adapters.py` lays it out: root manifest (no trailing newline, as
+    /// Python's `json.dumps` writes it), `policy.md` and `hooks/hooks.json` with the given hooks.
+    fn codex_artifact(root: &Path, manifest: &Value, session_hooks: &[String]) -> String {
+        let manifest_text = serde_json::to_string_pretty(manifest).unwrap();
+        fs::write(root.join("plugin.json"), &manifest_text).unwrap();
+        fs::write(root.join("policy.md"), "# Alpha policy\n").unwrap();
+        fs::create_dir_all(root.join("hooks")).unwrap();
+        let hooks: Vec<Value> = session_hooks
+            .iter()
+            .map(|command| json!({"type": "command", "command": command}))
+            .collect();
+        let doc = json!({"hooks": {"SessionStart": [{"matcher": "startup", "hooks": hooks}]}});
+        fs::write(
+            root.join("hooks").join("hooks.json"),
+            serde_json::to_string_pretty(&doc).unwrap(),
+        )
+        .unwrap();
+        manifest_text
+    }
+
+    fn portable_manifest(extensions: Option<Value>) -> Value {
+        let mut manifest = json!({
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+            "name": "alpha",
+            "version": "1.0.0",
+            "description": "Alpha",
+        });
+        if let Some(extensions) = extensions {
+            manifest["extensions"] = extensions;
+        }
+        manifest
+    }
+
+    #[test]
+    fn codex_strip_removing_hooks_file_drops_its_root_manifest_pointer() {
+        let dir = tempfile::tempdir().unwrap();
+        let pointer = json!({"com.openai": {"hooks": "./hooks/hooks.json"}});
+        codex_artifact(
+            dir.path(),
+            &portable_manifest(Some(pointer)),
+            &[session_context_trampoline()],
         );
+
+        strip_codex_session_hooks(dir.path()).unwrap();
+
+        assert!(!dir.path().join("policy.md").exists());
+        assert!(!dir.path().join("hooks").exists());
+        let text = fs::read_to_string(dir.path().join("plugin.json")).unwrap();
+        assert!(text.ends_with("}\n") && !text.contains('\r'), "{text:?}");
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        // Emptied containers go too: the manifest is the one an adapter without hooks carries.
+        assert_eq!(doc, portable_manifest(None));
+
+        // Sibling extension keys stay; only the dangling pointer is removed.
+        let dir = tempfile::tempdir().unwrap();
+        let extensions = json!({
+            "com.openai": {"hooks": "hooks/hooks.json", "other": true},
+            "org.example": {"x": 1},
+        });
+        codex_artifact(
+            dir.path(),
+            &portable_manifest(Some(extensions)),
+            &[session_context_trampoline()],
+        );
+        strip_codex_session_hooks(dir.path()).unwrap();
+        let doc: Value =
+            serde_json::from_slice(&fs::read(dir.path().join("plugin.json")).unwrap()).unwrap();
+        assert_eq!(
+            doc["extensions"],
+            json!({"com.openai": {"other": true}, "org.example": {"x": 1}})
+        );
+    }
+
+    #[test]
+    fn codex_strip_keeping_other_hooks_keeps_the_root_manifest_pointer() {
+        let dir = tempfile::tempdir().unwrap();
+        let pointer = json!({"com.openai": {"hooks": "./hooks/hooks.json"}});
+        let manifest_text = codex_artifact(
+            dir.path(),
+            &portable_manifest(Some(pointer)),
+            &[
+                session_context_trampoline(),
+                "python3 ./scripts/audit.py".to_owned(),
+            ],
+        );
+
+        strip_codex_session_hooks(dir.path()).unwrap();
+
+        let hooks = fs::read_to_string(dir.path().join("hooks").join("hooks.json")).unwrap();
+        assert!(!hooks.contains("b64decode"), "{hooks}");
+        assert!(hooks.contains("python3 ./scripts/audit.py"), "{hooks}");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("plugin.json")).unwrap(),
+            manifest_text
+        );
+    }
+
+    #[test]
+    fn codex_strip_leaves_a_root_manifest_without_the_pointer_byte_identical() {
+        // No pointer at all, and a pointer naming another file, which still resolves.
+        for extensions in [None, Some(json!({"com.openai": {"hooks": "./other.json"}}))] {
+            let dir = tempfile::tempdir().unwrap();
+            let manifest_text = codex_artifact(
+                dir.path(),
+                &portable_manifest(extensions),
+                &[session_context_trampoline()],
+            );
+
+            strip_codex_session_hooks(dir.path()).unwrap();
+
+            assert!(!dir.path().join("hooks").exists());
+            assert_eq!(
+                fs::read(dir.path().join("plugin.json")).unwrap(),
+                manifest_text.as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn codex_strip_without_a_root_manifest_creates_none() {
+        // A Codex adapter that has no root manifest has no pointer to drop.
+        let dir = tempfile::tempdir().unwrap();
+        let pointer = json!({"com.openai": {"hooks": "./hooks/hooks.json"}});
+        codex_artifact(
+            dir.path(),
+            &portable_manifest(Some(pointer)),
+            &[session_context_trampoline()],
+        );
+        fs::remove_file(dir.path().join("plugin.json")).unwrap();
+
+        strip_codex_session_hooks(dir.path()).unwrap();
+
+        assert!(!dir.path().join("policy.md").exists());
+        assert!(!dir.path().join("hooks").exists());
+        assert!(!dir.path().join("plugin.json").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_strip_refuses_a_linked_root_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let pointer = json!({"com.openai": {"hooks": "./hooks/hooks.json"}});
+        codex_artifact(
+            dir.path(),
+            &portable_manifest(Some(pointer)),
+            &[session_context_trampoline()],
+        );
+        let target = outside.path().join("plugin.json");
+        fs::rename(dir.path().join("plugin.json"), &target).unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("plugin.json")).unwrap();
+        let before = fs::read(&target).unwrap();
+
+        let err = strip_codex_session_hooks(dir.path()).unwrap_err();
+
+        assert!(
+            err.to_string().contains("Linked Codex plugin.json"),
+            "{err}"
+        );
+        assert_eq!(fs::read(&target).unwrap(), before);
+    }
+
+    #[test]
+    fn base64_trampoline_session_context_hooks_are_detected_and_markers_are_rejected_in_prompt() {
+        let trampoline = session_context_trampoline();
         assert!(is_muro_session_context_command(&trampoline));
 
         // Declared non-session-context trampoline must not be matched:

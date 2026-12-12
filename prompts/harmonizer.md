@@ -522,7 +522,8 @@ selection, runtime checks or host integration were verified unless evidence exis
 ## Scope of saved results
 
 Declare the output keys each consumer needs in `reads`. Only these saved
-values follow it across requests. Within a map, declare
+values, and the capability's own earlier outputs (never listed in `reads`),
+follow it across requests. Within a map, declare
 `restricted_handoff: true` on a producer whose results should reach only
 explicit readers. Trace each such handoff to both a legitimate reader and
 a nearby operation that must receive none of those results. Keep evidence

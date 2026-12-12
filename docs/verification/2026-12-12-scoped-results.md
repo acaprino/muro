@@ -18,3 +18,14 @@ a fixture. They make no model call.
 The neutral fixture passed validation and offline pin verification. 143 targeted
 Python tests passed across runtime, Codex policy, coordinator transport, store lab,
 amendment, audit, host sessions, delivery and native installation.
+
+Correction of 2026-12-12, read in the Codex source: the sentence above that the
+older 0.172.0-alpha.2 client "did not recognize this extension" is not what that
+client does. Its manifest parser (`codex-rs/core-plugins/src/agent_plugin_manifest.rs`
+at `rust-v0.172.0-alpha.2`) already reads `extensions.com.openai.hooks`, but its
+plugin loader (`codex-rs/core-plugins/src/loader.rs`) returns no hooks for any
+plugin with a root Agent Plugins manifest, declared or not. The loader is the
+same at `rust-v0.174.0`, the last release before 0.175.0; at `rust-v0.175.0` it
+loads the hooks the extension declares. So zero hooks on that client is the
+expected result, and the adapters' `INSTALL.md` now says that Codex releases
+before 0.175.0 load no hooks from such a plugin. That boundary was read, not run.

@@ -123,7 +123,7 @@ A check immediately after a successful sync shows those harnesses as **In sync**
 
 Muro manages DeepSeek bundles in the `tui` profile under `DSH_HOME`. Its native package commands require pnpm on PATH. [Tested harness versions](https://github.com/acaprino/mukade/blob/develop/docs/verification/harness-support.md)
 
-Activation, hooks, and MCP delivery depend on the host. A built adapter includes an `INSTALL.md` for its host. [Delivery contract](docs/adr/ADR-0016-delivery-form-and-self-registering-releases.md) · [Live host runs](docs/verification/2026-11-12-all-hosts-live.md)
+Activation, hooks, and MCP delivery depend on the host. A built adapter includes an `INSTALL.md` for its host. The Codex adapter declares its hooks in the root manifest's `com.openai` extension, and Codex loads hooks declared there from 0.175.0: review them in `/hooks` after installing the complete plugin. [Delivery contract](docs/adr/ADR-0016-delivery-form-and-self-registering-releases.md) · [Live host runs](docs/verification/2026-11-12-all-hosts-live.md)
 
 ## Build a plugin package
 
@@ -146,6 +146,13 @@ The JSON report lists missing intent coverage and alternatives that could only b
 Review those gaps even when the lab passes. Use blind evaluations for model selection and real projects
 for the final result. [Worked example and evidence](docs/verification/2026-12-12-store-lab.md)
 
+### Context passed between tasks
+
+Saved outputs reach later tasks through the consumer's `reads` declaration.
+A capability also receives its own saved outputs, so a request to revise earlier work starts from it.
+For material that also needs limited distribution within a single map, see
+[restricted handoffs](docs/adr/ADR-0043-coordinator-transport-and-state.md).
+
 ## Documentation
 
 | Task | Guide |
@@ -163,11 +170,3 @@ Open issues with the harness, plugin source, and the relevant sync or build resu
 ## License
 
 [Apache-2.0](LICENSE). See the [harness logo credits](docs/assets/branding/harnesses/README.md) for third-party marks.
-
-### Context passed between tasks
-
-Saved outputs reach later tasks through the consumer's `reads` declaration.
-For material that also needs limited distribution within a single map, see
-[restricted handoffs](docs/adr/ADR-0043-coordinator-transport-and-state.md).
-The Codex adapter declares its hooks in the root manifest's `com.openai`
-extension. Review them in `/hooks` after installing the complete plugin.
